@@ -1,24 +1,17 @@
-# check=skip=SecretsUsedInArgOrEnv
 # Production Dockerfile for Kanban Editor
 
-# Build with command 
-# docker build -f Dockerfile.prod \
-#   --build-arg GITHUB_TOKEN=$GITHUB_TOKEN \
-#   -t kanban-editor:<version> .
+# Build with command
+# docker build -t kanban-editor:<version> .
 
 
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
 
-ARG GITHUB_TOKEN
-
-RUN corepack enable && corepack prepare pnpm@latest --activate
+RUN corepack enable && corepack prepare pnpm@12 --activate
 
 WORKDIR /app
 
-COPY package.json pnpm-lock.yaml ./
-
-RUN echo "//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}" > .npmrc && \
-    echo "@edufeed-org:registry=https://npm.pkg.github.com/" >> .npmrc
+# .npmrc: engine-strict + @edufeed-org registry; pnpm-workspace.yaml: allowBuilds
+COPY package.json pnpm-lock.yaml .npmrc pnpm-workspace.yaml ./
 
 # Install ALL dependencies (including dev) needed for build
 RUN pnpm install --frozen-lockfile --prefer-offline
@@ -26,14 +19,12 @@ RUN pnpm install --frozen-lockfile --prefer-offline
 # Add sirv-cli for serving in production
 RUN pnpm add sirv-cli
 
-RUN rm -f .npmrc
-
 COPY . .
 
 ENV NODE_ENV=production
 RUN pnpm run build:site
 
-FROM node:20-alpine
+FROM node:24-alpine
 
 RUN apk add --no-cache curl dumb-init
 
@@ -50,7 +41,7 @@ COPY --from=builder --chown=nodejs:nodejs /app/build ./build
 
 COPY --from=builder --chown=nodejs:nodejs /app/static ./static
 
-RUN corepack enable && corepack prepare pnpm@latest --activate
+RUN corepack enable && corepack prepare pnpm@12 --activate
 
 ENV NODE_ENV=production \
     HOST=0.0.0.0
@@ -68,8 +59,8 @@ ENTRYPOINT ["dumb-init", "--"]
 CMD ["pnpm", "exec", "sirv", "build", "--single", "--host", "0.0.0.0", "--port", "5173"]
 
 
-FROM node:22-alpine as development
-RUN corepack enable && corepack prepare pnpm@latest --activate
+FROM node:24-alpine as development
+RUN corepack enable && corepack prepare pnpm@12 --activate
 
 WORKDIR /home/node/app
 

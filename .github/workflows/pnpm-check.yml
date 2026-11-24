@@ -9,7 +9,7 @@ jobs:
   check-svelte:
     runs-on: ubuntu-latest
     permissions:
-      packages: read
+      contents: read
 
     steps:
       - name: Checkout
@@ -18,22 +18,16 @@ jobs:
       - name: Install pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 12
 
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
           cache: 'pnpm'
-          registry-url: https://npm.pkg.github.com
-
-      - name: Enable pnpm (Corepack)
-        run: corepack enable && corepack prepare pnpm@latest --activate
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run pnpm check
         run: pnpm check
@@ -41,7 +35,7 @@ jobs:
   check-build:
     runs-on: ubuntu-latest
     permissions:
-      packages: read    
+      contents: read
 
     steps:
       - name: Checkout
@@ -50,22 +44,16 @@ jobs:
       - name: Install pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 12
 
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
           cache: 'pnpm'
-          registry-url: https://npm.pkg.github.com
-
-      - name: Enable pnpm (Corepack)
-        run: corepack enable && corepack prepare pnpm@latest --activate
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run pnpm build
         run: pnpm build
