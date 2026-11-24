@@ -1,5 +1,5 @@
 import { RelayPool, type Relay } from 'applesauce-relay';
-import { catchError, lastValueFrom, of, toArray } from 'rxjs';
+import { EMPTY, catchError, lastValueFrom, toArray } from 'rxjs';
 import type { EventTemplate, Filter, NostrEvent } from 'nostr-tools';
 import { getReplaceableIdentifier, isReplaceable } from 'applesauce-core/helpers';
 import { eventStore } from './store';
@@ -27,13 +27,19 @@ export async function query(
 	filters: Filter | Filter[],
 	opts: { relays?: string[]; timeoutMs?: number } = {}
 ): Promise<NostrEvent[]> {
-	const { relays: urls = relays, timeoutMs = 8000 } = opts;
+	const { relays: urls = relays, timeoutMs } = opts;
 	if (!urls.length) return [];
 	const events = await lastValueFrom(
-		pool.request(urls, filters, { ...authOpts(), timeout: timeoutMs }).pipe(
-			toArray(),
-			catchError(() => of([] as NostrEvent[]))
-		),
+		pool
+			.request(urls, filters, { ...authOpts(), ...(timeoutMs ? { timeout: timeoutMs } : {}) })
+			.pipe(
+				// before toArray: events received so far survive a timeout or relay failure
+				catchError((err) => {
+					console.warn('[nostr/query]', err);
+					return EMPTY;
+				}),
+				toArray()
+			),
 		{ defaultValue: [] as NostrEvent[] }
 	);
 	// ask the store only after all are added: a later event may supersede or delete an earlier one
@@ -42,7 +48,7 @@ export async function query(
 	for (const e of added) {
 		const now = isReplaceable(e.kind)
 			? eventStore.getReplaceable(e.kind, e.pubkey, getReplaceableIdentifier(e))
-			: eventStore.getEvent(e.id);
+			: (eventStore.getEvent(e.id) ?? (e.kind === 5 ? e : undefined)); // the store applies kind 5 but keeps none
 		if (now) held.set(now.id, now);
 	}
 	return [...held.values()];

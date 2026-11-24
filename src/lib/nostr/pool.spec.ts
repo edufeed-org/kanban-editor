@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { of } from 'rxjs';
+import { of, concat, throwError } from 'rxjs';
 import { PrivateKeySigner } from 'applesauce-signers';
 import { finalizeEvent, verifyEvent, generateSecretKey } from 'nostr-tools';
 import { pool, publish, query, setDefaultRelays } from './pool';
@@ -59,6 +59,30 @@ describe('query', () => {
 		const res = await query({ kinds: [30301] });
 		expect(res).toHaveLength(1);
 		expect(res[0].created_at).toBe(200);
+	});
+
+	it('keeps events received before a timeout', async () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		vi.spyOn(pool, 'request').mockReturnValue(
+			concat(of(rep(400)), throwError(() => new Error('TimeoutError'))) as any
+		);
+		const res = await query({ kinds: [30301] });
+		expect(res.map((e) => e.created_at)).toEqual([400]);
+		expect(warn).toHaveBeenCalled();
+	});
+
+	it('resolves [] and warns when all relays fail', async () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		vi.spyOn(pool, 'request').mockReturnValue(throwError(() => new Error('all failed')) as any);
+		expect(await query({ kinds: [1] })).toEqual([]);
+		expect(warn).toHaveBeenCalled();
+	});
+
+	it('returns kind-5 deletion events', async () => {
+		const del = finalizeEvent({ kind: 5, created_at: 500, tags: [['e', 'x'.repeat(64)]], content: '' }, sk);
+		vi.spyOn(pool, 'request').mockReturnValue(of(del, del) as any);
+		const res = await query({ kinds: [5] });
+		expect(res.map((e) => e.id)).toEqual([del.id]);
 	});
 
 	it('drops events with bad signatures', async () => {
