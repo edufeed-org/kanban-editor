@@ -4,7 +4,8 @@
 	import { Button } from "$lib/components/ui/button/index.js";
 	import { Skeleton } from "$lib/components/ui/skeleton/index.js";
 	import { Badge } from "$lib/components/ui/badge/index.js";
-	import { query } from "$lib/nostr/pool";
+	import { query, pool, defaultRelays } from "$lib/nostr/pool";
+	import { emptyResultMessage, NO_RELAYS_MESSAGE } from "./publicBoardsMessage";
 	import { nostrEventToBoard } from "$lib/utils/nostrEvents.js";
 	import type { BoardProps } from "$lib/classes/BoardModel.js";
 	import { goto } from "$app/navigation";
@@ -47,6 +48,10 @@
 		currentPage = 0;
 
 		try {
+			if (defaultRelays().length === 0) {
+				error = NO_RELAYS_MESSAGE;
+				return;
+			}
 			console.log("🌐 Fetching public boards from relays...");
 			const fetchWithTimeout = (filter: any, timeoutMs = 5000) => query(filter, { timeoutMs });
 
@@ -86,7 +91,8 @@
 			}
 
 			if (events.length === 0) {
-				error = "Keine Boards in den Relays gefunden";
+				const urls = defaultRelays();
+				error = emptyResultMessage(urls, urls.filter((u) => pool.relay(u).connected).length);
 				console.log("❌ No boards found in any approach");
 				return;
 			}
