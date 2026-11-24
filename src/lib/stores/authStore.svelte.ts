@@ -1,5 +1,5 @@
 import { persisted } from "svelte-persisted-store";
-import { ExtensionSigner, NostrConnectSigner, PrivateKeySigner } from "applesauce-signers";
+import { ExtensionMissingError, ExtensionSigner, NostrConnectSigner, PrivateKeySigner } from "applesauce-signers";
 import * as nip19 from "nostr-tools/nip19";
 import { get } from 'svelte/store'
 
@@ -43,8 +43,8 @@ export interface SessionUser {
 export const NIP46_PERMISSIONS = NostrConnectSigner.buildSigningPermissions([
   ...new Set([
     ...Object.values(EVENT_KINDS),
-    // signed outside nostrEvents.ts: profile, presence, relay auth, long-form export, AMB, communities, snapshots
-    0, 20000, 22242, 30023, 30142, 30222, 30303,
+    // signed outside nostrEvents.ts: profile, presence, relay auth, NIP-51 sets, long-form export, AMB, communities, snapshots
+    0, 20000, 22242, 30000, 30023, 30142, 30222, 30303,
   ]),
 ]);
 
@@ -500,6 +500,8 @@ export class AuthStore {
             console.warn("⚠️ NIP-07 Signer rekonstruktion fehlgeschlagen:", error);
             // Fall back to demo if NIP-07 fails
             signer = null;
+            // A missing extension may still inject late; any other failure (e.g. another account) must not sign
+            if (!(error instanceof ExtensionMissingError)) setSigner(null);
           }
         } else if (stored.signerType === "nsec") {
           // 🔑 nsec-Restore: Nur wenn es noch im sessionStorage ist

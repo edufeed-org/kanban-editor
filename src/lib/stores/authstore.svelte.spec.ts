@@ -167,6 +167,39 @@ describe('AuthStore (unit)', () => {
 		expect(currentSigner()).toBeNull();
 	});
 
+	it('restoreSession clears the signer when the NIP-07 pubkey mismatches', async () => {
+		const a = getPublicKey(generateSecretKey());
+		const b = getPublicKey(generateSecretKey());
+		// @ts-ignore
+		window.nostr = { getPublicKey: async () => a, signEvent: vi.fn() };
+		await store.loginWithNip07();
+		setSigner(null);
+		// @ts-ignore
+		window.nostr = { getPublicKey: async () => b, signEvent: vi.fn() };
+
+		const restored = new AuthStore();
+		await restored.restoreSession();
+
+		expect(currentSigner()).toBeNull();
+		// @ts-ignore
+		delete window.nostr;
+	});
+
+	it('restoreSession keeps the NIP-07 signer when the extension injects late', async () => {
+		const pk = getPublicKey(generateSecretKey());
+		// @ts-ignore
+		window.nostr = { getPublicKey: async () => pk, signEvent: vi.fn() };
+		await store.loginWithNip07();
+		setSigner(null);
+		// @ts-ignore
+		delete window.nostr;
+
+		const restored = new AuthStore();
+		await restored.restoreSession();
+
+		expect(currentSigner()).not.toBeNull();
+	});
+
 	it('logout clears the signer and the nsec', async () => {
 		await store.loginWithNsec(nip19.nsecEncode(generateSecretKey()));
 		await store.logout();
@@ -221,6 +254,25 @@ describe('AuthStore (unit)', () => {
 		for (const kind of Object.values(EVENT_KINDS)) {
 			expect(NIP46_PERMISSIONS).toContain(`sign_event:${kind}`);
 		}
+	});
+
+	it('NIP46_PERMISSIONS covers every literal kind the app builds an event with', () => {
+		const sources = import.meta.glob(['/src/**/*.{ts,svelte}', '!/src/**/*.{spec,test}.ts'], {
+			query: '?raw',
+			import: 'default',
+			eager: true
+		}) as Record<string, string>;
+		// `kind: <n>` object literals and sharing.ts's `template(<n>, …)` helper; filters use `kinds: [...]`
+		const literal = /\bkind:\s*(\d+)|\btemplate\(\s*(\d+)/g;
+		const missing: string[] = [];
+		for (const [file, src] of Object.entries(sources)) {
+			for (const m of src.matchAll(literal)) {
+				const kind = m[1] ?? m[2];
+				if (!NIP46_PERMISSIONS.includes(`sign_event:${kind}`)) missing.push(`${file}: ${kind}`);
+			}
+		}
+		expect(Object.keys(sources).length).toBeGreaterThan(50);
+		expect(missing).toEqual([]);
 	});
 
 	it('superseded QR wait resolves null instead of rejecting', async () => {

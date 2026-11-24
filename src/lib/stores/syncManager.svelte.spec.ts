@@ -216,6 +216,27 @@ describe('SyncManager', () => {
       expect(syncManager.getQueuedEvents().length).toBe(1);
     });
 
+    it('publishOrQueue queues the signed event when every relay rejects', async () => {
+      syncManager.forceOnlineStatus(true);
+      vi.mocked(publish).mockRejectedValue(new Error('no relay accepted'));
+
+      await syncManager.publishOrQueue(tpl(30302), 'card');
+
+      const queued = JSON.parse(syncManager.getQueuedEvents()[0].event);
+      expect(queued).toMatchObject({ id: expect.stringMatching(/^id-/), sig: 'sig', kind: 30302 });
+      expect(sign).toHaveBeenCalledTimes(1);
+    });
+
+    it('publishOrQueue queues the template when signing fails', async () => {
+      syncManager.forceOnlineStatus(true);
+      vi.mocked(sign).mockRejectedValue(new Error('user rejected'));
+
+      await syncManager.publishOrQueue(tpl(30302), 'card');
+
+      expect(JSON.parse(syncManager.getQueuedEvents()[0].event)).toEqual(tpl(30302));
+      expect(publish).not.toHaveBeenCalled();
+    });
+
     it('should fail publish if no signer available', async () => {
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
       vi.mocked(currentSigner).mockReturnValue(null);

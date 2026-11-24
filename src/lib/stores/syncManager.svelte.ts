@@ -50,6 +50,13 @@ export interface SyncConfig {
   syncIntervalMs?: number;
 }
 
+/** Publish failed after signing: carries the signed event so the queue never re-signs it */
+class SignedPublishError extends Error {
+  constructor(public signed: NostrEvent, cause: unknown) {
+    super('Publish failed after signing', { cause });
+  }
+}
+
 export class SyncManager {
   private isOnline = $state(typeof window !== 'undefined' ? navigator.onLine : true);
   private isSyncing = $state(false);
@@ -117,7 +124,9 @@ export class SyncManager {
           return signed; // signed event with ID
         } catch (error) {
           console.warn('[SyncManager] Publish failed, will queue:', error);
-          await this.queueEvent(event, type, priority, publishState, targetRelays);
+          // signed: queue the signed copy (no second prompt, no other account); template only if signing failed
+          const toQueue = error instanceof SignedPublishError ? error.signed : event;
+          await this.queueEvent(toQueue, type, priority, publishState, targetRelays);
           return undefined;
         }
       } else {
@@ -166,7 +175,7 @@ export class SyncManager {
           return signed;
         } catch (err) {
           console.warn(`[SyncManager] publish attempt ${attempt + 1} failed:`, err);
-          if (attempt === maxAttempts - 1) throw err;
+          if (attempt === maxAttempts - 1) throw new SignedPublishError(signed, err);
           await new Promise(res => setTimeout(res, 500 * Math.pow(2, attempt)));
         }
       }
