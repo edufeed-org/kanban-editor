@@ -13,7 +13,7 @@
     import CheckIcon from "@lucide/svelte/icons/check";
     import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
     import { toast } from "svelte-sonner";
-    import { createBoardNaddr, createBoardNaddrUrl, slugifyBoardName } from "$lib/utils/nostrEvents";
+    import { createBoardNaddr, createBoardNaddrUrl, slugifyBoardName, shortlinkAuthorSegment } from "$lib/utils/nostrEvents";
     import * as nip19 from 'nostr-tools/nip19';
     import QRCode from 'qrcode';
     import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
@@ -77,7 +77,22 @@
     let naddrLink = $derived(naddrPath ? `${baseUrl}${naddrPath}` : '');
     
     // Vollständiger Kurzlink (kombiniert baseUrl + Slug)
-    let shortlinkUrl = $derived(shortlinkSlug ? `${baseUrl}/b/${shortlinkSlug}` : '');
+    // Kurzlinks sind autor-gescoped (/b/<nip05|npub>/<slug>): nur Events dieses Autors zaehlen
+    let authorSegment = $state('');
+    $effect(() => {
+        const user = authStore.currentUser;
+        if (!open || !user?.pubkey) return;
+        authorSegment = shortlinkAuthorSegment(user.pubkey);
+        const nip05 = user.profile?.nip05;
+        if (nip05) {
+            authStore.verifyNip05(nip05).then((ok) => {
+                if (ok && authStore.currentUser?.pubkey === user.pubkey) {
+                    authorSegment = shortlinkAuthorSegment(user.pubkey, nip05);
+                }
+            });
+        }
+    });
+    let shortlinkUrl = $derived(shortlinkSlug && authorSegment ? `${baseUrl}/b/${authorSegment}/${shortlinkSlug}` : '');
     
     let userRole = $state<BoardRole>(BoardRole.VIEWER);
     let canInviteEditors = $derived(userRole === BoardRole.OWNER);
@@ -699,7 +714,7 @@
                         <!-- Slug-Input + Aktions-Buttons (alles in einer Zeile) -->
                         <div class="flex gap-2">
                             <div class="flex-1 flex items-center gap-0 border rounded-md overflow-hidden bg-muted/30">
-                                <span class="px-2 text-xs text-muted-foreground whitespace-nowrap select-none">/b/</span>
+                                <span class="px-2 text-xs text-muted-foreground whitespace-nowrap select-none truncate max-w-[14rem]" title="/b/{authorSegment}/">/b/{authorSegment}/</span>
                                 <input
                                     type="text"
                                     value={shortlinkSlug}

@@ -17,6 +17,7 @@
 
 import type { EventTemplate, NostrEvent } from 'nostr-tools';
 import * as nip19 from 'nostr-tools/nip19';
+import { queryProfile } from 'nostr-tools/nip05';
 import { query } from '$lib/nostr/pool';
 import type { Board, Column, Card, Comment } from '../classes/BoardModel.js';
 import type { BoardProps, CardProps, ColumnProps } from '../classes/BoardModel.js';
@@ -995,13 +996,51 @@ export async function resolveShortlink(
     '#d': [slug]
   };
 
-  const event = (await query(filter))[0];
+  const events = await query(filter);
+  const event = events.reduce<NostrEvent | undefined>((a, b) => (!a || b.created_at > a.created_at ? b : a), undefined);
 
   if (!event) return null;
 
-  // Bevorzuge r-Tag, Fallback auf content
-  const rTag = event.tags.find(t => t[0] === 'r')?.[1];
-  return rTag || event.content || null;
+  // Bevorzuge r-Tag, Fallback auf content; nur gueltige naddr (Autor des Links buergt fuer das Ziel)
+  const target = event.tags.find(t => t[0] === 'r')?.[1] || event.content;
+  try {
+    return target && nip19.decode(target).type === 'naddr' ? target : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Autor-Segment eines Kurzlinks (/b/<autor>/<slug>) → hex pubkey.
+ * Akzeptiert NIP-05 (`name@domain`, `domain` = `_@domain`), npub oder 64-Zeichen-Hex.
+ */
+export async function resolveAuthorIdentifier(identifier: string): Promise<string | null> {
+  const id = decodeURIComponent(identifier).trim().toLowerCase();
+  if (/^[0-9a-f]{64}$/.test(id)) return id;
+  if (id.startsWith('npub1')) {
+    try {
+      const decoded = nip19.decode(id);
+      return decoded.type === 'npub' ? decoded.data : null;
+    } catch {
+      return null;
+    }
+  }
+  if (!id.includes('.')) return null;
+  const profile = await queryProfile(id.includes('@') ? id : `_@${id}`).catch(() => null);
+  return profile?.pubkey ?? null;
+}
+
+/** Autor-Segment fuer neue Kurzlinks: verifizierte NIP-05 (ohne `_@`), sonst npub */
+export function shortlinkAuthorSegment(pubkey: string, verifiedNip05?: string | null): string {
+  if (verifiedNip05) return verifiedNip05.toLowerCase().replace(/^_@/, '');
+  return nip19.npubEncode(pubkey);
+}
+
+/** Loest /b/<autor>/<slug> auf: nur das Kind-30491-Event genau dieses Autors zaehlt. */
+export async function resolveScopedShortlink(author: string, slug: string): Promise<string | null> {
+  const pubkey = await resolveAuthorIdentifier(author);
+  if (!pubkey) return null;
+  return resolveShortlink(slug, pubkey);
 }
 
 /** true, wenn `target` ein naddr ist, dessen pubkey `pubkey` entspricht */

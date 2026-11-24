@@ -1,9 +1,24 @@
 # 🔗 Kurzlink-Feature (URL Shortener via Nostr)
 
-**Version:** 1.0  
-**Status:** ✅ COMPLETE (26 Unit-Tests)  
-**Datum:** 21. Februar 2026  
-**Branch:** `feature/urlshortener`
+**Version:** 2.0 (autor-gescoped)  
+**Status:** ✅ COMPLETE  
+**Datum:** 24. November 2026 (v1.0: 21. Februar 2026, Branch `feature/urlshortener`)
+
+---
+
+## ⚠️ v2.0: Kurzlinks enthalten den Autor
+
+**Format:** `/b/<autor>/<slug>`, z.B. `https://kanban.edufeed.org/b/laoc@edufeed.org/mein-projekt`
+
+- `<autor>` = verifizierte **NIP-05** des Erstellers (`name@domain`; `_@domain` wird als `domain` geschrieben), sonst seine **npub**.
+- Aufloesung: Autor → pubkey (NIP-05 via `nostr-tools/nip05`, npub/hex direkt), dann `{kinds:[30491], authors:[pubkey], '#d':[slug]}`. Nur das Event dieses Autors zaehlt; das Ziel muss ein gueltiges `naddr` sein.
+- **Warum:** Ein Addressable Event ist `kind + pubkey + d-tag`. Ein reiner Slug (`/b/<slug>`) laesst den pubkey weg; jeder kann ein Event mit demselben `d`-Tag und spaeterem (frei waehlbarem) `created_at` publizieren. Ohne Autor kann kein Client den echten Link von einem gekaperten unterscheiden.
+- Editoren koennen eigene Kurzlinks erstellen (sie buergen mit ihrem Schluessel); Slug-Kollisionen werden nur noch gegen die eigenen Events des Signers geprueft.
+- **Legacy `/b/<slug>`** funktioniert weiter, akzeptiert aber nur Events, deren Ziel-`naddr` dem Signer gehoert. Neue Links werden nur noch im v2-Format erzeugt.
+- Kind 30491 ist kein NIP-Kind (app-spezifisch).
+- Route: `src/routes/b/[...path]/`; Code: `resolveScopedShortlink`, `resolveAuthorIdentifier`, `shortlinkAuthorSegment` in `src/lib/utils/nostrEvents.ts`.
+
+Die folgenden Abschnitte beschreiben v1.0; wo dort `/b/<slug>` steht, gilt fuer neue Links `/b/<autor>/<slug>`.
 
 ---
 

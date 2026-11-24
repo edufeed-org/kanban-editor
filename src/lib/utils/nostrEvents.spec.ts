@@ -7,6 +7,9 @@ import {
     createColumnOrderPatchEvent, 
     nostrEventToCard,
     createBoardNaddr,
+    resolveAuthorIdentifier,
+    resolveScopedShortlink,
+    shortlinkAuthorSegment,
     createBoardNaddrUrl,
     decodeBoardNaddr,
     slugifyBoardName,
@@ -20,6 +23,7 @@ import {
 } from './nostrEvents.js';
 import { Card } from '../classes/BoardModel.js';
 import { query } from '$lib/nostr/pool';
+import * as nip19 from 'nostr-tools/nip19';
 
 vi.mock('$lib/nostr/pool', () => ({ query: vi.fn() }));
 
@@ -564,7 +568,7 @@ describe('nostrEvents - Shortlink', () => {
     describe('resolveShortlink', () => {
 
         it('should resolve slug via r-tag', async () => {
-            const expectedNaddr = 'naddr1abc123resolved';
+            const expectedNaddr = createBoardNaddr('board-1', 'c'.repeat(64));
             vi.mocked(query).mockResolvedValue([{
                     tags: [['d', 'my-slug'], ['r', expectedNaddr]],
                     content: 'fallback-content',
@@ -580,13 +584,14 @@ describe('nostrEvents - Shortlink', () => {
         });
 
         it('should fallback to content when no r-tag', async () => {
+            const fallback = createBoardNaddr('board-2', 'c'.repeat(64));
             vi.mocked(query).mockResolvedValue([{
                     tags: [['d', 'my-slug']],
-                    content: 'naddr1fallback',
+                    content: fallback,
                 }] as any);
 
             const result = await resolveShortlink('my-slug', 'author-pub');
-            expect(result).toBe('naddr1fallback');
+            expect(result).toBe(fallback);
         });
 
         it('should return null when event not found', async () => {
@@ -604,6 +609,40 @@ describe('nostrEvents - Shortlink', () => {
 
             const result = await resolveShortlink('my-slug', 'author-pub');
             expect(result).toBeNull();
+        });
+    });
+
+    describe('author-scoped shortlinks (/b/<autor>/<slug>)', () => {
+        const PK = 'd'.repeat(64);
+
+        it('resolves npub and hex author segments without network', async () => {
+            expect(await resolveAuthorIdentifier(PK)).toBe(PK);
+            expect(await resolveAuthorIdentifier(nip19.npubEncode(PK))).toBe(PK);
+            expect(await resolveAuthorIdentifier('not-an-id')).toBeNull();
+        });
+
+        it('only queries the given author and ignores non-naddr targets', async () => {
+            vi.mocked(query).mockResolvedValue([
+                { created_at: 2, tags: [['d', 's'], ['r', 'https://evil.example']], content: '' }
+            ] as any);
+            expect(await resolveScopedShortlink(PK, 's')).toBeNull();
+            expect(query).toHaveBeenLastCalledWith({ kinds: [EVENT_KINDS.SHORTLINK], authors: [PK], '#d': ['s'] });
+        });
+
+        it('accepts a link to another author\'s board (editor-made links) and takes the newest', async () => {
+            const older = createBoardNaddr('old', 'e'.repeat(64));
+            const newer = createBoardNaddr('new', 'e'.repeat(64));
+            vi.mocked(query).mockResolvedValue([
+                { created_at: 1, tags: [['r', older]], content: '' },
+                { created_at: 5, tags: [['r', newer]], content: '' }
+            ] as any);
+            expect(await resolveScopedShortlink(nip19.npubEncode(PK), 's')).toBe(newer);
+        });
+
+        it('builds the author segment from verified NIP-05, else npub', () => {
+            expect(shortlinkAuthorSegment(PK, '_@edufeed.org')).toBe('edufeed.org');
+            expect(shortlinkAuthorSegment(PK, 'Laoc@edufeed.org')).toBe('laoc@edufeed.org');
+            expect(shortlinkAuthorSegment(PK)).toBe(nip19.npubEncode(PK));
         });
     });
 

@@ -1,20 +1,18 @@
 <script lang="ts">
     /**
-     * Shortlink-Resolver Route: /b/[slug]
-     * 
-     * Löst einen Kurzlink (z.B. /b/projekt-x) auf:
-     * 1. Nimm den Slug aus der URL
-     * 2. Warte auf Nostr-Bereitschaft
-     * 3. Suche Shortlink-Event (Kind 30491) mit d-Tag = slug
-     * 4. Lese den naddr aus dem Event
-     * 5. Leite zur /cardsboard/[naddr] Route weiter
+     * Shortlink-Resolver Route: /b/<autor>/<slug> (legacy: /b/<slug>)
+     *
+     * Ein Addressable Event ist kind + pubkey + d-tag. Erst der Autor im Link macht den
+     * Kurzlink eindeutig: <autor> = NIP-05 (name@domain, domain fuer _@domain) oder npub.
+     * Nur das Kind-30491-Event dieses Autors zaehlt; legacy /b/<slug> nimmt nur Events,
+     * die auf ein eigenes Board des Signers zeigen.
      */
     import { page } from '$app/stores';
     import { base } from '$app/paths';
     import { goto } from '$app/navigation';
     import { onMount } from 'svelte';
     import { boardStore } from '$lib/stores/kanbanStore.svelte.js';
-    import { resolveShortlinkBySlug } from '$lib/utils/nostrEvents.js';
+    import { resolveShortlinkBySlug, resolveScopedShortlink } from '$lib/utils/nostrEvents.js';
     import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
     import AlertCircleIcon from '@lucide/svelte/icons/alert-circle';
     import LinkIcon from '@lucide/svelte/icons/link';
@@ -27,12 +25,12 @@
 
     async function resolveAndRedirect() {
         try {
-            const slug = $page.params.slug;
+            const { author, slug } = $page.data as { author: string | null; slug: string };
             if (!slug) {
                 throw new Error('Kein Kürzel in URL');
             }
 
-            resolvedSlug = slug;
+            resolvedSlug = author ? `${author}/${slug}` : slug;
             loadingStep = 'Verbindung wird aufgebaut...';
 
             // Warte auf Nostr (max 10s statt 5s — initializeNostr lädt auch Boards)
@@ -49,9 +47,11 @@
             // Shortlink-Event von Nostr laden (mit Retry-Logik in resolveShortlinkBySlug)
             loadingStep = `Kurzlink "${slug}" auf Nostr suchen...`;
 
-            const result = await resolveShortlinkBySlug(slug, 3);
+            const naddr = author
+                ? await resolveScopedShortlink(author, slug)
+                : (await resolveShortlinkBySlug(slug, 3))?.naddr;
 
-            if (!result) {
+            if (!naddr) {
                 status = 'not-found';
                 return;
             }
@@ -59,7 +59,7 @@
             loadingStep = 'Weiterleitung zum Board...';
 
             // Weiterleitung zur naddr-Route
-            const naddrPath = `${base}/cardsboard/${result.naddr}`;
+            const naddrPath = `${base}/cardsboard/${naddr}`;
             await goto(naddrPath, { replaceState: true });
 
         } catch (error) {
