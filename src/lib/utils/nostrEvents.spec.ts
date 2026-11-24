@@ -15,6 +15,7 @@ import {
     resolveShortlink,
     resolveShortlinkBySlug,
     clearShortlinkCache,
+    cacheShortlink,
     EVENT_KINDS
 } from './nostrEvents.js';
 import { Card } from '../classes/BoardModel.js';
@@ -118,6 +119,20 @@ describe('nostrEvents - Card Serialization', () => {
     });
     
     describe('nostrEventToCard - Round-Trip', () => {
+        it('should drop non-http(s) links from r tags', () => {
+            const card = nostrEventToCard({
+                kind: 30302, id: 'e1', pubkey: 'pk', sig: 's', created_at: 1, content: '',
+                tags: [
+                    ['d', 'card-1'], ['title', 'T'],
+                    ['r', 'javascript:alert(1)', 'bad'],
+                    ['r', 'data:text/html,<script>', 'bad2'],
+                    ['r', 'https://example.com', 'ok'],
+                    ['r', 'HTTP://example.org', 'ok2'],
+                ],
+            } as any);
+            expect(card.links?.map(l => l.url)).toEqual(['https://example.com', 'HTTP://example.org']);
+        });
+
         it('should preserve image in round-trip', () => {
             const card = new Card({
                 heading: 'Test Card',
@@ -593,25 +608,26 @@ describe('nostrEvents - Shortlink', () => {
     });
 
     describe('resolveShortlinkBySlug', () => {
+        const PK_A = 'a'.repeat(64);
+        const PK_B = 'b'.repeat(64);
+        const PK_C = 'c'.repeat(64);
+        const naddrOf = (pk: string, id = 'board-1') => createBoardNaddr(id, pk);
+        const ev = (pubkey: string, target: string, created_at: number, withR = true) => ({
+            tags: withR ? [['d', 'slug'], ['r', target]] : [['d', 'slug']],
+            content: target,
+            pubkey,
+            created_at,
+        });
 
         beforeEach(() => {
             clearShortlinkCache();
         });
 
         it('should resolve slug without author', async () => {
-            const expectedNaddr = 'naddr1resolved-no-author';
-            const mockEvents = [
-                {
-                    tags: [['d', 'test-slug'], ['r', expectedNaddr]],
-                    content: expectedNaddr,
-                    pubkey: 'pubkey-abc',
-                    created_at: 1000,
-                }
-            ];
-            vi.mocked(query).mockResolvedValue(mockEvents as any);
+            vi.mocked(query).mockResolvedValue([ev(PK_A, naddrOf(PK_A), 1000)] as any);
 
-            const result = await resolveShortlinkBySlug('test-slug');
-            expect(result).toEqual({ naddr: expectedNaddr, authorPubkey: 'pubkey-abc' });
+            const result = await resolveShortlinkBySlug('slug');
+            expect(result).toEqual({ naddr: naddrOf(PK_A), authorPubkey: PK_A });
         });
 
         it('should return null when no events found', async () => {
@@ -621,53 +637,46 @@ describe('nostrEvents - Shortlink', () => {
             expect(result).toBeNull();
         });
 
-        it('should pick latest event (Last-Write-Wins)', async () => {
-            const mockEvents = [
-                {
-                    tags: [['d', 'slug'], ['r', 'naddr-old']],
-                    content: 'naddr-old',
-                    pubkey: 'pubkey-old',
-                    created_at: 1000,
-                },
-                {
-                    tags: [['d', 'slug'], ['r', 'naddr-newest']],
-                    content: 'naddr-newest',
-                    pubkey: 'pubkey-new',
-                    created_at: 3000,
-                },
-                {
-                    tags: [['d', 'slug'], ['r', 'naddr-mid']],
-                    content: 'naddr-mid',
-                    pubkey: 'pubkey-mid',
-                    created_at: 2000,
-                },
-            ];
-            vi.mocked(query).mockResolvedValue(mockEvents as any);
+        it('should pick latest valid event (Last-Write-Wins)', async () => {
+            vi.mocked(query).mockResolvedValue([
+                ev(PK_A, naddrOf(PK_A), 1000),
+                ev(PK_B, naddrOf(PK_B), 3000),
+                ev(PK_C, naddrOf(PK_C), 2000),
+            ] as any);
 
             const result = await resolveShortlinkBySlug('slug');
-            expect(result).toEqual({ naddr: 'naddr-newest', authorPubkey: 'pubkey-new' });
+            expect(result).toEqual({ naddr: naddrOf(PK_B), authorPubkey: PK_B });
+        });
+
+        it('should ignore newer events pointing to a board of another author (hijack)', async () => {
+            vi.mocked(query).mockResolvedValue([
+                ev(PK_A, naddrOf(PK_A), 1000),
+                ev(PK_B, naddrOf(PK_A, 'other-board'), 5000), // B claims A's board
+                ev(PK_C, 'https://evil.example', 6000), // not an naddr
+            ] as any);
+
+            const result = await resolveShortlinkBySlug('slug', 0);
+            expect(result).toEqual({ naddr: naddrOf(PK_A), authorPubkey: PK_A });
+        });
+
+        it('should return null when only invalid events exist', async () => {
+            vi.mocked(query).mockResolvedValue([ev(PK_B, naddrOf(PK_A), 5000)] as any);
+
+            expect(await resolveShortlinkBySlug('slug', 0)).toBeNull();
         });
 
         it('should fallback to content when no r-tag', async () => {
-            const mockEvents = [
-                {
-                    tags: [['d', 'slug']],
-                    content: 'naddr-from-content',
-                    pubkey: 'pubkey-abc',
-                    created_at: 1000,
-                }
-            ];
-            vi.mocked(query).mockResolvedValue(mockEvents as any);
+            vi.mocked(query).mockResolvedValue([ev(PK_A, naddrOf(PK_A), 1000, false)] as any);
 
             const result = await resolveShortlinkBySlug('slug');
-            expect(result).toEqual({ naddr: 'naddr-from-content', authorPubkey: 'pubkey-abc' });
+            expect(result).toEqual({ naddr: naddrOf(PK_A), authorPubkey: PK_A });
         });
 
-        it('should return null when query returns nothing', async () => {
+        it('should ignore invalid cache entries', async () => {
+            cacheShortlink('slug', naddrOf(PK_A), PK_B);
             vi.mocked(query).mockResolvedValue([]);
 
-            const result = await resolveShortlinkBySlug('slug', 0);
-            expect(result).toBeNull();
+            expect(await resolveShortlinkBySlug('slug', 0)).toBeNull();
         });
     });
 });

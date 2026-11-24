@@ -253,7 +253,13 @@ export class AuthStore {
       const signer = await NostrConnectSigner.fromBunkerURI(connectionString.trim(), {
         pool,
         permissions: NIP46_PERMISSIONS,
-        onAuth: async (url) => { window.open(url, "auth", "width=600,height=600") },
+        onAuth: async (url) => {
+          // Auth-URL kommt vom Bunker: nur https öffnen (kein javascript:/data:)
+          let safe = false;
+          try { safe = new URL(url).protocol === 'https:'; } catch { /* ungültige URL */ }
+          if (safe) window.open(url, "auth", "width=600,height=600");
+          else console.warn('[Auth] NIP-46 auth URL abgelehnt (kein https):', url);
+        },
       });
       const pubkey = await signer.getPublicKey();
       setSigner(signer); // before the profile query: AUTH-protected relays need it

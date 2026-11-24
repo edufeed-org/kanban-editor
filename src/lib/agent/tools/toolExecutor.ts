@@ -341,6 +341,8 @@ export interface ExecutionContext {
         publishBoardIfOwner?: () => void;
     };
     triggerUpdate: () => void;
+    /** Rückfrage beim Nutzer vor destruktiven Tools; false = abbrechen. Ohne confirm wird ohne Rückfrage ausgeführt. */
+    confirm?: (message: string) => boolean | Promise<boolean>;
 }
 
 // ============================================================================
@@ -450,12 +452,8 @@ async function executePopulateBoard(args: any, ctx: ExecutionContext): Promise<T
         }
     }
     
-    const effectiveRemoveUnusedColumns =
-        typeof args.removeUnusedColumns === 'boolean'
-            ? args.removeUnusedColumns
-            : Array.isArray(columns) && columns.length > 0
-                ? true
-                : false;
+    // Nur auf ausdrücklichen Wunsch löschen – sonst kann die KI das Board leeren
+    const effectiveRemoveUnusedColumns = args.removeUnusedColumns === true;
 
     console.log('🎨 populate_board:', { title, columnCount: columns?.length, removeUnusedColumns: effectiveRemoveUnusedColumns });
     
@@ -1391,6 +1389,33 @@ async function executeImportUrlContentTool(args: any, ctx: ExecutionContext): Pr
 // ============================================================================
 
 /**
+ * Liefert eine Rückfrage-Nachricht für destruktive Tool-Calls, sonst null
+ */
+export function describeDestructiveCall(toolName: string, args: any, board: Board): string | null {
+    if (toolName === 'delete_column') {
+        const ref = args?.column_id || args?.columnId || args?.columnName || args?.column;
+        const column = ref ? resolveColumn(board, ref) : undefined;
+        return column
+            ? `Die KI möchte die Spalte "${column.name}" (${column.cards.length} Karten) löschen. Fortfahren?`
+            : null;
+    }
+    if (toolName === 'delete_card') {
+        const ref = args?.card_id || args?.cardId || args?.card;
+        const found = ref ? resolveCard(board, ref) : null;
+        return found ? `Die KI möchte die Karte "${found.card.heading}" löschen. Fortfahren?` : null;
+    }
+    if ((toolName === 'populate_board' || toolName === 'create_board') && args?.removeUnusedColumns === true) {
+        const keep = Array.isArray(args.columns)
+            ? args.columns.map((c: any) => String(c?.name ?? '').toLowerCase().trim())
+            : null;
+        const doomed = keep ? board.columns.filter(c => !keep.includes(c.name.toLowerCase().trim())) : board.columns;
+        if (doomed.length === 0) return null;
+        return `Die KI möchte folgende Spalten inkl. Karten löschen: ${doomed.map(c => `"${c.name}"`).join(', ')}. Fortfahren?`;
+    }
+    return null;
+}
+
+/**
  * Führt einen einzelnen Tool-Call aus
  */
 export async function executeToolCall(
@@ -1421,6 +1446,16 @@ export async function executeToolCall(
     }
     
     console.log(`🔧 Executing tool: ${toolName}`, args);
+
+    const confirmMessage = describeDestructiveCall(toolName, args, ctx.board);
+    if (confirmMessage && ctx.confirm && !(await ctx.confirm(confirmMessage))) {
+        return {
+            tool_call_id: toolCall.id,
+            tool_name: toolName,
+            success: false,
+            error: 'Vom Nutzer abgebrochen'
+        };
+    }
     
     let result: ToolResult;
     

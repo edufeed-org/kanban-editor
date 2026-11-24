@@ -28,6 +28,7 @@
   import { onMount, onDestroy } from 'svelte';
   import { toast } from 'svelte-sonner';
   import SettingsDialog from './SettingsDialog.svelte';
+  import MarkdownRenderer from '$lib/components/ui/markdown-renderer/MarkdownRenderer.svelte';
   
   // ?? Tool-Based AI System (MCP-Style)
   import {
@@ -328,13 +329,14 @@ Antworte NUR mit der Markdown-Zusammenfassung, ohne zusätzliche Erklärungen.`;
               boardStore.createCard(columnId, heading, content, options),
             editCard: (cardId: string, updates: any) => boardStore.editCard(cardId, updates),
             deleteCard: (cardId: string) => boardStore.deleteCard(cardId),
-            moveCard: (cardId: string, fromColumnId: string, toColumnId: string) => boardStore.handleCardMove(cardId, fromColumnId, toColumnId),
+            moveCard: (cardId: string, fromColumnId: string, toColumnId: string) => boardStore.moveCard(cardId, fromColumnId, toColumnId),
             updateBoardMeta: (updates: { name?: string; description?: string; tags?: string[] }) => boardStore.updateCurrentBoardMeta(updates),
             publishColumnPatchBatch: (args: { columns?: Array<{ id: string; name?: string; color?: string }>; deletedColumnIds?: string[]; columnOrder?: string[]; cardIdsToPublish?: string[] }) =>
               boardStore.publishColumnPatchBatch(args),
             publishBoardIfOwner: () => boardStore.publishBoardIfOwner()
           },
-          triggerUpdate: () => console.warn('[AIPanel] triggerUpdate called - use boardStore API methods instead')
+          triggerUpdate: () => console.warn('[AIPanel] triggerUpdate called - use boardStore API methods instead'),
+          confirm: (message: string) => window.confirm(message)
         };
         
         // Execute tool calls
@@ -520,15 +522,7 @@ Antworte NUR mit der Markdown-Zusammenfassung, ohne zusätzliche Erklärungen.`;
           <p class="text-[9px] text-muted-foreground uppercase tracking-wide mb-1">Aktuelle Beschreibung</p>
           {#if boardStore.boardMeta?.description}
             <div class="text-[11px] text-foreground/80 bg-background rounded p-2 border max-h-32 overflow-y-auto prose prose-xs dark:prose-invert max-w-none">
-              {@html boardStore.boardMeta.description
-                .replace(/\n\n/g, '</p><p class="mt-1">')
-                .replace(/\n/g, '<br />')
-                .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-                .replace(/\*(.+?)\*/g, '<em>$1</em>')
-                .replace(/^## (.+)$/gm, '<h4 class="font-semibold mt-2 mb-1 text-xs">$1</h4>')
-                .replace(/^### (.+)$/gm, '<h5 class="font-medium mt-1 mb-0.5 text-[11px]">$1</h5>')
-                .replace(/^- (.+)$/gm, '<li class="ml-3">• $1</li>')
-              }
+              <MarkdownRenderer content={boardStore.boardMeta.description} />
             </div>
           {:else}
             <p class="text-[11px] text-muted-foreground italic bg-background rounded p-2 border">Keine Beschreibung vorhanden</p>

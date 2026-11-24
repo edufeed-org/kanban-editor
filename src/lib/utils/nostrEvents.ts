@@ -544,7 +544,8 @@ export function nostrEventToCard(event: NostrEvent): CardProps {
   const labels = labelTags.map(t => t[1]);
 
   // Extract links
-  const linkTags = tags.filter(t => t[0] === 'r');
+  // Nur http(s)-Links übernehmen (verhindert javascript:/data: URLs aus fremden Events)
+  const linkTags = tags.filter(t => t[0] === 'r' && /^https?:/i.test(t[1] ?? ''));
   const links = linkTags.map(t => ({
     id: `link-${t[1]}`, // Generate ID
     url: t[1],
@@ -1003,6 +1004,17 @@ export async function resolveShortlink(
   return rTag || event.content || null;
 }
 
+/** true, wenn `target` ein naddr ist, dessen pubkey `pubkey` entspricht */
+export function isOwnBoardNaddr(target: string | undefined, pubkey: string): boolean {
+  if (!target) return false;
+  try {
+    const decoded = nip19.decode(target);
+    return decoded.type === 'naddr' && decoded.data.pubkey === pubkey;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Löst einen Shortlink-Slug auf — ohne vorher den Author zu kennen.
  *
@@ -1020,7 +1032,7 @@ export async function resolveShortlinkBySlug(
 ): Promise<{ naddr: string; authorPubkey: string } | null> {
   // ── Schritt 1: Lokaler Cache (instant) ──
   const cached = lookupShortlinkCache(slug);
-  if (cached) {
+  if (cached && isOwnBoardNaddr(cached.naddr, cached.authorPubkey)) {
     console.log(`[Shortlink] ✅ Slug "${slug}" aus lokalem Cache aufgelöst`);
     return { naddr: cached.naddr, authorPubkey: cached.authorPubkey };
   }
@@ -1043,24 +1055,25 @@ export async function resolveShortlinkBySlug(
       const events = await query(filter);
 
       if (events.length > 0) {
-        // Nimm das neueste Event (Last-Write-Wins)
+        // Nur Shortlinks akzeptieren, die auf ein Board ihres eigenen Autors zeigen
+        // (sonst könnte jeder einen fremden Slug auf beliebige Ziele umbiegen);
+        // davon das neueste (Last-Write-Wins)
         let latest: NostrEvent | null = null;
+        let naddr: string | null = null;
         for (const ev of events) {
+          const target = ev.tags.find(t => t[0] === 'r')?.[1] || ev.content;
+          if (!isOwnBoardNaddr(target, ev.pubkey)) continue;
           if (!latest || ev.created_at > latest.created_at) {
             latest = ev;
+            naddr = target;
           }
         }
 
-        if (latest) {
-          const rTag = latest.tags.find(t => t[0] === 'r')?.[1];
-          const naddr = rTag || latest.content || null;
-
-          if (naddr) {
-            console.log(`[Shortlink] ✅ Slug "${slug}" via Relay aufgelöst (Versuch ${attempt + 1})`);
-            // Cache für zukünftige Lookups befüllen
-            cacheShortlink(slug, naddr, latest.pubkey);
-            return { naddr, authorPubkey: latest.pubkey };
-          }
+        if (latest && naddr) {
+          console.log(`[Shortlink] ✅ Slug "${slug}" via Relay aufgelöst (Versuch ${attempt + 1})`);
+          // Cache für zukünftige Lookups befüllen
+          cacheShortlink(slug, naddr, latest.pubkey);
+          return { naddr, authorPubkey: latest.pubkey };
         }
       }
 

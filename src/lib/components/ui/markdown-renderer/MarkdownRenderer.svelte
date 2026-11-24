@@ -1,101 +1,15 @@
 <script lang="ts">
-	import MarkdownIt from 'markdown-it';
-	import type Token from 'markdown-it/lib/token.mjs';
-	import type Renderer from 'markdown-it/lib/renderer.mjs';
-	import {
-		isFullyHtml,
-		normalizeBrTags
-	} from '$lib/components/ui/markdown/conversion.js';
-	
+	import { renderMarkdown } from './renderMarkdown.js';
+
 	interface Props {
 		content: string;
 		class?: string;
 	}
-	
+
 	let { content = '', class: className = '' }: Props = $props();
-	
-	// Markdown-it Instanz mit sinnvollen Optionen
-	const md = new MarkdownIt({
-		html: true,         // HTML erlauben (für bereits konvertierte Inhalte)
-		linkify: true,      // URLs automatisch zu Links konvertieren
-		typographer: true,  // Typografische Ersetzungen (Anführungszeichen etc.)
-		breaks: true        // Zeilenumbrüche als <br> rendern
-	});
-	
-	// Links in neuem Tab öffnen - mit korrekten Typen
-	type RenderRule = (tokens: Token[], idx: number, options: object, env: unknown, self: Renderer) => string;
-	
-	const defaultRender: RenderRule = md.renderer.rules.link_open || function(
-		tokens: Token[], 
-		idx: number, 
-		options: object, 
-		_env: unknown, 
-		self: Renderer
-	): string {
-		return self.renderToken(tokens, idx, options);
-	};
-	
-	md.renderer.rules.link_open = function(
-		tokens: Token[], 
-		idx: number, 
-		options: object, 
-		env: unknown, 
-		self: Renderer
-	): string {
-		const token = tokens[idx];
-		token.attrSet('target', '_blank');
-		token.attrSet('rel', 'noopener noreferrer');
-		return defaultRender(tokens, idx, options, env, self);
-	};
-	
-	// URLs in Markdown-Bild/Link-Syntax vor linkify schützen
-	// Verhindert, dass ![alt](url) oder [text](url) URLs doppelt verlinkt werden
-	function protectMarkdownUrls(text: string): { processed: string; urlMap: Map<string, string> } {
-		const urlMap = new Map<string, string>();
-		let counter = 0;
 
-		const processed = text.replace(
-			/(!?\[[^\]]*\])\(([^)]+)\)/g,
-			(match, prefix: string, url: string) => {
-				// Nur URLs schützen, die linkify erkennen würde
-				if (/https?:\/\/|ftp:\/\/|www\./i.test(url)) {
-					const key = `__MDPROT_${counter++}__`;
-					urlMap.set(key, url);
-					return `${prefix}(${key})`;
-				}
-				return match;
-			}
-		);
-
-		return { processed, urlMap };
-	}
-
-	// Intelligentes Rendering: Markdown konvertieren, HTML durchlassen nur wenn vollständig HTML
-	let renderedHtml = $derived.by(() => {
-		if (!content) return '';
-		
-		// Wenn Markdown-Syntax erkannt wird, IMMER konvertieren
-		// Das stellt sicher, dass **text** auch in gemischtem Content funktioniert
-		if (isFullyHtml(content)) {
-			return content;
-		}
-		
-		// <br>-Tags normalisieren (können von Turndown/TipTap stammen)
-		const normalized = normalizeBrTags(content);
-		
-		// URLs in Markdown-Bild/Link-Syntax vor linkify schützen
-		const { processed, urlMap } = protectMarkdownUrls(normalized);
-		
-		// Markdown zu HTML konvertieren
-		let html = md.render(processed);
-		
-		// Geschützte URLs wiederherstellen
-		for (const [key, url] of urlMap) {
-			html = html.replaceAll(key, url);
-		}
-		
-		return html;
-	});
+	// Markdown rendern und mit DOMPurify sanitisieren (Inhalte stammen von fremden Nostr-Events)
+	let renderedHtml = $derived(renderMarkdown(content));
 </script>
 
 <div class="markdown-rendered prose prose-sm max-w-none dark:prose-invert {className}">
