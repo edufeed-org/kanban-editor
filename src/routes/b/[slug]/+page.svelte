@@ -46,15 +46,10 @@
                 throw new Error('NDK konnte nicht initialisiert werden');
             }
 
-            const ndk = boardStore.nostrIntegration?.getNDK();
-            if (!ndk) {
-                throw new Error('NDK nicht verfügbar');
-            }
-
             // Shortlink-Event von Nostr laden (mit Retry-Logik in resolveShortlinkBySlug)
             loadingStep = `Kurzlink "${slug}" auf Nostr suchen...`;
 
-            const result = await resolveShortlinkBySlug(slug, ndk, 3);
+            const result = await resolveShortlinkBySlug(slug, 3);
 
             if (!result) {
                 status = 'not-found';

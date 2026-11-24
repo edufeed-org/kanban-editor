@@ -1,4 +1,5 @@
 import type NDK from '@nostr-dev-kit/ndk';
+import type { EventTemplate } from 'nostr-tools';
 import type { Board, Card, Comment } from '$lib/classes/BoardModel.js';
 import { toast } from 'svelte-sonner';
 
@@ -21,7 +22,7 @@ export async function publishBoard(ndk: NDK | undefined, board: Board): Promise<
 	if (!ndk) return null;
 
 	try {
-		const event = boardToNostrEvent(board, ndk);
+		const event = boardToNostrEvent(board);
 		const publishState = board.publishState || 'private';
 		const normalizedState = publishState as 'published' | 'private';
 
@@ -114,8 +115,7 @@ export async function publishCard(ndk: NDK | undefined, board: Board, cardId: st
 			column.id, // ⚠️ Column-ID (nicht Name!)
 			column.name, // ⚠️ Column-Name (für Display)
 			rank, // ⚠️ Position in Spalte
-			boardRef,
-			ndk
+			boardRef
 		);
 
 		const publishState = card.publishState || 'private';
@@ -182,7 +182,7 @@ export async function publishComment(
 
 		const cardRef = buildCardRef(board, cardId, card.author);
 		// IMPORTANT: `e`-tag should reference the actual Nostr event id of the card (not the d-tag)
-		const event = createCommentEvent(comment.text, cardRef, card.eventId || '', ndk);
+		const event = createCommentEvent(comment.text, cardRef, card.eventId || '');
 		const publishState = card.publishState || 'private';
 		const normalizedState = publishState as
 			| 'published'
@@ -196,19 +196,17 @@ export async function publishComment(
 		});
 
 		const syncManager = getSyncManager();
-		await syncManager.publishOrQueue(event, 'comment', 'normal', normalizedState, targetRelays);
+		const publishedEvent = await syncManager.publishOrQueue(event, 'comment', 'normal', normalizedState, targetRelays);
 
-		// ✅ CAPTURE EVENT-ID after publishing
-		// Note: syncManager.publishOrQueue() signs and publishes the event
-		// The event.id is available after signing
-		if (event.id) {
-			comment.eventId = event.id;
+		// publishOrQueue returns the signed event only when it was published immediately
+		if (publishedEvent?.id) {
+			comment.eventId = publishedEvent.id;
 			comment.syncStatus = 'synced';
 
 			// Persist to localStorage
 			BoardStorage.saveBoard(board);
 
-			console.log(`✅ Comment ${commentId} published with eventId: ${event.id}`);
+			console.log(`✅ Comment ${commentId} published with eventId: ${publishedEvent.id}`);
 		} else {
 			// If eventId not available, mark as failed
 			comment.syncStatus = 'failed';
@@ -256,7 +254,6 @@ export async function deleteComment(ndk: NDK | undefined, comment: Comment, card
 			comment.eventId, // Event-ID des Comments
 			false, // isReplaceableEvent = false für Kind 1
 			`Comment deleted`,
-			ndk,
 			comment.eventId // Actual event ID
 		);
 
@@ -335,7 +332,6 @@ export async function deleteBoard(ndk: NDK | undefined, board: Board): Promise<v
 			boardEventId,
 			true, // isReplaceableEvent = true für Kind 30301
 			`Board "${board.name}" deleted`,
-			ndk,
 			board.eventId // ← NEU: Actual event ID for relay deletion!
 		);
 
@@ -437,7 +433,6 @@ export async function deleteCard(ndk: NDK | undefined, card: Card): Promise<void
 			cardEventIdentifier,
 			true, // isReplaceableEvent = true für Kind 30302
 			`Card "${card.heading}" deleted`,
-			ndk,
 			actualEventId // ← NEU: Übergebe echte Event-ID falls vorhanden
 		);
 
@@ -488,27 +483,25 @@ export async function publishSnapshot(
 	}
 
 	try {
-		const { NDKEvent } = await import('@nostr-dev-kit/ndk');
-		const snapshotEvent = new NDKEvent(ndk);
-
-		// Kind 30303 is non-replaceable - each snapshot is a unique record
-		snapshotEvent.kind = 30303;
-
 		// Get board author (canonical owner)
 		const boardAuthor = board.author || authStore.getPubkey() || '';
 		const timestamp = Math.floor(Date.now() / 1000);
 
 		// Build tags according to BOARD-VERSIONING.md spec
-		snapshotEvent.tags = [
-			['a', `30301:${boardAuthor}:${board.id}`], // Reference to board
-			['v', label], // User label/description
-			['r', reason], // Snapshot reason
-			['t', timestamp.toString()] // Unix timestamp
-		];
-
-		// Content is the complete board JSON
 		const boardData = board.getContextData(true); // full = true for all details
-		snapshotEvent.content = JSON.stringify(boardData);
+		// Kind 30303 is non-replaceable - each snapshot is a unique record
+		const snapshotEvent: EventTemplate = {
+			kind: 30303,
+			created_at: timestamp,
+			tags: [
+				['a', `30301:${boardAuthor}:${board.id}`], // Reference to board
+				['v', label], // User label/description
+				['r', reason], // Snapshot reason
+				['t', timestamp.toString()] // Unix timestamp
+			],
+			// Content is the complete board JSON
+			content: JSON.stringify(boardData)
+		};
 
 		// 📌 SNAPSHOTS always go to private relay (they are personal backups)
 		const privateRelays = settingsStore.settings.relaysPrivate || [];

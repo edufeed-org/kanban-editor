@@ -715,7 +715,7 @@ export class BoardStore {
                 return false;
             }
             const { nostrEventToBoard } = await import('../utils/nostrEvents.js');
-            const boardProps = nostrEventToBoard(event);
+            const boardProps = nostrEventToBoard(event as unknown as import('nostr-tools').NostrEvent); // NDK read path, Task 3
             if (!boardProps.id) return false;
             const reconstructed = new Board(boardProps);
             BoardStorage.saveBoard(reconstructed);
@@ -923,9 +923,7 @@ export class BoardStore {
     // ============================================================================
     
     public async initializeNostr(ndk: NDK): Promise<void> {
-        // initializeSyncManager erwartet NDK + Signer
-        const signer = ndk.signer;
-        await initializeSyncManager(ndk, signer);
+        initializeSyncManager();
         
         await this.nostrIntegration.initialize(ndk, async () => {
             await this.loadBoardsFromNostr();
@@ -2690,7 +2688,7 @@ export class BoardStore {
             // Guard: Prüfen ob der Slug bereits von einem anderen Board belegt ist.
             // NIP-33 würde das bestehende Event still überschreiben — das wäre ein
             // Datenverlust für das andere Board.
-            const collision = await checkSlugCollision(slug, board.author, board.id, ndk);
+            const collision = await checkSlugCollision(slug, board.author, board.id);
             if (collision) {
                 console.warn(`[BoardStore] ⚠️ Slug "${slug}" bereits vergeben für ${collision}`);
                 const err = new Error(`Slug "${slug}" ist bereits als Kurzlink für ein anderes Board vergeben.`);
@@ -2707,26 +2705,28 @@ export class BoardStore {
                 naddr,
                 board.id,
                 board.author,
-                board.name,
-                ndk
+                board.name
             );
 
             // Auf öffentlichen Relays publizieren (Shortlinks müssen auffindbar sein)
-            const relays = await event.publish();
+            const { publish } = await import('$lib/nostr/pool');
+            const acceptedBy = await publish(event).then((r) => r.acceptedBy, (err) => {
+                console.warn('[BoardStore] Shortlink publish failed:', err);
+                return [] as string[];
+            });
 
             // ✅ Lokalen Cache IMMER befüllen — auch wenn publish fehlschlägt.
             // So kann der gleiche Browser den Shortlink sofort auflösen,
             // unabhängig davon ob die Relays Kind 30491 korrekt indexieren.
             cacheShortlink(slug, naddr, board.author);
 
-            if (relays.size === 0) {
+            if (acceptedBy.length === 0) {
                 console.warn('[BoardStore] ⚠️ Shortlink auf keinem Relay publiziert – nur lokal gecacht');
                 // Trotzdem true zurückgeben: Shortlink ist im lokalen Cache verfügbar
                 return true;
             }
 
-            const relayUrls = Array.from(relays).map(r => r.url).join(', ');
-            console.log(`[BoardStore] ✅ Shortlink "${slug}" publiziert auf ${relays.size} Relay(s): ${relayUrls}`);
+            console.log(`[BoardStore] ✅ Shortlink "${slug}" publiziert auf ${acceptedBy.length} Relay(s): ${acceptedBy.join(', ')}`);
             return true;
         } catch (error) {
             // Kollisionsfehler direkt weiterwerfen — der Caller (ShareDialog)
@@ -3470,7 +3470,7 @@ export class BoardStore {
         console.log('✅ Board Event gefunden:', boardEvent.id);
         
         // Board aus Event konvertieren
-        const boardProps = nostrEventToBoard(boardEvent);
+        const boardProps = nostrEventToBoard(boardEvent as unknown as import('nostr-tools').NostrEvent); // NDK read path, Task 3
         
         console.log(`📋 Board hat ${boardProps.columns?.length || 0} Spalten:`, 
             boardProps.columns?.map(c => `${c.name} (${c.id})`) || []);
@@ -3505,7 +3505,7 @@ export class BoardStore {
         // Instead: Create Card instance and push directly to column.cards array
         for (const cardEvent of cardEventArray) {
             try {
-                const cardProps = nostrEventToCard(cardEvent as any) as CardProps & { columnName?: string };
+                const cardProps = nostrEventToCard(cardEvent as unknown as import('nostr-tools').NostrEvent) as CardProps & { columnName?: string };
                 if (!cardProps.id) continue;
 
                 // Finde oder erstelle Spalte (columnName kommt via @ts-ignore aus nostrEventToCard)

@@ -46,7 +46,7 @@ export class BoardStore {
       syncIntervalMs: 30000,
     };
 
-    const syncManager = initializeSyncManager(ndk, signer, syncConfig);
+    const syncManager = initializeSyncManager(syncConfig);
     this.syncManager = syncManager;
 
     console.log('✅ BoardStore.initializeNostr() - SyncManager initialized');
@@ -61,11 +61,7 @@ export class BoardStore {
   /**
    * Signer aktualisieren wenn Nutzer sich einloggt/ausloggt
    */
-  public updateSigner(signer: any | undefined): void {
-    if (this.syncManager) {
-      this.syncManager.updateSigner(signer);
-    }
-  }
+  // updateSigner entfaellt: SyncManager nutzt currentSigner() aus $lib/nostr/signer.svelte
 
   /**
    * Veröffentliche Board zu Nostr

@@ -80,7 +80,7 @@ export class CardEditingFlow {
     const latestVersion = JSON.parse(latestEvent.content) as CardContent;
 
     // Konflikt-Check
-    const { conflict } = await detectConflict(this.currentSession, latestEvent);
+    const { conflict } = await detectConflict(this.currentSession, latestEvent as unknown as import('nostr-tools').NostrEvent);
 
     if (conflict) {
       console.warn('⚠️  Conflict detected!', {

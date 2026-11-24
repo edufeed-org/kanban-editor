@@ -20,6 +20,13 @@ Jeder `pool.request` / `pool.subscription` / `pool.publish`-Aufruf bekommt `...a
 - `query(filters, { relays?, timeoutMs? })`: `pool.request` -> `eventStore` -> zurueck kommt, was der Store haelt. Ein langsamer/fehlerhafter Relay ergibt `[]` statt eines Fehlers. Einzelevent: `(await query(f))[0] ?? null`.
 - `publish(eventOrTemplate, relays?)`: Templates werden via `sign` signiert; wirft, wenn kein Relay `ok` meldet; `{ event, acceptedBy }`.
 
+## Publish-Pfad (SyncManager)
+
+- Builder in `utils/nostrEvents.ts` liefern `EventTemplate` (ohne `ndk`); Parser nehmen `NostrEvent`.
+- `syncManager.publishOrQueue(eventOrTemplate, type, priority, publishState, targetRelays)` signiert einmal (Echo-Tracking braucht die ID), ruft `publish()` und gibt das signierte `NostrEvent` zurueck (oder `undefined` wenn gequeued/lokal).
+- Die localStorage-Queue (`nostr-event-queue`) kann signierte oder unsignierte Alt-Events (NDK `rawEvent()`) enthalten; beide werden publiziert.
+- Relay-Zaehler (`lastConnectedCount`/`lastTotalCount`) kommen aus `pool.status$`. Die handgeschriebene NIP-42-Logik und `reconnectAuthRelays` entfallen.
+
 ## `pool.status$`
 
 `Record<url, RelayStatus>` mit u.a. `url`, `connected`, `authenticated`, `authenticatedPubkeys`.

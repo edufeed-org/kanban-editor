@@ -64,7 +64,7 @@ await syncManager.publishOrQueue(event, 'board', 'high');
 // Hilfsfunktionen
 syncManager.syncQueue();           // Manuellen Sync anstoßen
 syncManager.getQueueStats();       // Statistiken für das Debugging
-syncManager.updateSigner(signer);  // Signer bei Login/Logout aktualisieren
+// Der Signer kommt aus $lib/nostr/signer.svelte (setSigner) - kein updateSigner() mehr
 syncManager.dispose();             // Event-Listener aufräumen
 
 // Reaktiver Status
@@ -80,19 +80,19 @@ Hilfsfunktionen zur Serialisierung zwischen den `BoardModel`-Klassen und den Nos
 
 ```typescript
 // Board Event (Kind 30301)
-boardToNostrEvent(board, ndk) → NDKEvent
-nostrEventToBoard(event) → BoardProps
+boardToNostrEvent(board) → EventTemplate
+nostrEventToBoard(event: NostrEvent) → BoardProps
 
 // Card Event (Kind 30302)
-cardToNostrEvent(card, columnName, rank, boardRef, ndk) → NDKEvent
-nostrEventToCard(event) → CardProps
+cardToNostrEvent(card, columnId, columnName, rank, boardRef) → EventTemplate
+nostrEventToCard(event: NostrEvent) → CardProps
 
 // Comment Event (Kind 1)
-createCommentEvent(text, cardRef, cardEventId, ndk) → NDKEvent
+createCommentEvent(text, cardRef, cardEventId) → EventTemplate
 
 // Andere Events
-createDeletionEvent(eventId, reason, ndk) → NDKEvent
-createSoftLockEvent(cardId, cardEventId, ttl, ndk) → NDKEvent
+createDeletionEvent(target, isReplaceable, reason, eventId) → EventTemplate
+createSoftLockEvent(cardId, cardEventId, ttl) → EventTemplate
 
 // Hilfsfunktionen
 extractBoardRef(event) → string
@@ -206,9 +206,9 @@ syncQueue() wird AUTOMATISCH gestartet
     ↓
 Für jedes Event in der Queue:
   
-  1. Deserialisiere JSON → NDKEvent
-  2. event.sign(signer) → Signieren
-  3. event.publish() → An Relays senden
+  1. Deserialisiere JSON → EventTemplate oder bereits signiertes NostrEvent (Alt-Queue vom NDK-Build)
+  2. Template: sign() aus $lib/nostr/signer.svelte; signiertes Event bleibt unveraendert
+  3. publish() aus $lib/nostr/pool → An Relays senden (NIP-42 AUTH via authOpts())
   
   ERFOLGREICH? 
   → Aus der Queue entfernen ✅
@@ -289,7 +289,7 @@ Der Signer wird vom `AuthStore` bereitgestellt und an den `SyncManager` übergeb
 ```
 
 **Wichtige Hinweise:**
-- ✅ **Event als String:** Das `event`-Feld speichert das serialisierte `NDKEvent` als JSON-String. Dies verhindert Probleme mit zirkulären Referenzen und sorgt für eine robuste Speicherung.
+- ✅ **Event als String:** Das `event`-Feld speichert das serialisierte Event (Template oder signiertes `NostrEvent`) als JSON-String. Dies verhindert Probleme mit zirkulären Referenzen und sorgt für eine robuste Speicherung.
 - ✅ **Persistenz:** Die Queue überlebt einen Browser-Neustart.
 - ✅ **Größe:** Typischerweise 5-10 KB pro Event.
 
@@ -400,8 +400,8 @@ const syncManager = new SyncManager(ndk, signer, config);
 
 | Regel | Beschreibung | Severity |
 |-------|--------------|----------|
-| **REGEL 1** | **Niemals `event.publish()` direkt aufrufen.** Immer `syncManager.publishOrQueue()` verwenden, um die Offline-Fähigkeit zu gewährleisten. | 🔴 CRITICAL |
-| **REGEL 2** | **Signer muss aktuell gehalten werden.** Bei Login/Logout `syncManager.updateSigner()` aufrufen, um sicherzustellen, dass Events korrekt signiert werden. | 🔴 CRITICAL |
+| **REGEL 1** | **Niemals `publish()` aus `$lib/nostr/pool` direkt fuer Board-Events aufrufen.** Immer `syncManager.publishOrQueue()` verwenden, um die Offline-Fähigkeit zu gewährleisten. | 🔴 CRITICAL |
+| **REGEL 2** | **Signer kommt aus `$lib/nostr/signer.svelte`.** Der SyncManager liest `currentSigner()` bei jedem Publish; ein Aufruf bei Login/Logout ist nicht noetig (`updateSigner` entfaellt). | 🔴 CRITICAL |
 | **REGEL 3** | **Events als String speichern.** Beim Hinzufügen zur Queue muss das Event serialisiert werden, um Persistenzprobleme zu vermeiden. | 🟠 HIGH |
 | **REGEL 4** | **UI-Feedback geben.** Den reaktiven `status` des SyncManagers nutzen, um dem Benutzer den aktuellen Sync-Status anzuzeigen. | 🟡 MEDIUM |
 

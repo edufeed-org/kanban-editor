@@ -30,6 +30,7 @@ import {
 } from './nostr/publish.js';
 import { subscribeToUpdates as subscribeToUpdatesImpl } from './nostr/subscriptions.js';
 import type NDK from '@nostr-dev-kit/ndk';
+import type { NostrEvent } from 'nostr-tools';
 import { NDKRelaySet } from '@nostr-dev-kit/ndk';
 import { toast } from 'svelte-sonner';
 import { isBoardTombstoned } from './deletedBoards.js';
@@ -132,7 +133,7 @@ export class NostrIntegration {
                         return null;
                     }
 
-                    const boardProps = nostrEventToBoard(event);
+                    const boardProps = nostrEventToBoard(event as unknown as NostrEvent); // NDK read path, Task 3
                     const board = new BoardClass(boardProps);
 
                     if (isBoardTombstoned(board.id)) {
@@ -361,7 +362,7 @@ export class NostrIntegration {
             
             const cardProcessingPromises = Array.from(cardEvents).map(async (cardEvent) => {
                 try {
-                    const cardProps = nostrEventToCard(cardEvent);
+                    const cardProps = nostrEventToCard(cardEvent as unknown as NostrEvent); // NDK read path, Task 3
                     
                     // Validiere dass Card zum Board gehört (akzeptiere beide möglichen boardRefs)
                     if (!cardProps.boardRef || !boardRefs.includes(cardProps.boardRef)) {
@@ -492,8 +493,7 @@ export class NostrIntegration {
                 column.id,      // ⚠️ Column-ID (nicht Name!)
                 column.name,    // ⚠️ Column-Name (für Display)
                 rank,           // ⚠️ Position in Spalte
-                boardRef, 
-                this.ndk
+                boardRef
             );
             
             // ⚡ WICHTIG: Card erbt publishState vom Board!
@@ -585,8 +585,7 @@ export class NostrIntegration {
                         column.id,
                         column.name,
                         rank,
-                        boardRef,
-                        this.ndk
+                        boardRef
                     );
 
                     const publishedEvent = await syncManager.publishOrQueue(
@@ -656,8 +655,7 @@ export class NostrIntegration {
                     deletedColumnIds: args.deletedColumnIds,
                     deletedCardIds: args.deletedCardIds,
                     updatedAtMs: Date.now(),
-                },
-                this.ndk
+                }
             );
 
             console.log('[NostrIntegration] 🧩 publishColumnPatch', {
@@ -721,7 +719,7 @@ export class NostrIntegration {
             const cardRef = buildCardRef(board, cardId, card.author);
 
             // IMPORTANT: `e`-tag must reference the actual Nostr event id of the card (not the d-tag)
-            const event = createCommentEvent(comment.text, cardRef, card.eventId || '', this.ndk);
+            const event = createCommentEvent(comment.text, cardRef, card.eventId || '');
             const publishState = card.publishState || 'private';
             const normalizedState = publishState as 'published' | 'private';
             
@@ -733,7 +731,7 @@ export class NostrIntegration {
             });
 
             const syncManager = getSyncManager();
-            await syncManager.publishOrQueue(
+            const publishedEvent = await syncManager.publishOrQueue(
                 event, 
                 'comment', 
                 'normal',
@@ -741,17 +739,15 @@ export class NostrIntegration {
                 targetRelays
             );
 
-            // ✅ CAPTURE EVENT-ID after publishing
-            // Note: syncManager.publishOrQueue() signs and publishes the event
-            // The event.id is available after signing
-            if (event.id) {
-                comment.eventId = event.id;
+            // publishOrQueue returns the signed event only when it was published immediately
+            if (publishedEvent?.id) {
+                comment.eventId = publishedEvent.id;
                 comment.syncStatus = 'synced';
                 
                 // Persist to localStorage
                 BoardStorage.saveBoard(board);
                 
-                console.log(`✅ Comment ${commentId} published with eventId: ${event.id}`);
+                console.log(`✅ Comment ${commentId} published with eventId: ${publishedEvent.id}`);
             } else {
                 // If eventId not available, mark as failed
                 comment.syncStatus = 'failed';
@@ -797,7 +793,6 @@ export class NostrIntegration {
                 comment.eventId, // Event-ID des Comments
                 false, // isReplaceableEvent = false für Kind 1
                 `Comment deleted`,
-                this.ndk,
                 comment.eventId // Actual event ID
             );
 

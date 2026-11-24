@@ -168,14 +168,14 @@ async function publishCardEvent(
   const user = await signer.user();
   const boardRef = `30301:${user.pubkey}:test-board`;
   
-  const event = cardToNostrEvent(
+  const template = cardToNostrEvent(
     cardProps as any, // Card instance, wird vom Helper konvertiert
     columnId,
     'Test Column', // columnName für col_label tag
     rank,
-    boardRef,
-    ndk
+    boardRef
   );
+  const event = new NDKEvent(ndk, { ...template, pubkey: user.pubkey } as any);
   
   await event.sign(signer);
   await event.publish();
@@ -351,7 +351,7 @@ describe.skipIf(shouldSkip)('Card Timestamp Extraction (STEP 5)', () => {
     ];
     event.content = 'Test content';
     
-    const cardProps = nostrEventToCard(event);
+    const cardProps = nostrEventToCard(event as any);
     
     expect(cardProps.createdAt).toBe(eventTime);
     expect(cardProps.updatedAt).toBe(new Date(eventTime * 1000).toISOString());
@@ -368,7 +368,7 @@ describe.skipIf(shouldSkip)('Card Timestamp Extraction (STEP 5)', () => {
     event.content = '';
     
     const before = Date.now();
-    const cardProps = nostrEventToCard(event);
+    const cardProps = nostrEventToCard(event as any);
     const after = Date.now();
     
     // Should use fallback to NOW

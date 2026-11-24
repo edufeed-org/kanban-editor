@@ -135,7 +135,7 @@
 
         // Konvertiere Event zu Board
         const { nostrEventToBoard } = await import('$lib/utils/nostrEvents.js');
-        const boardProps = nostrEventToBoard(event);
+        const boardProps = nostrEventToBoard(event as unknown as import('nostr-tools').NostrEvent); // NDK read path, Task 3
         
         if (!boardProps.id) {
             console.error('❌ Board Props ungültig');
@@ -178,7 +178,7 @@
         
         for (const event of cardEvents) {
             try {
-                const cardProps = nostrEventToCard(event) as CardProps & { columnName?: string };
+                const cardProps = nostrEventToCard(event as unknown as import('nostr-tools').NostrEvent) as CardProps & { columnName?: string };
                 if (!cardProps.id) continue;
 
                 // Finde oder erstelle Spalte (columnName kommt via @ts-ignore aus nostrEventToCard)

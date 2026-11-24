@@ -168,7 +168,7 @@
 			
 			for (const event of events) {
 				try {
-					const boardProps = nostrEventToBoard(event);
+					const boardProps = nostrEventToBoard(event as unknown as import('nostr-tools').NostrEvent); // NDK read path, Task 3
 					console.log(`📝 Parsed board: "${boardProps.name}" | State: ${boardProps.publishState} | Author: ${(boardProps.author || '').slice(0, 8)}`);
 					
 					// Only include published boards (or if no state is set)

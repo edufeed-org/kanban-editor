@@ -80,10 +80,10 @@
     }
 
     // 🔑 SECOND: Initialize SyncManager (before AuthStore restores session)
-    // This ensures SyncManager.updateSigner() works when AuthStore restores NIP-07
+    // Must exist before AuthStore restores a session
     try {
       const { initializeSyncManager } = await import('$lib/stores/syncManager.svelte');
-      initializeSyncManager(ndk, undefined);
+      initializeSyncManager();
       console.log('✅ SyncManager initialized');
     } catch (error) {
       console.warn('⚠️ SyncManager init failed:', error);

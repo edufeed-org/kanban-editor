@@ -11,13 +11,25 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { NEVER } from 'rxjs';
+import type { EventTemplate } from 'nostr-tools';
 import { SyncManager } from './syncManager.svelte';
-import type NDK from '@nostr-dev-kit/ndk';
-import { NDKEvent } from '@nostr-dev-kit/ndk';
+import { publish } from '$lib/nostr/pool';
+import { currentSigner, sign } from '$lib/nostr/signer.svelte';
 
 // ============================================================================
 // MOCKS
 // ============================================================================
+
+vi.mock('$lib/nostr/pool', () => ({
+  pool: { status$: NEVER, relays: new Map() },
+  publish: vi.fn(),
+}));
+
+vi.mock('$lib/nostr/signer.svelte', () => ({
+  currentSigner: vi.fn(),
+  sign: vi.fn(),
+}));
 
 // Mock authStore to simulate authenticated user
 vi.mock('./authStore.svelte', () => ({
@@ -27,15 +39,14 @@ vi.mock('./authStore.svelte', () => ({
   }
 }));
 
-const mockNDK = {
-  signer: undefined,
-  subscribe: vi.fn(),
-} as unknown as NDK;
+const tpl = (kind: number, content = ''): EventTemplate => ({
+  kind,
+  created_at: 1700000000,
+  tags: [['d', 'x']],
+  content,
+});
 
-const mockSigner = {
-  sign: vi.fn().mockResolvedValue(undefined),
-  user: vi.fn(),
-};
+let signedCounter = 0;
 
 // ============================================================================
 // TESTS
@@ -47,6 +58,14 @@ describe('SyncManager', () => {
   beforeEach(() => {
     // Reset mocks
     vi.clearAllMocks();
+    vi.mocked(currentSigner).mockReturnValue({} as any);
+    vi.mocked(sign).mockImplementation(async (t: EventTemplate) => ({
+      ...t,
+      id: `id-${++signedCounter}`,
+      pubkey: 'mock-pubkey',
+      sig: 'sig',
+    }));
+    vi.mocked(publish).mockImplementation(async (e: any) => ({ event: e, acceptedBy: ['wss://r'] }));
     
     // Clear localStorage
     if (typeof localStorage !== 'undefined') {
@@ -54,7 +73,7 @@ describe('SyncManager', () => {
     }
 
     // Create fresh SyncManager instance
-    syncManager = new SyncManager(mockNDK, mockSigner as any, {
+    syncManager = new SyncManager({
       maxRetries: 3,
       baseDelayMs: 100, // Short delays for tests
       maxQueueSize: 10,
@@ -69,14 +88,14 @@ describe('SyncManager', () => {
 
   describe('Initialization', () => {
     it('should initialize with default config', () => {
-      const manager = new SyncManager(mockNDK, mockSigner as any);
+      const manager = new SyncManager();
       expect(manager.status.isOnline).toBeDefined();
       expect(manager.status.queuedEvents).toBe(0);
       manager.dispose();
     });
 
     it('should initialize with custom config', () => {
-      const manager = new SyncManager(mockNDK, mockSigner as any, {
+      const manager = new SyncManager({
         maxRetries: 5,
         baseDelayMs: 500,
       });
@@ -97,7 +116,7 @@ describe('SyncManager', () => {
       ];
       localStorage.setItem('nostr-event-queue', JSON.stringify(queueData));
 
-      const manager = new SyncManager(mockNDK, mockSigner as any);
+      const manager = new SyncManager();
       expect(manager.status.queuedEvents).toBe(1);
       manager.dispose();
     });
@@ -109,9 +128,9 @@ describe('SyncManager', () => {
     it('should queue event when offline', async () => {
       // Simulate offline
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      syncManager.forceOnlineStatus(false);
 
-      const event = new NDKEvent(mockNDK);
-      event.kind = 30301;
+      const event = tpl(30301);
 
       await syncManager.publishOrQueue(event, 'board');
 
@@ -122,15 +141,11 @@ describe('SyncManager', () => {
       // Make NDK online
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
 
-      // Make signing fail
-      const failingSigner = {
-        sign: vi.fn().mockRejectedValue(new Error('Signing failed')),
-      };
+      vi.mocked(publish).mockRejectedValue(new Error('relay down'));
 
-      const manager = new SyncManager(mockNDK, failingSigner as any);
+      const manager = new SyncManager();
 
-      const event = new NDKEvent(mockNDK);
-      event.kind = 30301;
+      const event = tpl(30301);
 
       await manager.publishOrQueue(event, 'board');
 
@@ -140,14 +155,14 @@ describe('SyncManager', () => {
 
     it('should respect queue size limit', async () => {
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      syncManager.forceOnlineStatus(false);
 
-      const manager = new SyncManager(mockNDK, mockSigner as any, {
+      const manager = new SyncManager({
         maxQueueSize: 3,
       });
 
       for (let i = 0; i < 5; i++) {
-        const event = new NDKEvent(mockNDK);
-        event.kind = 30301;
+        const event = tpl(30301);
         await manager.publishOrQueue(event, 'board');
       }
 
@@ -158,10 +173,10 @@ describe('SyncManager', () => {
 
     it('should preserve event order in queue', async () => {
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      syncManager.forceOnlineStatus(false);
 
       for (let i = 0; i < 3; i++) {
-        const event = new NDKEvent(mockNDK);
-        event.kind = 30301;
+        const event = tpl(30301);
         event.content = `Event ${i}`;
         await syncManager.publishOrQueue(event, 'board');
       }
@@ -176,42 +191,38 @@ describe('SyncManager', () => {
   // ========== Signing Tests ==========
 
   describe('Event Signing', () => {
-    it('should sign event before publishing', async () => {
-      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    it('publishOrQueue publishes template', async () => {
+      syncManager.forceOnlineStatus(true);
 
-      const signSpy = vi.fn().mockResolvedValue(undefined);
-      const signerWithSpy = {
-        ...mockSigner,
-        sign: signSpy,
-      };
+      const event = tpl(30301);
+      const result = await syncManager.publishOrQueue(event, 'board', 'normal', 'published', ['wss://r']);
 
-      const manager = new SyncManager(mockNDK, signerWithSpy as any);
+      // signed once up front (echo tracking needs the id), then handed to publish with the relays
+      expect(sign).toHaveBeenCalledWith(event);
+      expect(publish).toHaveBeenCalledTimes(1);
+      expect(publish).toHaveBeenCalledWith(expect.objectContaining({ kind: 30301, tags: event.tags, sig: 'sig' }), ['wss://r']);
+      expect(result?.id).toMatch(/^id-/);
+      expect(syncManager.isMyEvent(result!.id)).toBe(true);
+      expect(syncManager.status.queuedEvents).toBe(0);
+    });
 
-      const event = new NDKEvent(mockNDK);
-      event.kind = 30301;
-      
-      // Mock the event's sign method to track calls and simulate success
-      event.sign = vi.fn().mockImplementation(async (signer) => {
-        signSpy(); // Call our spy
-        event.sig = 'dummy_sig'; // Simulate successful sign
-        return event;
-      });
-      
-      event.publish = vi.fn().mockResolvedValue(new Set(['relay1']));
+    it('publishOrQueue queues when publish rejects', async () => {
+      syncManager.forceOnlineStatus(true);
+      vi.mocked(publish).mockRejectedValue(new Error('no relay accepted'));
 
-      await manager.publishOrQueue(event, 'board');
+      const result = await syncManager.publishOrQueue(tpl(30302), 'card');
 
-      expect(signSpy).toHaveBeenCalled();
-      manager.dispose();
+      expect(result).toBeUndefined();
+      expect(syncManager.getQueuedEvents().length).toBe(1);
     });
 
     it('should fail publish if no signer available', async () => {
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+      vi.mocked(currentSigner).mockReturnValue(null);
 
-      const manager = new SyncManager(mockNDK, undefined);
+      const manager = new SyncManager();
 
-      const event = new NDKEvent(mockNDK);
-      event.kind = 30301;
+      const event = tpl(30301);
 
       await manager.publishOrQueue(event, 'board');
 
@@ -231,8 +242,9 @@ describe('SyncManager', () => {
 
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
 
-      const event = new NDKEvent(mockNDK);
-      event.kind = 30301;
+      syncManager.forceOnlineStatus(false);
+
+      const event = tpl(30301);
 
       const result = await syncManager.publishOrQueue(event, 'board');
 
@@ -250,8 +262,7 @@ describe('SyncManager', () => {
 
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
 
-      const event = new NDKEvent(mockNDK);
-      event.kind = 30301;
+      const event = tpl(30301);
 
       const result = await syncManager.publishOrQueue(event, 'board');
 
@@ -269,17 +280,16 @@ describe('SyncManager', () => {
 
       // Add an event to queue first (when authenticated)
       vi.spyOn(authStore, 'isAuthenticated', 'get').mockReturnValue(true);
-      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      syncManager.forceOnlineStatus(false);
       
-      const event = new NDKEvent(mockNDK);
-      event.kind = 30301;
+      const event = tpl(30301);
       await syncManager.publishOrQueue(event, 'board');
       
       expect(syncManager.status.queuedEvents).toBe(1);
 
       // Now try to sync when not authenticated
       vi.spyOn(authStore, 'isAuthenticated', 'get').mockReturnValue(false);
-      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+      syncManager.forceOnlineStatus(true);
 
       await syncManager.syncQueue();
 
@@ -305,13 +315,12 @@ describe('SyncManager', () => {
       ];
       localStorage.setItem('nostr-event-queue', JSON.stringify(queued));
 
-      const failingSigner = {
-        sign: vi.fn().mockRejectedValue(new Error('Signing failed')),
-      };
+      vi.mocked(publish).mockRejectedValue(new Error('relay down'));
 
       // Set offline first to prevent auto-sync during initialization
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
-      const manager = new SyncManager(mockNDK, failingSigner as any);
+      syncManager.forceOnlineStatus(false);
+      const manager = new SyncManager();
       
       // Now force online and sync manually
       manager.forceOnlineStatus(true);
@@ -334,13 +343,12 @@ describe('SyncManager', () => {
       ];
       localStorage.setItem('nostr-event-queue', JSON.stringify(queued));
 
-      const failingSigner = {
-        sign: vi.fn().mockRejectedValue(new Error('Signing failed')),
-      };
+      vi.mocked(publish).mockRejectedValue(new Error('relay down'));
 
       // Set offline first to prevent auto-sync during initialization
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
-      const manager = new SyncManager(mockNDK, failingSigner as any, {
+      syncManager.forceOnlineStatus(false);
+      const manager = new SyncManager({
         maxRetries: 3,
       });
       
@@ -353,8 +361,46 @@ describe('SyncManager', () => {
       manager.dispose();
     });
 
+    it('syncQueue publishes legacy NDK-queued event', async () => {
+      // the old NDK build stored rawEvent() of an unsigned event: no id, no sig
+      const legacy = { kind: 30302, tags: [['d', 'c1']], content: 'hi', created_at: 1700000000, pubkey: 'old-pubkey' };
+      localStorage.setItem('nostr-event-queue', JSON.stringify([
+        { event: JSON.stringify(legacy), timestamp: Date.now(), retries: 0, type: 'card', targetRelays: ['wss://r'] },
+      ]));
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      syncManager.forceOnlineStatus(false);
+      const manager = new SyncManager();
+      manager.forceOnlineStatus(true);
+
+      await manager.syncQueue();
+
+      expect(sign).toHaveBeenCalledWith(legacy);
+      expect(publish).toHaveBeenCalledTimes(1);
+      expect(publish).toHaveBeenCalledWith(expect.objectContaining({ kind: 30302, content: 'hi', sig: 'sig' }), ['wss://r']);
+      expect(manager.getQueuedEvents()).toHaveLength(0);
+      manager.dispose();
+    });
+
+    it('syncQueue sends an already signed queued event as-is', async () => {
+      const signed = { id: 'abc', sig: 'xyz', kind: 1, tags: [], content: '', created_at: 1, pubkey: 'p' };
+      localStorage.setItem('nostr-event-queue', JSON.stringify([
+        { event: JSON.stringify(signed), timestamp: Date.now(), retries: 0, type: 'comment' },
+      ]));
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      syncManager.forceOnlineStatus(false);
+      const manager = new SyncManager();
+      manager.forceOnlineStatus(true);
+
+      await manager.syncQueue();
+
+      expect(sign).not.toHaveBeenCalled();
+      expect(publish).toHaveBeenCalledWith(signed, undefined);
+      expect(manager.getQueuedEvents()).toHaveLength(0);
+      manager.dispose();
+    });
+
     it('should calculate exponential backoff correctly', async () => {
-      const manager = new SyncManager(mockNDK, mockSigner as any, {
+      const manager = new SyncManager({
         baseDelayMs: 1000,
         backoffMultiplier: 2,
       });
@@ -372,9 +418,9 @@ describe('SyncManager', () => {
   describe('Storage Persistence', () => {
     it('should persist queue to localStorage', async () => {
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      syncManager.forceOnlineStatus(false);
 
-      const event = new NDKEvent(mockNDK);
-      event.kind = 30301;
+      const event = tpl(30301);
 
       await syncManager.publishOrQueue(event, 'board');
 
@@ -398,7 +444,7 @@ describe('SyncManager', () => {
       ];
       localStorage.setItem('nostr-event-queue', JSON.stringify(queueData));
 
-      const manager = new SyncManager(mockNDK, mockSigner as any);
+      const manager = new SyncManager();
 
       const restored = manager.getQueuedEvents();
       expect(restored).toHaveLength(1);
@@ -411,7 +457,7 @@ describe('SyncManager', () => {
     it('should handle corrupted storage gracefully', () => {
       localStorage.setItem('nostr-event-queue', 'invalid json {');
 
-      const manager = new SyncManager(mockNDK, mockSigner as any);
+      const manager = new SyncManager();
 
       // Should initialize with empty queue
       expect(manager.status.queuedEvents).toBe(0);
@@ -424,7 +470,7 @@ describe('SyncManager', () => {
   describe('Online/Offline Detection', () => {
     it('should detect online status', () => {
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
-      const manager = new SyncManager(mockNDK, mockSigner as any);
+      const manager = new SyncManager();
 
       expect(manager.status.isOnline).toBe(true);
       manager.dispose();
@@ -432,7 +478,8 @@ describe('SyncManager', () => {
 
     it('should detect offline status', () => {
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
-      const manager = new SyncManager(mockNDK, mockSigner as any);
+      syncManager.forceOnlineStatus(false);
+      const manager = new SyncManager();
 
       expect(manager.status.isOnline).toBe(false);
       manager.dispose();
@@ -453,14 +500,13 @@ describe('SyncManager', () => {
 
     it('should return queue statistics', async () => {
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      syncManager.forceOnlineStatus(false);
 
       // Add different event types
-      const event1 = new NDKEvent(mockNDK);
-      event1.kind = 30301;
+      const event1 = tpl(30301);
       await syncManager.publishOrQueue(event1, 'board');
 
-      const event2 = new NDKEvent(mockNDK);
-      event2.kind = 30302;
+      const event2 = tpl(30302);
       await syncManager.publishOrQueue(event2, 'card');
 
       const queuedEvents = syncManager.getQueuedEvents();
@@ -477,9 +523,9 @@ describe('SyncManager', () => {
   describe('Event Priority', () => {
     it('should respect high priority events', async () => {
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      syncManager.forceOnlineStatus(false);
 
-      const event = new NDKEvent(mockNDK);
-      event.kind = 30301;
+      const event = tpl(30301);
 
       await syncManager.publishOrQueue(event, 'board', 'high');
 
@@ -489,9 +535,9 @@ describe('SyncManager', () => {
 
     it('should respect low priority events', async () => {
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      syncManager.forceOnlineStatus(false);
 
-      const event = new NDKEvent(mockNDK);
-      event.kind = 30302;
+      const event = tpl(30302);
 
       await syncManager.publishOrQueue(event, 'card', 'low');
 
@@ -501,29 +547,26 @@ describe('SyncManager', () => {
 
     it('should remove low-priority events when queue is full', async () => {
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      syncManager.forceOnlineStatus(false);
 
-      const manager = new SyncManager(mockNDK, mockSigner as any, {
+      const manager = new SyncManager({
         maxQueueSize: 2,
       });
 
       // Add high-priority event
-      const event1 = new NDKEvent(mockNDK);
-      event1.kind = 30301;
+      const event1 = tpl(30301);
       await manager.publishOrQueue(event1, 'board', 'high');
 
       // Add normal-priority event
-      const event2 = new NDKEvent(mockNDK);
-      event2.kind = 30302;
+      const event2 = tpl(30302);
       await manager.publishOrQueue(event2, 'card', 'normal');
 
       // Add low-priority event (should push out the low one if there's a conflict)
-      const event3 = new NDKEvent(mockNDK);
-      event3.kind = 1;
+      const event3 = tpl(1);
       await manager.publishOrQueue(event3, 'comment', 'low');
 
       // Add another high-priority (queue is full, low-priority should be removed)
-      const event4 = new NDKEvent(mockNDK);
-      event4.kind = 30301;
+      const event4 = tpl(30301);
       await manager.publishOrQueue(event4, 'board', 'high');
 
       const queued = manager.getQueuedEvents();
@@ -545,7 +588,7 @@ describe('SyncManager', () => {
     });
 
     it('should clear intervals on dispose', () => {
-      const manager = new SyncManager(mockNDK, mockSigner as any);
+      const manager = new SyncManager();
 
       expect(() => manager.dispose()).not.toThrow();
 

@@ -5,7 +5,6 @@ import { NDKNip46Signer, type NDKUser } from "@nostr-dev-kit/ndk";
 import { get } from 'svelte/store'
 
 import { settingsStore } from "./settingsStore.svelte.js";
-import { getSyncManager } from "./syncManager.svelte.js";
 import { toast } from "svelte-sonner";
 import { setSigner } from "$lib/nostr/signer.svelte";
 import { ndkSignerBridge } from "$lib/nostr/ndkSignerBridge";
@@ -98,18 +97,6 @@ export class AuthStore {
 
       await this.saveSession(user, "nip07");
       
-      // 🔄 Update SyncManager with new signer
-      try {
-        getSyncManager().updateSigner(signer);
-        console.log('✅ SyncManager signer updated after NIP-07 login');
-        
-        // 🔄 Reconnect AUTH_REQUIRED relays now that signer is available
-        // This allows relays like amb-relay.edufeed.org to complete NIP-42 AUTH
-        const { reconnectAuthRelays } = await import('./syncManager.svelte.js');
-        await reconnectAuthRelays();
-      } catch (error) {
-        console.warn('⚠️ SyncManager signer update warning:', error);
-      }
 
       // 🔗 Nach erfolgreichem Login: Boards aus Nostr laden & Live-Subscription starten
       try {
@@ -170,17 +157,6 @@ export class AuthStore {
       sessionStorage.setItem("nostr-nsec-temp", nsec);
       console.log("💾 nsec temporarily stored in sessionStorage (cleared on tab close)");
       
-      // 🔄 Update SyncManager with new signer
-      try {
-        getSyncManager().updateSigner(signer);
-        console.log('✅ SyncManager signer updated after nsec login');
-        
-        // 🔄 Reconnect AUTH_REQUIRED relays now that signer is available
-        const { reconnectAuthRelays } = await import('./syncManager.svelte.js');
-        await reconnectAuthRelays();
-      } catch (error) {
-        console.warn('⚠️ SyncManager signer update warning:', error);
-      }
       
       // 🔗 Nach erfolgreichem nsec-Login: Demo-Board Migration & Nostr Sync
       try {
@@ -237,16 +213,6 @@ export class AuthStore {
       this.currentUser = user;
       await this.saveSession(user, "nip46");
 
-      try {
-        getSyncManager().updateSigner(signer);
-        console.log('✅ SyncManager signer updated after NIP-46 login');
-        
-        // 🔄 Reconnect AUTH_REQUIRED relays now that signer is available
-        const { reconnectAuthRelays } = await import('./syncManager.svelte.js');
-        await reconnectAuthRelays();
-      } catch (error) {
-        console.warn('⚠️ SyncManager signer update warning:', error);
-      }
 
       try {
         const { boardStore } = await import('./kanbanStore.svelte.js');
@@ -362,16 +328,6 @@ export class AuthStore {
           this.currentUser = user;
           await this.saveSession(user, "nip46");
           
-          // Update SyncManager
-          try {
-            getSyncManager().updateSigner(remoteSigner);
-            console.log('✅ SyncManager signer updated after NIP-46 QR login');
-            
-            const { reconnectAuthRelays } = await import('./syncManager.svelte.js');
-            await reconnectAuthRelays();
-          } catch (error) {
-            console.warn('⚠️ SyncManager signer update warning:', error);
-          }
           
           // Load boards from Nostr
           try {
@@ -424,13 +380,6 @@ export class AuthStore {
     // 🔑 Clear nsec from sessionStorage on logout (security)
     sessionStorage.removeItem("nostr-nsec-temp");
     
-    // 🔄 Clear SyncManager signer on logout
-    try {
-      getSyncManager().updateSigner(undefined);
-      console.log('✅ SyncManager signer cleared after logout');
-    } catch (error) {
-      console.warn('⚠️ SyncManager signer clear warning:', error);
-    }
 
 
 
@@ -507,12 +456,6 @@ export class AuthStore {
               localStorage.removeItem('nostr-user-session');
             }
             
-            // Clear SyncManager signer
-            try {
-              getSyncManager().updateSigner(undefined);
-            } catch (e) {
-              // SyncManager might not be initialized yet, ignore
-            }
             
             console.log('🚪 User logged out - session cleared from all storages');
             return;
@@ -536,17 +479,6 @@ export class AuthStore {
             }
             console.log("✅ NIP-07 Signer successfully reconnected!");
             
-            // 🔄 Update SyncManager
-            try {
-              getSyncManager().updateSigner(signer);
-              console.log('✅ SyncManager signer updated after NIP-07 restore');
-              
-              // 🔄 Reconnect AUTH_REQUIRED relays
-              const { reconnectAuthRelays } = await import('./syncManager.svelte.js');
-              await reconnectAuthRelays();
-            } catch (e) {
-              console.warn('⚠️ SyncManager update on restore:', e);
-            }
 
             // ℹ️ Note: BoardStore will load boards from Nostr when initializeNostr() is called
             // Don't do it here - avoid duplicate loading and race conditions
@@ -573,17 +505,6 @@ export class AuthStore {
               }
               console.log(`✅ nsec Signer successfully reconnected!`);
               
-              // 🔄 Update SyncManager
-              try {
-                getSyncManager().updateSigner(signer);
-                console.log(`✅ SyncManager signer updated after nsec restore`);
-                
-                // 🔄 Reconnect AUTH_REQUIRED relays
-                const { reconnectAuthRelays } = await import('./syncManager.svelte.js');
-                await reconnectAuthRelays();
-              } catch (e) {
-                console.warn(`⚠️ SyncManager update on nsec restore:`, e);
-              }
 
               // ℹ️ Note: BoardStore will load boards from Nostr when initializeNostr() is called
               // Don't do it here - avoid duplicate loading and race conditions

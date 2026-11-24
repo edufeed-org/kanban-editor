@@ -1469,7 +1469,7 @@ export class BoardSharingOperations {
             
             // Event zu Board Props konvertieren
             const { nostrEventToBoard } = await import('$lib/utils/nostrEvents.js');
-            const boardProps = nostrEventToBoard(event);
+            const boardProps = nostrEventToBoard(event as unknown as import('nostr-tools').NostrEvent); // NDK read path, Task 3
             
             console.log(`✅ Board-Vorschau erstellt:`, boardProps);
             return boardProps;

@@ -11,20 +11,18 @@ import {
     decodeBoardNaddr,
     slugifyBoardName,
     createShortlinkEvent,
+    createDeletionEvent,
     resolveShortlink,
     resolveShortlinkBySlug,
     clearShortlinkCache,
     EVENT_KINDS
 } from './nostrEvents.js';
 import { Card } from '../classes/BoardModel.js';
-import type NDK from '@nostr-dev-kit/ndk';
+import { query } from '$lib/nostr/pool';
+
+vi.mock('$lib/nostr/pool', () => ({ query: vi.fn() }));
 
 describe('nostrEvents - Card Serialization', () => {
-    let mockNdk: NDK;
-    
-    beforeEach(() => {
-        mockNdk = {} as NDK;
-    });
     
     describe('cardToNostrEvent', () => {
         it('should include image tag when card has image', () => {
@@ -38,8 +36,7 @@ describe('nostrEvents - Card Serialization', () => {
                 'column-id',
                 'Column Name',
                 0,
-                '30301:author:board-id',
-                mockNdk
+                '30301:author:board-id'
             );
             
             const imageTag = event.tags.find(t => t[0] === 'image');
@@ -58,8 +55,7 @@ describe('nostrEvents - Card Serialization', () => {
                 'column-id',
                 'Column Name',
                 0,
-                '30301:author:board-id',
-                mockNdk
+                '30301:author:board-id'
             );
             
             const nameTag = event.tags.find(t => t[0] === 'name');
@@ -79,8 +75,7 @@ describe('nostrEvents - Card Serialization', () => {
                 'column-id',
                 'Column Name',
                 0,
-                '30301:author:board-id',
-                mockNdk
+                '30301:author:board-id'
             );
             
             const pTags = event.tags.filter(t => t[0] === 'p');
@@ -109,8 +104,7 @@ describe('nostrEvents - Card Serialization', () => {
                 'column-id',
                 'Column Name',
                 0,
-                '30301:author:board-id',
-                mockNdk
+                '30301:author:board-id'
             );
             
             const pTags = event.tags.filter(t => t[0] === 'p');
@@ -135,16 +129,13 @@ describe('nostrEvents - Card Serialization', () => {
                 'column-id',
                 'Column Name',
                 0,
-                '30301:author:board-id',
-                mockNdk
+                '30301:author:board-id'
             );
             
             // Mock event mit id und pubkey
-            event.id = 'event-123';
-            event.pubkey = 'pubkey-123';
-            event.created_at = Math.floor(Date.now() / 1000);
+            const signed = { ...event, id: 'event-123', pubkey: 'pubkey-123', sig: 'sig' };
             
-            const deserializedCard = nostrEventToCard(event);
+            const deserializedCard = nostrEventToCard(signed);
             
             expect(deserializedCard.image).toBe('https://example.com/image.jpg');
         });
@@ -160,15 +151,12 @@ describe('nostrEvents - Card Serialization', () => {
                 'column-id',
                 'Column Name',
                 0,
-                '30301:author:board-id',
-                mockNdk
+                '30301:author:board-id'
             );
             
-            event.id = 'event-123';
-            event.pubkey = 'pubkey-123';
-            event.created_at = Math.floor(Date.now() / 1000);
+            const signed = { ...event, id: 'event-123', pubkey: 'pubkey-123', sig: 'sig' };
             
-            const deserializedCard = nostrEventToCard(event);
+            const deserializedCard = nostrEventToCard(signed);
             
             expect(deserializedCard.authorName).toBe('Johan Amos Comenius');
         });
@@ -185,15 +173,12 @@ describe('nostrEvents - Card Serialization', () => {
                 'column-id',
                 'Column Name',
                 0,
-                '30301:author:board-id',
-                mockNdk
+                '30301:author:board-id'
             );
             
-            event.id = 'event-123';
-            event.pubkey = 'author-pubkey';
-            event.created_at = Math.floor(Date.now() / 1000);
+            const signed = { ...event, id: 'event-123', pubkey: 'author-pubkey', sig: 'sig' };
             
-            const deserializedCard = nostrEventToCard(event);
+            const deserializedCard = nostrEventToCard(signed);
             
             expect(deserializedCard.attendees).toBeDefined();
             expect(deserializedCard.attendees?.length).toBe(2);
@@ -204,18 +189,12 @@ describe('nostrEvents - Card Serialization', () => {
 });
 
 describe('nostrEvents - Comment Events', () => {
-    let mockNdk: NDK;
-
-    beforeEach(() => {
-        mockNdk = {} as NDK;
-    });
 
     it('should include a-tag with cardRef and empty marker', () => {
         const event = createCommentEvent(
             'Hello',
             '30302:npub1cardauthor:card-1',
-            'card-event-id-123',
-            mockNdk
+            'card-event-id-123'
         );
 
         expect(event.kind).toBe(1);
@@ -227,8 +206,7 @@ describe('nostrEvents - Comment Events', () => {
         const event = createCommentEvent(
             'Hello',
             '30302:npub1cardauthor:card-1',
-            '',
-            mockNdk
+            ''
         );
 
         expect(event.tags).toContainEqual(['p', 'npub1cardauthor']);
@@ -238,8 +216,7 @@ describe('nostrEvents - Comment Events', () => {
         const event = createCommentEvent(
             'Hello',
             '30302:unknown:card-1',
-            '',
-            mockNdk
+            ''
         );
 
         const pTags = event.tags.filter(t => t[0] === 'p');
@@ -250,8 +227,7 @@ describe('nostrEvents - Comment Events', () => {
         const event = createCommentEvent(
             'Hello',
             '30302:npub1cardauthor:card-1',
-            'card-event-id-123',
-            mockNdk
+            'card-event-id-123'
         );
 
         expect(event.tags).toContainEqual(['e', 'card-event-id-123', '', 'reply']);
@@ -259,11 +235,6 @@ describe('nostrEvents - Comment Events', () => {
 });
 
 describe('nostrEvents - Column Order Patch Events', () => {
-    let mockNdk: NDK;
-
-    beforeEach(() => {
-        mockNdk = {} as NDK;
-    });
 
     it('should include d-tag with board id for #d subscriptions', () => {
         const event = createColumnOrderPatchEvent(
@@ -272,8 +243,7 @@ describe('nostrEvents - Column Order Patch Events', () => {
                 boardAuthor: 'pubkey-owner-hex',
                 columnOrder: ['col-a', 'col-b'],
                 updatedAtMs: 1700000000000,
-            },
-            mockNdk
+            }
         );
 
         expect(event.tags).toContainEqual(['d', 'board-123']);
@@ -286,8 +256,7 @@ describe('nostrEvents - Column Order Patch Events', () => {
                 boardAuthor: 'pubkey-owner-hex',
                 // no columnOrder
                 updatedAtMs: 1700000000000,
-            },
-            mockNdk
+            }
         );
 
         const orderTag = event.tags.find((t) => t[0] === 'order');
@@ -301,8 +270,7 @@ describe('nostrEvents - Column Order Patch Events', () => {
                 boardAuthor: 'pubkey-owner-hex',
                 columns: [{ id: 'col-a', name: 'Neu', color: '' }],
                 updatedAtMs: 1700000000000,
-            },
-            mockNdk
+            }
         );
 
         expect(event.tags).toContainEqual(['col', 'col-a', 'Neu', '']);
@@ -315,8 +283,7 @@ describe('nostrEvents - Column Order Patch Events', () => {
                 boardAuthor: 'pubkey-owner-hex',
                 columns: [{ id: 'col-a', color: 'slate' }],
                 updatedAtMs: 1700000000000,
-            },
-            mockNdk
+            }
         );
 
         expect(event.tags).toContainEqual(['col', 'col-a', '', 'slate']);
@@ -482,11 +449,6 @@ describe('nostrEvents - Shortlink', () => {
     });
 
     describe('createShortlinkEvent', () => {
-        let mockNdk: NDK;
-
-        beforeEach(() => {
-            mockNdk = {} as NDK;
-        });
 
         it('should create event with correct kind', () => {
             const event = createShortlinkEvent(
@@ -494,8 +456,7 @@ describe('nostrEvents - Shortlink', () => {
                 'naddr1abc123',
                 'board-id',
                 'author-pubkey',
-                'My Board',
-                mockNdk
+                'My Board'
             );
 
             expect(event.kind).toBe(EVENT_KINDS.SHORTLINK);
@@ -507,8 +468,7 @@ describe('nostrEvents - Shortlink', () => {
                 'naddr1abc123',
                 'board-id',
                 'author-pubkey',
-                'Projekt X',
-                mockNdk
+                'Projekt X'
             );
 
             const dTag = event.tags.find(t => t[0] === 'd');
@@ -523,8 +483,7 @@ describe('nostrEvents - Shortlink', () => {
                 naddr,
                 'board-id',
                 'author-pubkey',
-                undefined,
-                mockNdk
+                undefined
             );
 
             const rTag = event.tags.find(t => t[0] === 'r');
@@ -538,8 +497,7 @@ describe('nostrEvents - Shortlink', () => {
                 'naddr1abc',
                 'board-123',
                 'pubkey-abc',
-                'Title',
-                mockNdk
+                'Title'
             );
 
             const aTag = event.tags.find(t => t[0] === 'a');
@@ -553,8 +511,7 @@ describe('nostrEvents - Shortlink', () => {
                 'naddr1abc',
                 'board-id',
                 'author',
-                'Mein Board Titel',
-                mockNdk
+                'Mein Board Titel'
             );
 
             const titleTag = event.tags.find(t => t[0] === 'title');
@@ -568,8 +525,7 @@ describe('nostrEvents - Shortlink', () => {
                 'naddr1abc',
                 'board-id',
                 'author',
-                undefined,
-                mockNdk
+                undefined
             );
 
             const titleTag = event.tags.find(t => t[0] === 'title');
@@ -583,8 +539,7 @@ describe('nostrEvents - Shortlink', () => {
                 naddr,
                 'board-id',
                 'author',
-                undefined,
-                mockNdk
+                undefined
             );
 
             expect(event.content).toBe(naddr);
@@ -592,20 +547,17 @@ describe('nostrEvents - Shortlink', () => {
     });
 
     describe('resolveShortlink', () => {
-        let mockNdk: NDK;
 
         it('should resolve slug via r-tag', async () => {
             const expectedNaddr = 'naddr1abc123resolved';
-            mockNdk = {
-                fetchEvent: vi.fn().mockResolvedValue({
+            vi.mocked(query).mockResolvedValue([{
                     tags: [['d', 'my-slug'], ['r', expectedNaddr]],
                     content: 'fallback-content',
-                })
-            } as unknown as NDK;
+                }] as any);
 
-            const result = await resolveShortlink('my-slug', 'author-pub', mockNdk);
+            const result = await resolveShortlink('my-slug', 'author-pub');
             expect(result).toBe(expectedNaddr);
-            expect(mockNdk.fetchEvent).toHaveBeenCalledWith({
+            expect(query).toHaveBeenCalledWith({
                 kinds: [EVENT_KINDS.SHORTLINK],
                 authors: ['author-pub'],
                 '#d': ['my-slug']
@@ -613,41 +565,34 @@ describe('nostrEvents - Shortlink', () => {
         });
 
         it('should fallback to content when no r-tag', async () => {
-            mockNdk = {
-                fetchEvent: vi.fn().mockResolvedValue({
+            vi.mocked(query).mockResolvedValue([{
                     tags: [['d', 'my-slug']],
                     content: 'naddr1fallback',
-                })
-            } as unknown as NDK;
+                }] as any);
 
-            const result = await resolveShortlink('my-slug', 'author-pub', mockNdk);
+            const result = await resolveShortlink('my-slug', 'author-pub');
             expect(result).toBe('naddr1fallback');
         });
 
         it('should return null when event not found', async () => {
-            mockNdk = {
-                fetchEvent: vi.fn().mockResolvedValue(null)
-            } as unknown as NDK;
+            vi.mocked(query).mockResolvedValue([]);
 
-            const result = await resolveShortlink('nonexistent', 'author-pub', mockNdk);
+            const result = await resolveShortlink('nonexistent', 'author-pub');
             expect(result).toBeNull();
         });
 
         it('should return null when event has no r-tag and empty content', async () => {
-            mockNdk = {
-                fetchEvent: vi.fn().mockResolvedValue({
+            vi.mocked(query).mockResolvedValue([{
                     tags: [['d', 'my-slug']],
                     content: '',
-                })
-            } as unknown as NDK;
+                }] as any);
 
-            const result = await resolveShortlink('my-slug', 'author-pub', mockNdk);
+            const result = await resolveShortlink('my-slug', 'author-pub');
             expect(result).toBeNull();
         });
     });
 
     describe('resolveShortlinkBySlug', () => {
-        let mockNdk: NDK;
 
         beforeEach(() => {
             clearShortlinkCache();
@@ -655,33 +600,29 @@ describe('nostrEvents - Shortlink', () => {
 
         it('should resolve slug without author', async () => {
             const expectedNaddr = 'naddr1resolved-no-author';
-            const mockEvents = new Set([
+            const mockEvents = [
                 {
                     tags: [['d', 'test-slug'], ['r', expectedNaddr]],
                     content: expectedNaddr,
                     pubkey: 'pubkey-abc',
                     created_at: 1000,
                 }
-            ]);
-            mockNdk = {
-                fetchEvents: vi.fn().mockResolvedValue(mockEvents)
-            } as unknown as NDK;
+            ];
+            vi.mocked(query).mockResolvedValue(mockEvents as any);
 
-            const result = await resolveShortlinkBySlug('test-slug', mockNdk);
+            const result = await resolveShortlinkBySlug('test-slug');
             expect(result).toEqual({ naddr: expectedNaddr, authorPubkey: 'pubkey-abc' });
         });
 
         it('should return null when no events found', async () => {
-            mockNdk = {
-                fetchEvents: vi.fn().mockResolvedValue(new Set())
-            } as unknown as NDK;
+            vi.mocked(query).mockResolvedValue([]);
 
-            const result = await resolveShortlinkBySlug('nonexistent', mockNdk, 0);
+            const result = await resolveShortlinkBySlug('nonexistent', 0);
             expect(result).toBeNull();
         });
 
         it('should pick latest event (Last-Write-Wins)', async () => {
-            const mockEvents = new Set([
+            const mockEvents = [
                 {
                     tags: [['d', 'slug'], ['r', 'naddr-old']],
                     content: 'naddr-old',
@@ -700,39 +641,44 @@ describe('nostrEvents - Shortlink', () => {
                     pubkey: 'pubkey-mid',
                     created_at: 2000,
                 },
-            ]);
-            mockNdk = {
-                fetchEvents: vi.fn().mockResolvedValue(mockEvents)
-            } as unknown as NDK;
+            ];
+            vi.mocked(query).mockResolvedValue(mockEvents as any);
 
-            const result = await resolveShortlinkBySlug('slug', mockNdk);
+            const result = await resolveShortlinkBySlug('slug');
             expect(result).toEqual({ naddr: 'naddr-newest', authorPubkey: 'pubkey-new' });
         });
 
         it('should fallback to content when no r-tag', async () => {
-            const mockEvents = new Set([
+            const mockEvents = [
                 {
                     tags: [['d', 'slug']],
                     content: 'naddr-from-content',
                     pubkey: 'pubkey-abc',
                     created_at: 1000,
                 }
-            ]);
-            mockNdk = {
-                fetchEvents: vi.fn().mockResolvedValue(mockEvents)
-            } as unknown as NDK;
+            ];
+            vi.mocked(query).mockResolvedValue(mockEvents as any);
 
-            const result = await resolveShortlinkBySlug('slug', mockNdk);
+            const result = await resolveShortlinkBySlug('slug');
             expect(result).toEqual({ naddr: 'naddr-from-content', authorPubkey: 'pubkey-abc' });
         });
 
-        it('should return null when fetchEvents returns null', async () => {
-            mockNdk = {
-                fetchEvents: vi.fn().mockResolvedValue(null)
-            } as unknown as NDK;
+        it('should return null when query returns nothing', async () => {
+            vi.mocked(query).mockResolvedValue([]);
 
-            const result = await resolveShortlinkBySlug('slug', mockNdk, 0);
+            const result = await resolveShortlinkBySlug('slug', 0);
             expect(result).toBeNull();
         });
+    });
+});
+
+describe('nostrEvents - builders return unsigned templates', () => {
+    it('createDeletionEvent has kind, created_at and no signature fields', () => {
+        const ev = createDeletionEvent('30302:pk:card-1', true, 'bye', 'evt-1');
+        expect(ev.kind).toBe(5);
+        expect(typeof ev.created_at).toBe('number');
+        expect(ev).not.toHaveProperty('sig');
+        expect(ev).not.toHaveProperty('id');
+        expect(ev.tags).toContainEqual(['e', 'evt-1']);
     });
 });

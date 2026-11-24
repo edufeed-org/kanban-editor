@@ -401,8 +401,7 @@ debugNostrStatus()
 // AMB Relay Connection testen
 testAmbRelayConnection()
 
-// AUTH Relays manuell reconnecten
-reconnectAuthRelays()
+// (reconnectAuthRelays entfaellt: applesauce beantwortet NIP-42 AUTH ueber authOpts())
 ```
 
 ---

@@ -10,8 +10,8 @@ import { getSyncManager } from '$lib/stores/syncManager.svelte';
 import { authStore } from '$lib/stores/authStore.svelte';
 import { settingsStore } from '$lib/stores/settingsStore.svelte';
 import { llmRequest } from '$lib/agent/llmRequest';
-import NDK, { NDKEvent } from '@nostr-dev-kit/ndk';
-import { nip19 } from 'nostr-tools';
+import { nip19, type EventTemplate, type NostrEvent } from 'nostr-tools';
+import { sign } from '$lib/nostr/signer.svelte';
 import { makeDataUrl, sha256Hex } from '$lib/utils/ambEncoding';
 import { cardToNostrEvent, createBoardNaddrUrl } from '$lib/utils/nostrEvents';
 import { 
@@ -79,10 +79,10 @@ function buildPublicBoardUrl(boardId: string, pubkey: string): string | undefine
 
 /**
  * Directly publishes a signed event to a relay via WebSocket
- * Bypasses NDK's relay status checks (useful for AUTH_REQUIRED relays that accept writes)
+ * Bypasses the relay pool (the AMB relay accepts Kind 30142 writes but refuses NIP-42 AUTH)
  */
 async function directPublishToRelay(
-    signedEvent: NDKEvent,
+    signedEvent: NostrEvent,
     relayUrl: string
 ): Promise<{ success: boolean; message?: string }> {
     return new Promise((resolve) => {
@@ -95,7 +95,7 @@ async function directPublishToRelay(
             
             ws.onopen = () => {
                 console.log(`[DirectPublish] 🔌 Connected to ${relayUrl}`);
-                const eventJson = JSON.stringify(['EVENT', signedEvent.rawEvent()]);
+                const eventJson = JSON.stringify(['EVENT', signedEvent]);
                 ws.send(eventJson);
                 console.log(`[DirectPublish] 📤 Sent event ${signedEvent.id?.substring(0, 8)}... to ${relayUrl}`);
             };
@@ -774,27 +774,7 @@ export async function publishBoardToEdufeed(
         // Get the Nostr event
         const nostrEvent = result.data;
         
-        // Create NDKEvent for publishing
         const syncManager = getSyncManager();
-        
-        // Get NDK instance - syncManager should expose it or we get it from settings
-        let ndk: NDK | null = null;
-        try {
-            // Try to access NDK through syncManager's public interface
-            ndk = syncManager.ndk;
-        } catch {
-            return {
-                success: false,
-                error: 'NDK not accessible'
-            };
-        }
-        
-        if (!ndk) {
-            return {
-                success: false,
-                error: 'NDK not initialized'
-            };
-        }
 
         // Optional web URL for additional r-tags (only if publicly shareable).
         const boardWebUrl = buildPublicBoardUrl(board.id, options.pubkey);
@@ -802,32 +782,34 @@ export async function publishBoardToEdufeed(
         // Publish snapshot (30303) with full board JSON, attach snapshot id + checksum to AMB tags
         try {
             const boardContext = board.getContextData(true);
-            const snapshotEvent = new NDKEvent(ndk);
-            snapshotEvent.kind = 30303;
-            snapshotEvent.content = JSON.stringify(boardContext);
             // Include both 'd' tag (for replaceable events) and 'a' tag (for VersionHistory query)
             const boardAddressRef = `30301:${options.pubkey}:${board.id}`;
-            snapshotEvent.tags = [
-                ['d', board.id],
-                ['a', boardAddressRef],  // Required for loadSnapshots() to find this snapshot
-                ['v', 'Edufeed Publish'],  // Label for VersionHistory
-                ['r', 'publish']  // Reason: published to Edufeed
-            ];
+            const snapshotTemplate: EventTemplate = {
+                kind: 30303,
+                created_at: Math.floor(Date.now() / 1000),
+                content: JSON.stringify(boardContext),
+                tags: [
+                    ['d', board.id],
+                    ['a', boardAddressRef],  // Required for loadSnapshots() to find this snapshot
+                    ['v', 'Edufeed Publish'],  // Label for VersionHistory
+                    ['r', 'publish']  // Reason: published to Edufeed
+                ]
+            };
 
             // Add optional board web URL as additional r-tag.
             // Keep r=publish first because existing snapshot parsing reads first r-tag as reason.
             if (boardWebUrl) {
-                snapshotEvent.tags.push(['r', boardWebUrl]);
+                snapshotTemplate.tags.push(['r', boardWebUrl]);
             }
-            await snapshotEvent.sign();
+            const snapshotEvent = await sign(snapshotTemplate);
             
             // Dry-run mode: log snapshot event but don't publish
             if (options.dryRun) {
                 console.log('🧪 [DRY-RUN] Snapshot Event (Kind 30303) würde gesendet werden:');
-                console.log(JSON.stringify(snapshotEvent.rawEvent(), null, 2));
+                console.log(JSON.stringify(snapshotEvent, null, 2));
             } else {
                 // Publish snapshot to NORMAL relays (NOT Edufeed - they only accept Kind 30142!)
-                // Pass undefined to use default relays from NDK pool
+                // Pass undefined to use default relays
                 await syncManager.publishOrQueue(snapshotEvent, 'board', 'high', 'published', undefined);
             }
 
@@ -860,17 +842,16 @@ export async function publishBoardToEdufeed(
                             column.id,
                             column.name,
                             rank,
-                            boardRef,
-                            ndk
+                            boardRef
                         );
                         
                         // Dry-run mode: log card event but don't publish
                         if (options.dryRun) {
                             console.log(`🧪 [DRY-RUN] Card Event (Kind 30302) für "${card.heading}" würde gesendet werden:`);
-                            console.log(JSON.stringify(cardEvent.rawEvent(), null, 2));
+                            console.log(JSON.stringify(cardEvent, null, 2));
                         } else {
                             // Publish cards to NORMAL relays (NOT Edufeed - they only accept Kind 30142!)
-                            // Pass undefined to use default relays from NDK pool
+                            // Pass undefined to use default relays
                             await syncManager.publishOrQueue(
                                 cardEvent,
                                 'card',
@@ -941,22 +922,20 @@ export async function publishBoardToEdufeed(
             nostrEvent.tags.push(['creator:name', creatorDisplayName]);
         }
 
-        // Create NDKEvent for AMB and publish
-        const ndkEvent = new NDKEvent(ndk);
-        ndkEvent.kind = nostrEvent.kind;
-        ndkEvent.content = nostrEvent.content;
-        ndkEvent.tags = nostrEvent.tags;
-        ndkEvent.created_at = nostrEvent.created_at;
-
-        // Sign the event
-        await ndkEvent.sign();
+        // Sign the AMB event (Kind 30142) before publishing
+        const ambEvent = await sign({
+            kind: nostrEvent.kind,
+            content: nostrEvent.content,
+            tags: nostrEvent.tags,
+            created_at: nostrEvent.created_at
+        });
 
         // Dry-run mode: log AMB event but don't publish
         if (options.dryRun) {
             console.log('\n' + '='.repeat(80));
             console.log('🧪 [DRY-RUN] AMB Learning Resource Event (Kind 30142) würde gesendet werden:');
             console.log('='.repeat(80));
-            console.log(JSON.stringify(ndkEvent.rawEvent(), null, 2));
+            console.log(JSON.stringify(ambEvent, null, 2));
             console.log('='.repeat(80));
             console.log('🧪 [DRY-RUN] Ziel-Relays:', getEdufeedRelays());
             console.log('🧪 [DRY-RUN] Event wurde NICHT gesendet (dry-run mode)');
@@ -965,8 +944,7 @@ export async function publishBoardToEdufeed(
             // Publish AMB event (Kind 30142) DIRECTLY to Edufeed relays
             // We use direct WebSocket publish because:
             // 1. amb-relay.edufeed.org ONLY accepts Kind 30142 (not even AUTH events!)
-            // 2. NDK marks it as AUTH_REQUIRED and refuses to publish
-            // 3. Direct publish bypasses NDK's relay status checks
+            // 2. the pool would answer its AUTH challenge and the relay refuses that
             console.log('[AMBPublisher] 📤 Publishing AMB event directly to Edufeed relays...');
             
             const edufeedRelays = getEdufeedRelays();
@@ -974,7 +952,7 @@ export async function publishBoardToEdufeed(
             
             for (const relayUrl of edufeedRelays) {
                 console.log(`[AMBPublisher] 🎯 Publishing to ${relayUrl}...`);
-                const result = await directPublishToRelay(ndkEvent, relayUrl);
+                const result = await directPublishToRelay(ambEvent, relayUrl);
                 
                 if (result.success) {
                     console.log(`[AMBPublisher] ✅ Successfully published to ${relayUrl}`);
@@ -994,8 +972,8 @@ export async function publishBoardToEdufeed(
         }
 
         console.log(options.dryRun ? '🧪 [DRY-RUN] AMB Learning Resource erstellt (nicht gesendet):' : '✅ Published AMB Learning Resource to Nostr:', {
-            eventId: ndkEvent.id,
-            kind: ndkEvent.kind,
+            eventId: ambEvent.id,
+            kind: ambEvent.kind,
             boardId: board.id,
             resourceId: ambResource.id
         });
@@ -1004,10 +982,10 @@ export async function publishBoardToEdufeed(
         let neventUrl: string | undefined;
         let naddrUrl: string | undefined;
         
-        if (ndkEvent.id) {
+        if (ambEvent.id) {
             try {
                 const nevent = nip19.neventEncode({
-                    id: ndkEvent.id,
+                    id: ambEvent.id,
                     relays: getEdufeedRelays(),
                     author: options.pubkey
                 });
@@ -1035,7 +1013,7 @@ export async function publishBoardToEdufeed(
 
         return {
             success: true,
-            eventId: ndkEvent.id,
+            eventId: ambEvent.id,
             ambResource,
             neventUrl,
             naddrUrl

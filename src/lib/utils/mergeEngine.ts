@@ -11,7 +11,7 @@
  * 6. Falls nicht möglich → MergeConflictDialog für manuelle Lösung
  */
 
-import type { NDKEvent } from '@nostr-dev-kit/ndk';
+import type { NostrEvent } from 'nostr-tools';
 import type { CardProps } from '$lib/classes/BoardModel.js';
 
 /**
@@ -113,7 +113,7 @@ export interface EditingSession {
  */
 export async function detectConflict(
   session: EditingSession,
-  latestEvent: NDKEvent | null
+  latestEvent: NostrEvent | null
 ): Promise<{ conflict: boolean; latestVersion: CardContent | null }> {
   // Kein neuerer Event → Kein Konflikt
   if (!latestEvent) {
@@ -406,7 +406,7 @@ export function createSoftLockEvent(
 /**
  * Parse Soft Lock Event (für Warnings anzeigen)
  */
-export function parseSoftLockEvent(event: NDKEvent): {
+export function parseSoftLockEvent(event: NostrEvent): {
   user: string;
   startedAt: Date;
   isExpired: boolean;

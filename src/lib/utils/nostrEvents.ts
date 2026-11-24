@@ -15,8 +15,9 @@
  * Status: Phase 1.1 ROADMAP (Nostr Publishing)
  */
 
-import { NDKEvent } from '@nostr-dev-kit/ndk';
-import type NDK from '@nostr-dev-kit/ndk';
+import type { EventTemplate, NostrEvent } from 'nostr-tools';
+import { nip19 } from 'nostr-tools';
+import { query } from '$lib/nostr/pool';
 import type { Board, Column, Card, Comment } from '../classes/BoardModel.js';
 import type { BoardProps, CardProps, ColumnProps } from '../classes/BoardModel.js';
 
@@ -133,11 +134,9 @@ export function createColumnOrderPatchEvent(
     deletedColumnIds?: string[];
     deletedCardIds?: string[];
     updatedAtMs?: number;
-  },
-  ndk: NDK
-): NDKEvent {
-  const event = new NDKEvent(ndk);
-  event.kind = EVENT_KINDS.COLUMN_ORDER_PATCH;
+  }
+): EventTemplate {
+  const event: EventTemplate = { kind: EVENT_KINDS.COLUMN_ORDER_PATCH, created_at: Math.floor(Date.now() / 1000), tags: [], content: '' };
 
   const updatedAtMs =
     typeof args.updatedAtMs === 'number' && Number.isFinite(args.updatedAtMs) && args.updatedAtMs > 0
@@ -222,9 +221,8 @@ export function createColumnOrderPatchEvent(
  * }
  * ```
  */
-export function boardToNostrEvent(board: Board, ndk: NDK): NDKEvent {
-  const event = new NDKEvent(ndk);
-  event.kind = EVENT_KINDS.BOARD;
+export function boardToNostrEvent(board: Board): EventTemplate {
+  const event: EventTemplate = { kind: EVENT_KINDS.BOARD, created_at: Math.floor(Date.now() / 1000), tags: [], content: '' };
 
   // Build tags
   const tags: string[][] = [
@@ -288,7 +286,7 @@ export function boardToNostrEvent(board: Board, ndk: NDK): NDKEvent {
 /**
  * Konvertiert ein Nostr Event zurück zu BoardProps
  */
-export function nostrEventToBoard(event: NDKEvent): BoardProps {
+export function nostrEventToBoard(event: NostrEvent): BoardProps {
   const tags = event.tags || [];
 
   // Extract d-tag (unique ID)
@@ -409,11 +407,9 @@ export function cardToNostrEvent(
   columnId: string,    // ⚠️ GEÄNDERT: War vorher columnName
   columnName: string,  // ⚠️ NEU: Für col_label Tag
   rank: number,
-  boardRef: string, // Format: "30301:author-pubkey:board-id"
-  ndk: NDK
-): NDKEvent {
-  const event = new NDKEvent(ndk);
-  event.kind = EVENT_KINDS.CARD;
+  boardRef: string // Format: "30301:author-pubkey:board-id"
+): EventTemplate {
+  const event: EventTemplate = { kind: EVENT_KINDS.CARD, created_at: Math.floor(Date.now() / 1000), tags: [], content: '' };
 
   // Millisecond-precision timestamp for deterministic LWW under same-second created_at ties.
   // We store it as a custom tag because Nostr created_at is seconds resolution.
@@ -503,7 +499,7 @@ export function cardToNostrEvent(
  * ⚠️ WICHTIG: Gibt auch Nostr-Metadaten zurück (rank, columnId, boardRef)
  * Diese sind KRITISCH für Echtzeit-Synchronisation!
  */
-export function nostrEventToCard(event: NDKEvent): CardProps {
+export function nostrEventToCard(event: NostrEvent): CardProps {
   const tags = event.tags || [];
 
   // Extract d-tag
@@ -631,11 +627,9 @@ export function nostrEventToCard(event: NDKEvent): CardProps {
 export function createCommentEvent(
   text: string,
   cardRef: string, // Format: "30302:author-pubkey:card-id"
-  cardEventId: string, // Event ID of the card
-  ndk: NDK
-): NDKEvent {
-  const event = new NDKEvent(ndk);
-  event.kind = EVENT_KINDS.COMMENT;
+  cardEventId: string // Event ID of the card
+): EventTemplate {
+  const event: EventTemplate = { kind: EVENT_KINDS.COMMENT, created_at: Math.floor(Date.now() / 1000), tags: [], content: '' };
 
   const tags: string[][] = [
     // Reference to replaceable card event
@@ -670,17 +664,14 @@ export function createCommentEvent(
  *                          - Für replaceable events (Kind 30301/30302): "kind:pubkey:d-tag"
  * @param isReplaceableEvent - true für Kind 30301/30302 (nutzt 'a' tags), false für Kind 1 (nutzt 'e' tags)
  * @param reason - Optional: Grund für die Löschung
- * @param ndk - NDK instance
  */
 export function createDeletionEvent(
   targetIdentifier: string,
   isReplaceableEvent: boolean = false,
   reason?: string,
-  ndk?: NDK,
-  eventId?: string  // ← NEU: Optionale tatsächliche Event-ID
-): NDKEvent {
-  const event = new NDKEvent(ndk);
-  event.kind = EVENT_KINDS.DELETION;
+  eventId?: string  // Optionale tatsächliche Event-ID
+): EventTemplate {
+  const event: EventTemplate = { kind: EVENT_KINDS.DELETION, created_at: Math.floor(Date.now() / 1000), tags: [], content: '' };
 
   // NIP-09: Für replaceable events 'a' tags nutzen, für regular events 'e' tags
   if (isReplaceableEvent) {
@@ -717,11 +708,9 @@ export function createDeletionEvent(
 export function createSoftLockEvent(
   cardId: string,
   cardEventId: string,
-  ttlSeconds: number = 300, // 5 minutes default
-  ndk?: NDK
-): NDKEvent {
-  const event = new NDKEvent(ndk);
-  event.kind = EVENT_KINDS.SOFT_LOCK;
+  ttlSeconds: number = 300 // 5 minutes default
+): EventTemplate {
+  const event: EventTemplate = { kind: EVENT_KINDS.SOFT_LOCK, created_at: Math.floor(Date.now() / 1000), tags: [], content: '' };
 
   event.tags = [
     ['d', `lock-${cardId}`],
@@ -741,7 +730,7 @@ export function createSoftLockEvent(
  * Extrahiert die Board-Referenz aus einem Card-Event
  * Format: "30301:author-pubkey:board-id"
  */
-export function extractBoardRef(cardEvent: NDKEvent): string | null {
+export function extractBoardRef(cardEvent: NostrEvent): string | null {
   const aTag = cardEvent.tags?.find(t => t[0] === 'a');
   return aTag ? aTag[1] : null;
 }
@@ -749,7 +738,7 @@ export function extractBoardRef(cardEvent: NDKEvent): string | null {
 /**
  * Extrahiert die Column/Sektion aus einem Card-Event
  */
-export function extractColumnName(cardEvent: NDKEvent): string | null {
+export function extractColumnName(cardEvent: NostrEvent): string | null {
   const sTag = cardEvent.tags?.find(t => t[0] === 's');
   return sTag ? sTag[1] : null;
 }
@@ -757,7 +746,7 @@ export function extractColumnName(cardEvent: NDKEvent): string | null {
 /**
  * Extrahiert die Rank (Position) aus einem Card-Event
  */
-export function extractRank(cardEvent: NDKEvent): number {
+export function extractRank(cardEvent: NostrEvent): number {
   const rankTag = cardEvent.tags?.find(t => t[0] === 'rank');
   return rankTag ? parseInt(rankTag[1], 10) : 0;
 }
@@ -765,7 +754,7 @@ export function extractRank(cardEvent: NDKEvent): number {
 /**
  * Validiert ob ein Event gültig signiert ist
  */
-export function validateEventSignature(event: NDKEvent): boolean {
+export function validateEventSignature(event: NostrEvent): boolean {
   if (!event.sig || !event.pubkey) {
     console.warn('Event missing signature or pubkey');
     return false;
@@ -779,7 +768,7 @@ export function validateEventSignature(event: NDKEvent): boolean {
 /**
  * Validiert ob die erforderlichen Tags vorhanden sind
  */
-export function validateEventTags(event: NDKEvent, kind: number): boolean {
+export function validateEventTags(event: NostrEvent, kind: number): boolean {
   const tags = event.tags || [];
 
   switch (kind) {
@@ -808,7 +797,6 @@ export function validateEventTags(event: NDKEvent, kind: number): boolean {
 // NIP-19 NADDR ENCODING/DECODING
 // ============================================================================
 
-import { nip19 } from '@nostr-dev-kit/ndk';
 
 /**
  * AddressPointer Interface für naddr encoding
@@ -963,19 +951,16 @@ export function slugifyBoardName(boardName: string): string {
  * @param boardId - Die Board-ID (d-tag des Boards)
  * @param authorPubkey - Pubkey des Board-Autors
  * @param boardTitle - Optionaler Board-Titel
- * @param ndk - NDK-Instanz
- * @returns NDKEvent (noch nicht signiert/publiziert)
+ * @returns EventTemplate (noch nicht signiert/publiziert)
  */
 export function createShortlinkEvent(
   slug: string,
   naddr: string,
   boardId: string,
   authorPubkey: string,
-  boardTitle: string | undefined,
-  ndk: NDK
-): NDKEvent {
-  const event = new NDKEvent(ndk);
-  event.kind = EVENT_KINDS.SHORTLINK;
+  boardTitle: string | undefined
+): EventTemplate {
+  const event: EventTemplate = { kind: EVENT_KINDS.SHORTLINK, created_at: Math.floor(Date.now() / 1000), tags: [], content: '' };
   event.tags = [
     ['d', slug],
     ['r', naddr],
@@ -997,13 +982,11 @@ export function createShortlinkEvent(
  *
  * @param slug - Das Kürzel (z.B. "projekt-x")
  * @param authorPubkey - Pubkey des Shortlink-Erstellers
- * @param ndk - NDK-Instanz
  * @returns Der naddr-String oder null
  */
 export async function resolveShortlink(
   slug: string,
-  authorPubkey: string,
-  ndk: NDK
+  authorPubkey: string
 ): Promise<string | null> {
   const filter = {
     kinds: [EVENT_KINDS.SHORTLINK],
@@ -1011,7 +994,7 @@ export async function resolveShortlink(
     '#d': [slug]
   };
 
-  const event = await ndk.fetchEvent(filter as any);
+  const event = (await query(filter))[0];
 
   if (!event) return null;
 
@@ -1028,13 +1011,11 @@ export async function resolveShortlink(
  * 2. Nostr-Relays mit Retry-Logik (für Browser-übergreifende Auflösung)
  *
  * @param slug - Das Kürzel
- * @param ndk - NDK-Instanz
  * @param maxRetries - Maximale Anzahl Relay-Versuche (Default: 2)
  * @returns Der naddr-String oder null
  */
 export async function resolveShortlinkBySlug(
   slug: string,
-  ndk: NDK,
   maxRetries: number = 2
 ): Promise<{ naddr: string; authorPubkey: string } | null> {
   // ── Schritt 1: Lokaler Cache (instant) ──
@@ -1059,13 +1040,13 @@ export async function resolveShortlinkBySlug(
     }
 
     try {
-      const events = await ndk.fetchEvents(filter as any);
+      const events = await query(filter);
 
-      if (events && events.size > 0) {
+      if (events.length > 0) {
         // Nimm das neueste Event (Last-Write-Wins)
-        let latest: NDKEvent | null = null;
+        let latest: NostrEvent | null = null;
         for (const ev of events) {
-          if (!latest || (ev.created_at ?? 0) > (latest.created_at ?? 0)) {
+          if (!latest || ev.created_at > latest.created_at) {
             latest = ev;
           }
         }
@@ -1104,7 +1085,6 @@ export async function resolveShortlinkBySlug(
  * @param slug         - Der zu prüfende Slug
  * @param authorPubkey - Hex-Pubkey des Autors
  * @param boardId      - d-Tag des Boards, das den Slug beanspruchen möchte
- * @param ndk          - NDK-Instanz
  * @returns            - Die `a`-Tag-Referenz des kollidierenden Boards (z.B.
  *                       `"30301:<pubkey>:<anderesBoardId>"`), oder `null`
  *                       wenn der Slug frei ist oder bereits diesem Board gehört.
@@ -1112,14 +1092,13 @@ export async function resolveShortlinkBySlug(
 export async function checkSlugCollision(
   slug: string,
   authorPubkey: string,
-  boardId: string,
-  ndk: NDK
+  boardId: string
 ): Promise<string | null> {
-  const existing = await ndk.fetchEvent({
+  const [existing] = await query({
     kinds: [EVENT_KINDS.SHORTLINK],
     authors: [authorPubkey],
     '#d': [slug],
-  } as any);
+  });
 
   if (!existing) return null; // Slug noch nicht vergeben
 
