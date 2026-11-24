@@ -2,6 +2,7 @@ import { Board, Card, Chat, type CardProps, type ColumnProps, type BoardProps } 
 import { BoardRole, type BoardShare } from '../types/sharing.js';
 import { authStore } from './authStore.svelte.js';
 import { settingsStore } from './settingsStore.svelte.js';
+import { defaultRelays } from '$lib/nostr/pool';
 import { initializeSyncManager } from './syncManager.svelte.js';
 import { generateDTag } from '../utils/idGenerator.js';
 import type NDK from '@nostr-dev-kit/ndk';
@@ -1124,7 +1125,6 @@ export class BoardStore {
      */
     public async forceReloadCurrentBoardFromNostr(options?: {
         clearLocalCache?: boolean;
-        syncManager?: { lastConnectedCount: number };
     }): Promise<void> {
         if (!this.ndkReady) {
             throw new Error('Nostr ist noch nicht initialisiert');
@@ -1138,22 +1138,8 @@ export class BoardStore {
             throw new Error('NDK ist nicht verfügbar');
         }
 
-        // Guard: Mindestens ein Relay verbunden
-        let connectedRelays = 0;
-        try {
-            if (options?.syncManager) {
-                connectedRelays = options.syncManager.lastConnectedCount;
-            } else {
-                const mod = await import('./syncManager.svelte.js');
-                const sm = mod.getSyncManager();
-                connectedRelays = sm.lastConnectedCount;
-            }
-        } catch {
-            // Wenn SyncManager nicht ready ist, behandeln wir das wie "offline"
-            connectedRelays = 0;
-        }
-
-        if (connectedRelays <= 0) {
+        // Guard: Relays konfiguriert (der applesauce-Pool verbindet lazy, daher kein Verbindungszaehler)
+        if (defaultRelays().length === 0) {
             throw new Error('Keine Relay-Verbindung verfügbar');
         }
 

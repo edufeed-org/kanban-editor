@@ -8,7 +8,7 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
-- Nostr-Publish: Board-, Karten- und Kommentar-Events werden jetzt ueber applesauce signiert und gesendet (SyncManager); die Offline-Queue bleibt kompatibel. Keine sichtbare Aenderung; die Relay-Anzeige liest ihren Status aus dem neuen Pool.
+- Nostr-Publish: Board-, Karten- und Kommentar-Events werden jetzt ueber applesauce signiert und gesendet (SyncManager); die Offline-Queue bleibt kompatibel. Keine sichtbare Aenderung; die Relay-Anzeige bleibt bis zur Lese-Migration auf NDK.
 - Nostr-Infrastruktur: applesauce (RelayPool, EventStore, Signer) laeuft jetzt neben NDK; noch keine sichtbare Aenderung. Siehe `docs/ARCHITECTURE/NOSTR-APPLESAUCE.md`.
 - LLM Einstellungen: Im Settings Panel gibt es jetzt einen direkten Link auf eine neue Ollama-Anleitung fuer Windows, macOS und Linux. Das User Manual enthaelt dafuer das neue Kapitel `13 - Ollama lokal nutzen`.
 - AI Panel / LLM Settings: Lokales Ollama auf einer oeffentlichen App-URL wird jetzt explizit als unterstuetztes Browser-Setup behandelt. Bei CORS-Blockaden erklaert die Fehlermeldung den fehlenden Origin-Grant, und im LLM-Tab erscheint ein konkreter Hinweis zu `OLLAMA_ORIGINS`.

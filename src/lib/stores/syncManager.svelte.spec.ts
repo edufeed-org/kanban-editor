@@ -374,9 +374,31 @@ describe('SyncManager', () => {
 
       await manager.syncQueue();
 
-      expect(sign).toHaveBeenCalledWith(legacy);
+      expect(sign).toHaveBeenCalledWith({ kind: 30302, tags: [['d', 'c1']], content: 'hi', created_at: 1700000000 });
       expect(publish).toHaveBeenCalledTimes(1);
       expect(publish).toHaveBeenCalledWith(expect.objectContaining({ kind: 30302, content: 'hi', sig: 'sig' }), ['wss://r']);
+      expect(manager.getQueuedEvents()).toHaveLength(0);
+      manager.dispose();
+    });
+
+    it('syncQueue publishes legacy unsigned entry without created_at', async () => {
+      // old board/comment/deletion builders never set created_at; rawEvent() left empty id/pubkey
+      const legacy = { kind: 30301, tags: [['d', 'b1']], content: '', pubkey: '', id: '', sig: '' };
+      localStorage.setItem('nostr-event-queue', JSON.stringify([
+        { event: JSON.stringify(legacy), timestamp: Date.now(), retries: 0, type: 'board' },
+      ]));
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      syncManager.forceOnlineStatus(false);
+      const manager = new SyncManager();
+      manager.forceOnlineStatus(true);
+
+      await manager.syncQueue();
+
+      const template = vi.mocked(sign).mock.calls[0][0] as any;
+      expect(template.created_at).toEqual(expect.any(Number));
+      expect(template).not.toHaveProperty('pubkey');
+      expect(template).not.toHaveProperty('id');
+      expect(template).not.toHaveProperty('sig');
       expect(manager.getQueuedEvents()).toHaveLength(0);
       manager.dispose();
     });

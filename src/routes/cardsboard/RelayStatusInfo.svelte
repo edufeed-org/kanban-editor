@@ -6,9 +6,11 @@
 	import CheckCircleIcon from "@lucide/svelte/icons/check-circle";
 	import XCircleIcon from "@lucide/svelte/icons/x-circle";
 	import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
-	import { onMount, onDestroy } from "svelte";
-	import { firstValueFrom, filter, timeout, of } from "rxjs";
-	import { pool } from "$lib/nostr/pool";
+	import { onMount, onDestroy, getContext } from "svelte";
+	import type NDK from "@nostr-dev-kit/ndk";
+    import { NDKRelayStatus } from "@nostr-dev-kit/ndk";
+
+	const ndk = getContext<NDK>("ndk");
 
 	// Local state
 	let showPopover = $state(false);
@@ -33,33 +35,56 @@
 		}
 	});
 
-	// status$ may not emit for an empty pool: fall back to {} instead of hanging
-	const snapshot = () => firstValueFrom(pool.status$.pipe(timeout({ first: 500, with: () => of({}) })));
-
-	async function updateRelayDetails() {
-		const statuses = Object.values(await snapshot());
-		totalCount = statuses.length;
-		connectedCount = statuses.filter((r) => r.connected).length;
-		relayDetails = statuses.map((r) => ({
-			url: r.url,
-			connected: r.connected,
-			error: r.connected ? undefined : 'Disconnected'
-		}));
+	function updateRelayDetails() {
+		try {
+			if (ndk?.pool?.relays) {
+				const relayMap = ndk.pool.relays;
+				
+				const relays = Array.from(relayMap.values());
+				
+				totalCount = relays.length;
+				connectedCount = relays.filter(r => r.status === NDKRelayStatus.CONNECTED).length;
+				
+				relayDetails = relays.map((relay) => {
+					const isConnected = relay.status === NDKRelayStatus.CONNECTED;
+					const isConnecting = relay.status === NDKRelayStatus.CONNECTING;
+					
+					return {
+						url: relay.url,
+						connected: isConnected,
+						connecting: isConnecting,
+						error: relay.status === NDKRelayStatus.DISCONNECTING ? 'Connection failed' : 
+						       relay.status === NDKRelayStatus.DISCONNECTED ? 'Disconnected' : 
+						       relay.status === NDKRelayStatus.CONNECTING ? 'Connecting...' : undefined
+					};
+				});
+			
+			} else {
+				relayDetails = [];
+				totalCount = 0;
+				connectedCount = 0;
+			}
+		} catch (error) {
+			console.warn('[RelayStatusInfo] Could not fetch relay details:', error);
+			relayDetails = [];
+		}
 	}
 
-	async function handleReconnect() {
+	function handleReconnect() {
+		console.log('[RelayStatusInfo] Reconnect requested');
 		isReconnecting = true;
-		await Promise.all(
-			Object.values(await snapshot())
-				.filter((r) => !r.connected)
-				.map(async (r) => {
-					pool.remove(r.url, true); // drop the dead socket; the next use reconnects
-					await firstValueFrom(pool.relay(r.url).ready$.pipe(filter(Boolean), timeout(5000))).catch((err) =>
-						console.error(`Failed to reconnect to ${r.url}:`, err)
-					);
-				})
-		);
-		await updateRelayDetails();
+		
+		if (ndk?.pool) {
+			ndk.pool.relays.forEach(async (relay) => {
+				if (relay.status !== NDKRelayStatus.CONNECTED) { 
+					await relay.connect(5000).catch((err: any) => {
+						console.error(`Failed to reconnect to ${relay.url}:`, err);
+					});
+				}
+			});
+		}
+
+		updateRelayDetails();
 		isReconnecting = false;
 	}
 </script>

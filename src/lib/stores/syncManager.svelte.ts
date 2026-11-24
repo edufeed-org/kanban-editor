@@ -14,7 +14,6 @@
 import type { EventTemplate, NostrEvent } from 'nostr-tools';
 import { pool, publish } from '$lib/nostr/pool';
 import { currentSigner, sign } from '$lib/nostr/signer.svelte';
-import type { Subscription } from 'rxjs';
 import type { PublishState } from '$lib/stores/settingsStore.svelte';
 import { settingsStore } from '$lib/stores/settingsStore.svelte';
 import { authStore } from '$lib/stores/authStore.svelte';
@@ -40,8 +39,6 @@ export interface SyncStatus {
   queuedEvents: number;
   lastSyncTime?: number;
   nextRetryTime?: number;
-  connectedRelays: number;
-  totalRelays: number;
   hasRelaySigner: boolean;
 }
 
@@ -63,16 +60,7 @@ export class SyncManager {
   private config: Required<SyncConfig>;
   private syncIntervalId: NodeJS.Timeout | undefined;
   private retryTimeoutId: NodeJS.Timeout | undefined;
-  private statusSub: Subscription | undefined;
   
-  // ✅ REACTIVE TRACKING: Public $state for Topbar to track changes
-  // Changed from private to public so $derived in Topbar can depend on these
-  public lastConnectedCount = $state(-1);  // -1 = not yet initialized, will trigger first log
-  public lastTotalCount = $state(-1);
-  
-  // 🔥 NEW: Add a simple counter that increments on EVERY status change
-  // This ensures Svelte sees the change even if the actual values are the same
-  public statusChangeCounter = $state(0);
   
   // ⚡ CRITICAL: Tracke eigene publizierte Events (Echo-Prevention)
   // Key: Event-ID, Value: Timestamp wann getrackt
@@ -80,21 +68,12 @@ export class SyncManager {
   
   // ✅ FIX: Make status a $derived instead of a getter for Svelte 5 reactivity
   public status = $derived.by((): SyncStatus => {
-    // ✅ CRITICAL: Read triggers to create reactive dependency!
-    // The interval updates lastConnectedCount/lastTotalCount directly
-    // Reading them here creates the dependency chain
-    const connectedRelays = this.lastConnectedCount;
-    const totalRelays = this.lastTotalCount;
-    const changeCounter = this.statusChangeCounter; // ← Force re-computation
-    
     return {
       isOnline: this.isOnline,
       isSyncing: this.isSyncing,
       queuedEvents: this.eventQueue.length,
       lastSyncTime: this.lastSyncTime,
       nextRetryTime: this.nextRetryTime,
-      connectedRelays, // ← From $state trigger!
-      totalRelays,     // ← From $state trigger!
       hasRelaySigner: !!currentSigner(),
     };
   });
@@ -114,7 +93,6 @@ export class SyncManager {
       this.syncQueue();
     }
     this.startPeriodicSync();
-    this.startRelayStatusMonitoring();
   }
 
   public async publishOrQueue(event: EventTemplate | NostrEvent, type: 'board' | 'card' | 'comment', priority: 'high' | 'normal' | 'low' = 'normal', publishState?: PublishState, targetRelays?: string[]): Promise<NostrEvent | undefined> {
@@ -164,7 +142,10 @@ export class SyncManager {
     const inflight = this.inflightPublishes.get(inflightKey);
     if (inflight) return inflight;
     const publishPromise = (async (): Promise<NostrEvent> => {
-      const signed: NostrEvent = 'sig' in event && event.sig ? (event as NostrEvent) : await sign(event);
+      // Legacy unsigned queue entries may lack created_at and carry empty id/pubkey/sig: sign a clean template
+      const signed: NostrEvent = 'sig' in event && event.sig
+        ? (event as NostrEvent)
+        : await sign({ kind: event.kind, tags: event.tags, content: event.content, created_at: event.created_at || Math.floor(Date.now() / 1000) });
 
       // Validation: deletion events can only delete the signer's own events
       if (signed.kind === 5) {
@@ -313,23 +294,9 @@ export class SyncManager {
     }, this.config.syncIntervalMs);
   }
 
-  /** Mirrors pool.status$ into the reactive relay counts the UI reads. */
-  private startRelayStatusMonitoring(): void {
-    if (typeof window === 'undefined') return;
-    this.statusSub = pool.status$.subscribe((statuses) => {
-      const all = Object.values(statuses);
-      const connected = all.filter(r => r.connected).length;
-      if (connected === this.lastConnectedCount && all.length === this.lastTotalCount) return;
-      this.lastConnectedCount = connected;
-      this.lastTotalCount = all.length;
-      this.statusChangeCounter++;
-    });
-  }
-
   public dispose(): void {
     if (this.syncIntervalId) clearInterval(this.syncIntervalId);
     if (this.retryTimeoutId) clearTimeout(this.retryTimeoutId);
-    this.statusSub?.unsubscribe();
   }
 
 

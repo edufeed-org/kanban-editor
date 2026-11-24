@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { BoardStore } from './kanbanStore.svelte';
+import { defaultRelays } from '$lib/nostr/pool';
+
+vi.mock('$lib/nostr/pool', async (orig) => ({ ...(await orig<any>()), defaultRelays: vi.fn(() => ['wss://r']) }));
 
 describe('BoardStore.forceReloadCurrentBoardFromNostr()', () => {
 	let store: BoardStore;
@@ -37,8 +40,7 @@ describe('BoardStore.forceReloadCurrentBoardFromNostr()', () => {
 		const loadBoardSpy = vi.spyOn(store, 'loadBoard').mockReturnValue(true);
 
 		await store.forceReloadCurrentBoardFromNostr({
-			clearLocalCache: true,
-			syncManager: { lastConnectedCount: 1 }
+			clearLocalCache: true
 		});
 
 		expect(removeSpy).toHaveBeenCalledWith(storageKey);
@@ -71,8 +73,7 @@ describe('BoardStore.forceReloadCurrentBoardFromNostr()', () => {
 
 		await expect(
 			store.forceReloadCurrentBoardFromNostr({
-				clearLocalCache: true,
-				syncManager: { lastConnectedCount: 1 }
+				clearLocalCache: true
 			})
 		).resolves.toBeUndefined();
 
@@ -82,7 +83,7 @@ describe('BoardStore.forceReloadCurrentBoardFromNostr()', () => {
 
 	it('wirft, wenn ndkReady=false', async () => {
 		(store as any).ndkReady = false;
-		await expect(store.forceReloadCurrentBoardFromNostr({ syncManager: { lastConnectedCount: 1 } }))
+		await expect(store.forceReloadCurrentBoardFromNostr())
 			.rejects
 			.toThrow(/nicht initialisiert/i);
 	});
@@ -93,7 +94,8 @@ describe('BoardStore.forceReloadCurrentBoardFromNostr()', () => {
 
 		const removeSpy = vi.spyOn(localStorage, 'removeItem');
 
-		await expect(store.forceReloadCurrentBoardFromNostr({ syncManager: { lastConnectedCount: 0 } }))
+		vi.mocked(defaultRelays).mockReturnValueOnce([]);
+		await expect(store.forceReloadCurrentBoardFromNostr())
 			.rejects
 			.toThrow(/Keine Relay-Verbindung/i);
 
