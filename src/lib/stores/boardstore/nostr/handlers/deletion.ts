@@ -1,4 +1,5 @@
 import { BoardStorage } from '../../storage.js';
+import { authStore } from '../../../authStore.svelte.js';
 import { saveProcessedDeletions } from '../deletionEventsCache.js';
 import { saveCommentsToStorage } from '../commentCache.js';
 import { unixSecondsToMs } from '../time.js';
@@ -89,7 +90,12 @@ export async function handleDeletionEvent(
 
 					// Extra safety: only apply board deletion when local board author matches target.
 					// Prevents tombstoning wrong boards when local cache used a different canonical owner.
-					if (existsLocally && localBoard?.author && localBoard.author !== boardAuthor) {
+					if (existsLocally && localBoard?.author !== boardAuthor) {
+						continue;
+					}
+					// Unbekanntes Board nur fuer eigene Loeschungen tombstonen (Anti-Resurrection ueber Geraete);
+					// sonst koennte jeder fremde Board-IDs vorab sperren (Tombstone ist nur per Board-ID).
+					if (!existsLocally && boardAuthor !== authStore.getPubkey()) {
 						continue;
 					}
 

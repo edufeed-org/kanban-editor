@@ -19,6 +19,7 @@ vi.mock('../deletionEventsCache.js', () => {
 });
 
 vi.mock('../commentCache.js', () => ({ saveCommentsToStorage: vi.fn() }));
+vi.mock('../../../authStore.svelte.js', () => ({ authStore: { getPubkey: vi.fn(() => 'pubkey-target') } }));
 
 import { saveProcessedDeletions } from '../deletionEventsCache.js';
 
@@ -180,6 +181,19 @@ describe('handleDeletionEvent (Kind 5) authorization + safety', () => {
 			expect((BoardStorage as any).deleteBoard).toHaveBeenCalledWith('board-999');
 			expect(saveProcessedDeletions).toHaveBeenCalledTimes(1);
 		});
+
+	it('does not tombstone an unknown board for a deletion signed by someone else', async () => {
+		const ctx = createCtx();
+		const boardStore = createBoardStoreMock({ boardId: 'board-1' });
+		(BoardStorage as any).loadBoard.mockReturnValue(null);
+
+		await handleDeletionEvent(ctx as any, {
+			id: 'del-stranger', kind: 5, pubkey: 'pubkey-stranger', created_at: Math.floor(Date.now() / 1000),
+			tags: [['a', '30301:pubkey-stranger:board-victim']],
+		} as any, boardStore as any);
+
+		expect((BoardStorage as any).deleteBoard).not.toHaveBeenCalled();
+	});
 
 	it('does not mark a card deletion processed when the card is on another board, so a replay applies it', async () => {
 		const ctx = createCtx();

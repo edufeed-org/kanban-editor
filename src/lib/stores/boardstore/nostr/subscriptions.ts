@@ -314,7 +314,10 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 		)
 	);
 	if (commentEventIds.length > 0) {
-		subscriptions.add(liveEvents({ kinds: [5], '#e': commentEventIds }, onDeletion));
+		// Fremde Signer: nur die e-Tags (Kommentar-Loeschung) weiterreichen, nie a-Tags (Board/Card)
+		subscriptions.add(liveEvents({ kinds: [5], '#e': commentEventIds }, (event: any) =>
+			onDeletion({ ...event, tags: event.tags.filter((t: any) => t[0] === 'e') })
+		));
 	}
 
 	// 4️⃣ Shared Board Updates vom Owner
