@@ -3353,7 +3353,7 @@ export class BoardStore {
      */
     private async loadBoardFromSourceAddress(naddrOrId: string): Promise<Board | null> {
         // Import nostr utilities
-        const { nip19 } = await import('nostr-tools');
+        const nip19 = await import('nostr-tools/nip19');
         const { nostrEventToBoard, nostrEventToCard } = await import('$lib/utils/nostrEvents.js');
         
         let pubkey: string;

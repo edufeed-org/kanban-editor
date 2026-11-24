@@ -600,67 +600,6 @@ export class BoardSharingOperations {
     ): Promise<void> {
         console.warn('⚠️ DEPRECATED: addViewer() sollte nicht mehr verwendet werden! Nutze Share-Link System stattdessen.');
         throw new Error('addViewer() ist deprecated. Verwende Share-Link System für Viewer-Management.');
-        
-        // OLD IMPLEMENTATION BELOW - DO NOT USE
-        /*
-        if (!ndk) {
-            throw new Error('Nostr erforderlich für addViewer');
-        }
-        // Normalisiere npub → hex falls nötig
-        let normalizedPubkey = pubkey;
-        if (pubkey.startsWith('npub')) {
-            try {
-                const decoded = nip19.decode(pubkey);
-                if (typeof decoded.data === 'string') {
-                    normalizedPubkey = decoded.data;
-                }
-            } catch (e) {
-                console.warn('⚠️ Konnte npub nicht decodieren, verwende Originalwert:', pubkey, e);
-            }
-        }
-        // 1. Validierung
-        if (!board) {
-            throw new Error('Kein aktives Board');
-        }
-        
-        const currentUser = authStore.getPubkey();
-        if (!currentUser || !board.canEditBoard(currentUser)) {
-            throw new Error('Nur Editoren können Viewer einladen');
-        }
-        
-        if (board.isViewer(normalizedPubkey)) {
-            throw new Error('Nutzer ist bereits Viewer');
-        }
-        
-        // 2. Lokale State aktualisieren
-        if (!board.followers) {
-            board.followers = [];
-        }
-        board.followers = [...board.followers, normalizedPubkey];
-        
-        // 3. NIP-51 Follow Set Event erstellen/aktualisieren
-        try {
-            await this.updateBoardFollowers(board);
-            console.log(`🛰️ NIP-51 Follow Set Event aktualisiert`);
-        } catch (error) {
-            console.error('❌ Fehler beim Publizieren des Follow Set Events:', error);
-            board.followers = board.followers.filter(p => p !== normalizedPubkey);
-            throw new Error('Fehler beim Publizieren des Follow Set Updates');
-        }
-
-        // 4. Board Event publizieren damit Viewer das Board via #p Subscription sieht
-        try {
-            await this.publishBoardUpdate(board);
-            console.log(`🛰️ Board Event mit neuem Viewer publiziert (maintainers=${board.maintainers?.length || 0}, followers=${board.followers.length})`);
-        } catch (error) {
-            console.error('❌ Fehler beim Publizieren des Board Events für Viewer:', error);
-            // Rollback follower entfernen
-            board.followers = board.followers.filter(p => p !== normalizedPubkey);
-            throw new Error('Fehler beim Publizieren des Board-Updates');
-        }
-        
-        console.log(`✅ Viewer hinzugefügt: ${normalizedPubkey}`);
-        */
     }
 
     /**
