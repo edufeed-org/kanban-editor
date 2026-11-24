@@ -7,6 +7,8 @@ import { get } from 'svelte/store'
 import { settingsStore } from "./settingsStore.svelte.js";
 import { getSyncManager } from "./syncManager.svelte.js";
 import { toast } from "svelte-sonner";
+import { setSigner } from "$lib/nostr/signer.svelte";
+import { ndkSignerBridge } from "$lib/nostr/ndkSignerBridge";
 
 export interface UserSession {
   pubkey: string;
@@ -86,6 +88,7 @@ export class AuthStore {
 
       const signer = new NDKNip07Signer();
       this.ndk.signer = signer;
+      setSigner(ndkSignerBridge(signer, this.ndk));
 
       const user = await signer.user();
 
@@ -153,6 +156,7 @@ export class AuthStore {
 
       const signer = new NDKPrivateKeySigner(nsec);
       this.ndk.signer = signer;
+      setSigner(ndkSignerBridge(signer, this.ndk));
 
       const user = await signer.user();
       await user.fetchProfile();
@@ -221,6 +225,8 @@ export class AuthStore {
       signer.on("authUrl", (url) => { window.open(url, "auth", "width=600,height=600") })
 
       this.ndk.signer = signer;
+
+      setSigner(ndkSignerBridge(signer, this.ndk));
 
       await this.ndk.connect(10000)
 
@@ -300,6 +306,7 @@ export class AuthStore {
       // ✅ CRITICAL: Set signer on NDK BEFORE createAccount
       // This allows NDK to start listening for NIP-46 connection requests
       this.ndk.signer = remoteSigner;
+      setSigner(ndkSignerBridge(remoteSigner, this.ndk));
       console.log('[AuthStore] NIP-46 signer set on NDK');
       
       // Try createAccount with a 5-second timeout
@@ -410,6 +417,7 @@ export class AuthStore {
     this.currentUser = null;
     this.userProfileCache.clear(); // Clear profile cache to prevent data leaks
     this.ndk.signer = undefined;
+    setSigner(null);
 
     this.sessionStore.set(null);
     
@@ -490,6 +498,7 @@ export class AuthStore {
             // Clear session completely - both in-memory and persisted storage
             this.currentUser = null;
             this.ndk.signer = undefined;
+            setSigner(null);
             this.userProfileCache.clear();
             this.sessionStore.set(null);
             
@@ -518,6 +527,7 @@ export class AuthStore {
           try {
             signer = new NDKNip07Signer();
             this.ndk.signer = signer;
+            setSigner(ndkSignerBridge(signer, this.ndk));
             
             // Verify signer is accessible
             const signerUser = await signer.user();
@@ -555,6 +565,7 @@ export class AuthStore {
             try {
               signer = new NDKPrivateKeySigner(savedNsec);
               this.ndk.signer = signer;
+              setSigner(ndkSignerBridge(signer, this.ndk));
               
               const signerUser = await signer.user();
               if (signerUser.pubkey !== stored.pubkey) {

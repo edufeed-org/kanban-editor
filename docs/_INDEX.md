@@ -357,6 +357,7 @@ docs/
 |-------|-------|--------|
 | [`AUTH-UI-COMPONENTS.md`](./ARCHITECTURE/AUTH-UI-COMPONENTS.md) | âœ… **NEU (29.10.)**: Auth UI-Komponenten (LoginDialog, LeftSidebarFooter, ProfileEditor) | âœ… Neu (29.10.) |
 | [`NDK.md`](./ARCHITECTURE/NDK.md) | Nostr Development Kit Integration | âœ… |
+| [`NOSTR-APPLESAUCE.md`](./ARCHITECTURE/NOSTR-APPLESAUCE.md) | applesauce Pool/Store/Signer neben NDK (NDK wird entfernt) | ✅ |
 | [`REACTIVITY.md`](./ARCHITECTURE/REACTIVITY.md) | âœ… Master File: Svelte 5 Runes + Verification | âœ… Master (25.10.) |
 | [`UX-RULES.md`](./ARCHITECTURE/UX-RULES.md) | shadcn-svelte UI Guidelines | âœ… |
 | **AGENT/** | **KI-Integration Pattern (4 Dateien - Phase 3.0 Complete)** | |

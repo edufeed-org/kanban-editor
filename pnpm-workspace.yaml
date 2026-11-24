@@ -3,7 +3,6 @@ allowBuilds:
   esbuild: true
 
 overrides:
-  nostr-tools: ~2.14.2
   '@nostr-dev-kit/ndk': 2.17.4
 
 ignoredBuiltDependencies:

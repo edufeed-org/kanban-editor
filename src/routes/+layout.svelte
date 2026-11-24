@@ -38,6 +38,7 @@
   // import "$lib/utils/reactiveTestLoader.ts"; // Reaktivitäts-Test-Funktionen
   // import "$lib/utils/nostrPublishingTest.ts"; // 🧪 Nostr Publishing Test Suite
   import { initializeAuth } from '$lib/stores/authStore.svelte';
+  import { setDefaultRelays } from '$lib/nostr/pool';
   import { boardStore } from '$lib/stores/kanbanStore.svelte';
   import { settingsStore } from '$lib/stores/settingsStore.svelte';
 
@@ -52,6 +53,7 @@
   ].filter((url, index, arr) => arr.indexOf(url) === index); // Deduplizieren
   
   // 🔧 SINGLETON: Nutze module-level Cache (überlebt Re-Renders)
+  setDefaultRelays(allRelays);
   const ndk = getOrCreateNdk(allRelays);
   const authStore = initializeAuth(ndk);
 
