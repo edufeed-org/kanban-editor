@@ -593,15 +593,16 @@ afterEach(() => {
 });
 ```
 
-### Mock NDK / Nostr
+### Mock Pool / Nostr
 
 ```typescript
 import { vi } from 'vitest';
 
-const mockNDK = {
-  publish: vi.fn().mockResolvedValue(true),
-  fetchEvent: vi.fn()
-};
+// applesauce-Pool-Wrapper (`$lib/nostr/pool`) mocken, kein NDK mehr
+vi.mock('$lib/nostr/pool', () => ({
+  publish: vi.fn().mockResolvedValue(undefined),
+  query: vi.fn().mockResolvedValue([])
+}));
 ```
 
 ### Mock window.nostr (NIP-07)

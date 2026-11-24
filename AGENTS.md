@@ -65,7 +65,7 @@ Das Ziel ist die Neuentwicklung eines KI-unterstützten Kanban-Boards mit Svelte
 | **[STORES.md](./STORES.md)** (NEU) | Store-Architektur, Export/Import API (Meilenstein 1.5), Persistence | BoardStore, AuthStore, SyncManager, Offline-First |
 | **[PROP-UPDATE-GUIDE.md](./PROP-UPDATE-GUIDE.md)** ⭐ NEW | Dynamische UI-Prop-Änderungen (Name, Farbe, etc.) | Spalten/Karten Bearbeitung, Persistenz |
 | **[NOSTR-USER.md](./NOSTR-USER.md)** | Benutzerauthentifizierung, NIP-07 Signer, Session-Management | AuthStore, Event-Signierung, User-Kontext |
-| **[NDK.md](./NDK.md)** | Nostr Development Kit, Event Publishing, Subscriptions, Relay-Handling | `nostrEvents.ts`, SyncManager, Live-Updates |
+| **[NOSTR-APPLESAUCE.md](./docs/ARCHITECTURE/NOSTR-APPLESAUCE.md)** | applesauce Pool/Store/Signer, Event Publishing, Subscriptions, Relay-Handling (ersetzt NDK.md, archiviert) | `nostrEvents.ts`, SyncManager, Live-Updates |
 | **[Kanban-NIP.md](./Kanban-NIP.md)** | Nostr Event Kinds (30301, 30302, 1), Tag-Schema | Event-Serialisierung in `nostrEvents.ts` |
 | **[UX-RULES.md](./UX-RULES.md)** | shadcn-svelte Design Pattern, Icon-Konventionen, Accessibility | Card.svelte, Dialog-Komponenten, Form-Struktur |
 
@@ -75,7 +75,7 @@ BoardModel.ts (Core)
     ↓
 kanbanStore.svelte.ts (via STORES.md)
     ├→ Benötigt: AuthStore (NOSTR-USER.md)
-    ├→ Benötigt: NDK Context (NDK.md)
+    ├→ Benötigt: applesauce Pool (NOSTR-APPLESAUCE.md)
     └→ Benötigt: SyncManager (AGENTS.md + STORES.md)
          ├→ Publiziert: nostrEvents.ts (Kanban-NIP.md)
          └→ Persistiert: IndexedDB (STORES.md)
@@ -92,7 +92,7 @@ UI-Komponenten (Card.svelte, etc.)
 - ❌ Events können **nicht signiert werden** (AuthStore, NOSTR-USER.md)
 - ❌ Boards können **nicht exportiert/importiert** werden (STORES.md fehlt)
 - ❌ UI-Komponenten **verletzen UX-RULES** (UX-RULES.md ignoriert)
-- ❌ Events können **nicht publiziert** werden (NDK.md fehlt)
+- ❌ Events können **nicht publiziert** werden (NOSTR-APPLESAUCE.md fehlt)
 - ❌ **Prop-Änderungen funktionieren nicht korrekt** (PROP-UPDATE-GUIDE.md ignoriert) ⭐
 
 ## II. Technischer Stack & Konventionen
@@ -379,7 +379,7 @@ Der aktuelle Stand der Codebase zeigt folgende Struktur:
 - **[STORES.md](./STORES.md)** — **UPDATED** für Svelte 5 Runes, aktuelle Implementierung, Konversionsanleitung
 - **[MULTI-LAYER STORAGE.md](./MULTI-LAYER STORAGE.md)** — **UPDATED** Runes Paradigma, Array-Reassignment Rules
 - **[UX-RULES.md](./UX-RULES.md)** — shadcn-svelte Komponenten, Icons, Accessibility
-- **[NDK.md](./NDK.md)** — NDK-Integration, Relay-Handling
+- **[NOSTR-APPLESAUCE.md](./docs/ARCHITECTURE/NOSTR-APPLESAUCE.md)** — applesauce-Integration, Relay-Handling
 - **[NOSTR-USER.md](./NOSTR-USER.md)** — Authentifizierung, Signer
 
 ### Event-Mapping
@@ -396,363 +396,16 @@ Die Klassenstruktur wird auf Nostr Events gemäß **Kanban-NIP** (NIP-30301/3030
 
 ### Event-Serialisierung
 
-Der KI-Agent soll eine Utility-Datei erstellen: `src/lib/utils/nostrEvents.ts`
+Die Builder in `src/lib/utils/nostrEvents.ts` liefern `EventTemplate` (ohne NDK), die Parser nehmen `NostrEvent`. Signaturen und Beispiele: [`docs/ARCHITECTURE/NOSTR-APPLESAUCE.md`](./docs/ARCHITECTURE/NOSTR-APPLESAUCE.md).
 
-Diese Datei muss folgende Funktionen enthalten:
-
-```typescript
-import type { NDKEvent } from '@nostr-dev-kit/ndk';
-import type { Board, Card, Column, Comment } from '$lib/classes/BoardModel';
-
-/**
- * Konvertiert ein Board zu einem Nostr Event (Kind 30301)
- */
-export function boardToNostrEvent(board: Board, ndk: NDK): NDKEvent;
-
-/**
- * Konvertiert ein Nostr Event zurück zu einem Board
- */
-export function nostrEventToBoard(event: NDKEvent): BoardProps;
-
-/**
- * Konvertiert eine Card zu einem Nostr Event (Kind 30302)
- * @param card - Die zu serialisierende Card
- * @param columnName - Name der Spalte (wird als 's' tag gesetzt)
- * @param rank - Position in der Spalte
- * @param boardRef - Referenz zum Board im Format "30301:pubkey:d-tag"
- */
-export function cardToNostrEvent(
-  card: Card, 
-  columnName: string, 
-  rank: number, 
-  boardRef: string,
-  ndk: NDK
-): NDKEvent;
-
-/**
- * Konvertiert ein Nostr Event zurück zu einer Card
- */
-export function nostrEventToCard(event: NDKEvent): CardProps;
-
-/**
- * Erstellt ein Kommentar-Event (Kind 1) für eine Card
- * @param text - Kommentar-Text
- * @param cardRef - Referenz zur Card im Format "30302:pubkey:d-tag"
- * @param cardEventId - Event-ID der Card (für 'e' tag)
- */
-export function createCommentEvent(
-  text: string,
-  cardRef: string,
-  cardEventId: string,
-  ndk: NDK
-): NDKEvent;
-```
-
-**Beispiel-Implementierung für `boardToNostrEvent`:**
-
-```typescript
-export function boardToNostrEvent(board: Board, ndk: NDK): NDKEvent {
-  const event = new NDKEvent(ndk);
-  event.kind = 30301;
-  event.tags = [
-    ["d", board.id],
-    ["title", board.name],
-    ["description", board.description || ""],
-    ["state", board.publishState || "draft"],
-    ...board.columns.map((col, index) => 
-      ["col", col.id, col.name, String(index), col.color || ""]
-    ),
-  ];
-  
-  if (board.author) {
-    event.tags.push(["p", board.author]);
-  }
-  
-  event.content = "";
-  return event;
-}
 ```
 
 ## VI. Offline-First Strategie & Synchronisation
 
-### 6.1 Architektur-Überblick
+### 6.1 Architektur, SyncManager, BoardStore-Integration
 
-Das Kanban-Board muss **offline-fähig** sein und sich automatisch synchronisieren, wenn die Verbindung wiederhergestellt wird.
+Offline-Queue (`syncManager.svelte.ts`), Pool, Store und Signer laufen auf applesauce v7. Aktuelle Architektur, Code und Flows: [`docs/ARCHITECTURE/NOSTR-APPLESAUCE.md`](./docs/ARCHITECTURE/NOSTR-APPLESAUCE.md). Die früheren NDK-Beispiele wurden entfernt (NDK ist nicht mehr Teil des Projekts).
 
-```
-┌─────────────────────────────────────────────┐
-│         Browser (Client)                     │
-│                                              │
-│  ┌────────────────────────────────────────┐ │
-│  │  UI Layer (Svelte Components)          │ │
-│  │  - Sofort reaktiv durch $state         │ │
-│  └────────────────────────────────────────┘ │
-│                    ↓                         │
-│  ┌────────────────────────────────────────┐ │
-│  │  BoardStore (kanbanStore.svelte.ts)           │ │
-│  │  - Lokaler Zustand (in-memory)         │ │
-│  │  - Sofortige UI-Updates                │ │
-│  └────────────────────────────────────────┘ │
-│                    ↓                         │
-│  ┌────────────────────────────────────────┐ │
-│  │  Sync Manager (syncManager.ts)         │ │
-│  │  - Event Queue (IndexedDB)             │ │
-│  │  - Online/Offline Detection            │ │
-│  │  - Conflict Resolution                 │ │
-│  │  - Retry Logic                         │ │
-│  └────────────────────────────────────────┘ │
-│                    ↓                         │
-│  ┌────────────────────────────────────────┐ │
-│  │  NDK + Cache                           │ │
-│  │  - IndexedDB Cache (Dexie)             │ │
-│  │  - Event Subscriptions                 │ │
-│  └────────────────────────────────────────┘ │
-└─────────────────────────────────────────────┘
-                    ↕
-       ┌───────────────────────┐
-       │  Nostr Relays         │
-       │  (bei Online)         │
-       └───────────────────────┘
-```
-
-### 6.2 Sync Manager Implementierung
-
-Der KI-Agent soll eine neue Datei erstellen: `src/lib/stores/syncManager.ts`
-
-```typescript
-// src/lib/stores/syncManager.ts
-
-import { persisted } from 'svelte-persisted-store';
-import type { NDKEvent } from '@nostr-dev-kit/ndk';
-import type NDK from '@nostr-dev-kit/ndk';
-
-export interface QueuedEvent {
-  event: string; // Serialized NDKEvent
-  timestamp: number;
-  retries: number;
-  type: 'board' | 'card' | 'comment';
-}
-
-export class SyncManager {
-  // Persistent Event Queue (IndexedDB via svelte-persisted-store)
-  private eventQueue = persisted<QueuedEvent[]>('nostr-event-queue', []);
-  
-  // Online-Status (reaktiv)
-  private isOnline = $state(navigator.onLine);
-  
-  // Sync in Progress Flag
-  private isSyncing = $state(false);
-  
-  constructor(private ndk: NDK) {
-    this.setupListeners();
-    
-    // Initial Sync wenn online
-    if (this.isOnline) {
-      this.syncQueue();
-    }
-  }
-  
-  private setupListeners(): void {
-    window.addEventListener('online', () => {
-      console.log('🌐 Online - Starting sync...');
-      this.isOnline = true;
-      this.syncQueue();
-    });
-    
-    window.addEventListener('offline', () => {
-      console.log('📡 Offline - Queueing events...');
-      this.isOnline = false;
-    });
-  }
-  
-  /**
-   * Publiziert ein Event oder fügt es zur Queue hinzu
-   */
-  public async publishOrQueue(
-    event: NDKEvent, 
-    type: 'board' | 'card' | 'comment'
-  ): Promise<void> {
-    if (this.isOnline) {
-      try {
-        await this.publishEvent(event);
-      } catch (error) {
-        console.error('❌ Publish failed, adding to queue:', error);
-        this.queueEvent(event, type);
-      }
-    } else {
-      this.queueEvent(event, type);
-    }
-  }
-  
-  private async publishEvent(event: NDKEvent): Promise<void> {
-    const relays = await event.publish();
-    
-    if (relays.size === 0) {
-      throw new Error('No relays accepted the event');
-    }
-    
-    console.log(`✅ Published to ${relays.size} relay(s)`);
-  }
-  
-  private queueEvent(event: NDKEvent, type: 'board' | 'card' | 'comment'): void {
-    const queuedEvent: QueuedEvent = {
-      event: JSON.stringify(event.rawEvent()),
-      timestamp: Date.now(),
-      retries: 0,
-      type
-    };
-    
-    this.eventQueue.update(queue => [...queue, queuedEvent]);
-    console.log(`📥 Queued ${type} event for later sync`);
-  }
-  
-  /**
-   * Synchronisiert alle Events in der Queue
-   */
-  public async syncQueue(): Promise<void> {
-    if (this.isSyncing || !this.isOnline) return;
-    
-    this.isSyncing = true;
-    const queue = get(this.eventQueue);
-    
-    console.log(`🔄 Syncing ${queue.length} queued event(s)...`);
-    
-    for (const queuedEvent of queue) {
-      try {
-        const rawEvent = JSON.parse(queuedEvent.event);
-        const event = new NDKEvent(this.ndk, rawEvent);
-        
-        await this.publishEvent(event);
-        
-        // Erfolgreich: Aus Queue entfernen
-        this.eventQueue.update(q => 
-          q.filter(e => e.timestamp !== queuedEvent.timestamp)
-        );
-        
-      } catch (error) {
-        console.error('⚠️  Sync failed for event:', error);
-        
-        // Retry-Counter erhöhen
-        queuedEvent.retries++;
-        
-        // Nach 3 Versuchen: Event markieren oder entfernen
-        if (queuedEvent.retries >= 3) {
-          console.error('❌ Event failed 3 times, removing from queue');
-          this.eventQueue.update(q => 
-            q.filter(e => e.timestamp !== queuedEvent.timestamp)
-          );
-        }
-        
-        break; // Stop bei erstem Fehler
-      }
-    }
-    
-    this.isSyncing = false;
-    console.log('✅ Sync complete');
-  }
-  
-  /**
-   * Gibt Sync-Status zurück
-   */
-  public get status() {
-    return {
-      isOnline: this.isOnline,
-      isSyncing: this.isSyncing,
-      queuedEvents: get(this.eventQueue).length
-    };
-  }
-}
-```
-
-### 6.3 Integration in BoardStore
-
-Der `BoardStore` muss erweitert werden, um den `SyncManager` zu nutzen:
-
-```typescript
-// In src/lib/stores/kanbanStore.svelte.ts
-
-import { SyncManager } from './syncManager';
-import { boardToNostrEvent, cardToNostrEvent } from '$lib/utils/nostrEvents';
-
-export class BoardStore {
-  private board = $state(/* ... */);
-  private syncManager: SyncManager;
-  
-  constructor(private ndk: NDK) {
-    this.syncManager = new SyncManager(ndk);
-    
-    // Initial Load von Nostr
-    this.loadFromNostr();
-  }
-  
-  public moveCard(cardId: string, fromColId: string, toColId: string) {
-    // 1. Lokale Änderung (sofort sichtbar)
-    this.board.moveCard(cardId, fromColId, toColId);
-    
-    // 2. Nostr Event erstellen und publishen/queuen
-    this.publishCardUpdate(cardId);
-  }
-  
-  private async publishCardUpdate(cardId: string): Promise<void> {
-    const result = this.board.findCardAndColumn(cardId);
-    if (!result) return;
-    
-    const { card, column } = result;
-    const rank = column.cards.indexOf(card);
-    const boardRef = `30301:${this.board.author}:${this.board.id}`;
-    
-    const event = cardToNostrEvent(card, column.name, rank, boardRef, this.ndk);
-    
-    await this.syncManager.publishOrQueue(event, 'card');
-  }
-  
-  private async loadFromNostr(): Promise<void> {
-    // Board Event laden
-    const boardEvent = await this.ndk.fetchEvent({
-      kinds: [30301],
-      authors: [this.currentUser.pubkey],
-      '#d': [this.board.id]
-    });
-    
-    if (boardEvent) {
-      // Board aus Event rekonstruieren
-      // (Details siehe nostrEvents.ts)
-    }
-    
-    // Live Subscriptions für Updates
-    this.subscribeToUpdates();
-  }
-  
-  private subscribeToUpdates(): void {
-    // Board Updates
-    this.ndk.subscribe(
-      { 
-        kinds: [30301], 
-        authors: [this.currentUser.pubkey],
-        '#d': [this.board.id]
-      },
-      { closeOnEose: false }
-    ).on('event', (event) => {
-      this.handleBoardUpdate(event);
-    });
-    
-    // Card Updates
-    this.ndk.subscribe(
-      {
-        kinds: [30302],
-        '#a': [`30301:${this.currentUser.pubkey}:${this.board.id}`]
-      },
-      { closeOnEose: false }
-    ).on('event', (event) => {
-      this.handleCardUpdate(event);
-    });
-  }
-  
-  public get syncStatus() {
-    return this.syncManager.status;
-  }
-}
-```
 
 ### 6.4 Conflict Resolution
 
@@ -795,7 +448,7 @@ Kommentare werden als **separate Nostr Events** (Kind 1 - Text Notes) gespeicher
 - ✅ Standard Nostr-Kommentare (kompatibel mit anderen Clients)
 - ✅ Eigene Timeline für jede Card
 - ✅ Reactions und Zaps möglich
-- ✅ Einfach zu laden via NDK-Subscriptions
+- ✅ Einfach zu laden via Pool-Subscriptions
 
 ### 7.2 Event-Struktur
 
@@ -814,166 +467,10 @@ Kommentare werden als **separate Nostr Events** (Kind 1 - Text Notes) gespeicher
 
 **Alternative (NIP-22):** Kind 42 (Channel Messages) könnte ebenfalls verwendet werden, hat aber weniger Client-Support.
 
-### 7.3 Card-Klasse Erweiterung
+### 7.3 / 7.4 Card- und BoardStore-Integration
 
-Die `Card`-Klasse muss erweitert werden:
+Kommentare werden über `$lib/nostr/pool` (`query`, `liveEvents`, `publish`) geladen und publiziert; Details und Aktualisierungs-Flow: [`docs/ARCHITECTURE/NOSTR-APPLESAUCE.md`](./docs/ARCHITECTURE/NOSTR-APPLESAUCE.md).
 
-```typescript
-export class Card {
-  // Bestehende Properties...
-  
-  // Nostr-spezifische Properties
-  public eventId?: string; // Die Event-ID des Card-Events (30302)
-  public author?: string;  // npub des Card-Erstellers
-  
-  /**
-   * Lädt alle Kommentare für diese Card aus Nostr
-   */
-  async loadCommentsFromNostr(ndk: NDK): Promise<void> {
-    if (!this.eventId && !this.id) return;
-    
-    const filter = {
-      kinds: [1],
-      '#a': [`30302:${this.author}:${this.id}`]
-    };
-    
-    const events = await ndk.fetchEvents(filter);
-    
-    this.comments = Array.from(events).map(event => ({
-      id: event.id,
-      text: event.content,
-      author: event.pubkey,
-      createdAt: new Date(event.created_at * 1000).toISOString()
-    }));
-  }
-  
-  /**
-   * Erstellt einen neuen Kommentar auf Nostr
-   */
-  async addCommentToNostr(ndk: NDK, text: string): Promise<Comment> {
-    const event = new NDKEvent(ndk);
-    event.kind = 1;
-    event.content = text;
-    event.tags = [
-      ["a", `30302:${this.author}:${this.id}`],
-      ["p", this.author || ""]
-    ];
-    
-    if (this.eventId) {
-      event.tags.push(["e", this.eventId, "", "reply"]);
-    }
-    
-    await event.publish();
-    
-    const comment: Comment = {
-      id: event.id!,
-      text: text,
-      author: event.pubkey,
-      createdAt: new Date(event.created_at! * 1000).toISOString()
-    };
-    
-    // Lokal hinzufügen
-    this.comments.push(comment);
-    
-    return comment;
-  }
-  
-  /**
-   * Löscht einen Kommentar (NIP-09: Event Deletion)
-   */
-  async deleteCommentFromNostr(ndk: NDK, commentId: string): Promise<void> {
-    const deleteEvent = new NDKEvent(ndk);
-    deleteEvent.kind = 5; // Event Deletion
-    deleteEvent.tags = [
-      ["e", commentId]
-    ];
-    deleteEvent.content = "Kommentar gelöscht";
-    
-    await deleteEvent.publish();
-    
-    // Lokal entfernen
-    this.deleteComment(commentId);
-  }
-  
-  /**
-   * Abonniert Live-Updates für Kommentare
-   */
-  subscribeToComments(ndk: NDK, callback: (comment: Comment) => void): () => void {
-    const sub = ndk.subscribe(
-      {
-        kinds: [1],
-        '#a': [`30302:${this.author}:${this.id}`]
-      },
-      { closeOnEose: false }
-    );
-    
-    sub.on('event', (event) => {
-      const comment: Comment = {
-        id: event.id!,
-        text: event.content,
-        author: event.pubkey,
-        createdAt: new Date(event.created_at! * 1000).toISOString()
-      };
-      
-      callback(comment);
-    });
-    
-    // Cleanup-Funktion zurückgeben
-    return () => sub.stop();
-  }
-}
-```
-
-### 7.4 BoardStore Integration
-
-Der `BoardStore` muss Kommentar-Operationen unterstützen:
-
-```typescript
-export class BoardStore {
-  // ... bestehende Methoden
-  
-  public async addComment(cardId: string, text: string): Promise<void> {
-    const result = this.board.findCardAndColumn(cardId);
-    if (!result) return;
-    
-    const { card } = result;
-    
-    try {
-      await card.addCommentToNostr(this.ndk, text);
-    } catch (error) {
-      console.error('Failed to add comment:', error);
-      
-      // Fallback: Lokal hinzufügen (wird später synchronisiert)
-      const currentUser = await this.ndk.signer?.user();
-      card.addComment(text, currentUser?.pubkey || 'unknown');
-    }
-  }
-  
-  public async deleteComment(cardId: string, commentId: string): Promise<void> {
-    const result = this.board.findCardAndColumn(cardId);
-    if (!result) return;
-    
-    const { card } = result;
-    
-    try {
-      await card.deleteCommentFromNostr(this.ndk, commentId);
-    } catch (error) {
-      console.error('Failed to delete comment:', error);
-      
-      // Fallback: Lokal löschen
-      card.deleteComment(commentId);
-    }
-  }
-  
-  public async loadComments(cardId: string): Promise<void> {
-    const result = this.board.findCardAndColumn(cardId);
-    if (!result) return;
-    
-    const { card } = result;
-    await card.loadCommentsFromNostr(this.ndk);
-  }
-}
-```
 
 ### 7.5 UI-Integration (Card.svelte)
 
@@ -1168,7 +665,7 @@ describe('MyComponent', () => {
 ### 8.2 Store-Tests & Mocking
 
 - Store-Tests sollten die reaktiven Flows prüfen (`$derived.by()`-Outputs, `triggerUpdate()`-Side-Effects).
-- Nutze `vi` (Vitest) für Timer-Mocking und globale Mocks (z.B. `localStorage`, `fetch`, NDK-Mocks).
+- Nutze `vi` (Vitest) für Timer-Mocking und globale Mocks (z.B. `localStorage`, `fetch`, Pool-Mocks).
 
 ### 8.3 E2E (Playwright)
 
@@ -1296,54 +793,10 @@ Falls es noch eine `src/lib/utils/testSuite.ts` mit `runTestSuite()` gibt, marki
 }
 ```
 
-### 8.2 Erweiterte Tests für Nostr-Integration
+### 8.2 Tests für Nostr-Integration
 
-Die Test-Suite sollte zusätzlich folgende Szenarien testen:
+Event-Builder (`EventTemplate`), Pool-Mocks und Signer-Tests: siehe [`docs/ARCHITECTURE/NOSTR-APPLESAUCE.md`](./docs/ARCHITECTURE/NOSTR-APPLESAUCE.md) und `docs/TESTS/GUIDE.md`. NDK-Mocks gibt es nicht mehr.
 
-```typescript
-// 6. Nostr Event Serialization
-console.group("6. Nostr Event Serialization");
-const boardEvent = boardToNostrEvent(board, mockNdk);
-console.log("✅ Board serialisiert:", {
-    kind: boardEvent.kind,
-    tags: boardEvent.tags.length
-});
-
-const cardEvent = cardToNostrEvent(
-    card1, 
-    progressCol.name, 
-    0, 
-    `30301:npub123:${board.id}`,
-    mockNdk
-);
-console.log("✅ Card serialisiert:", {
-    kind: cardEvent.kind,
-    tags: cardEvent.tags.length
-});
-console.groupEnd();
-
-// 7. Offline Queue Simulation
-console.group("7. Offline Queue");
-const syncManager = new SyncManager(mockNdk);
-const queueStatus = syncManager.status;
-console.log("✅ SyncManager initialisiert:", queueStatus);
-console.groupEnd();
-
-// 8. Comment System
-console.group("8. Comment System (Nostr)");
-// Simuliert Kommentar-Event
-const commentEvent = createCommentEvent(
-    "Test Kommentar",
-    `30302:npub123:${card1.id}`,
-    card1.eventId || "",
-    mockNdk
-);
-console.log("✅ Kommentar-Event erstellt:", {
-    kind: commentEvent.kind,
-    content: commentEvent.content
-});
-console.groupEnd();
-```
 
 ### 8.3 Verwendung der Test-Suite in einer Svelte-Komponente
 

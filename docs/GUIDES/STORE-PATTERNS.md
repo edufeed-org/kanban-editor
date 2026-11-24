@@ -158,7 +158,7 @@ export const chatStore = new ChatStore();
 
 | Store | Pattern | Grund |
 |-------|---------|-------|
-| **AuthStore** | Manual localStorage | Async Init, NDK, Session-Logik |
+| **AuthStore** | Manual localStorage | Async Init, Signer, Session-Logik |
 | **BoardStore** | Manual localStorage | Dynamische Keys (`kanban-${id}`), Klassen |
 | **ChatStore** | Manual localStorage | Dynamische Keys (`chat-${boardId}`) |
 | **SettingsStore** | Manual localStorage | Async config.json merge |
@@ -294,7 +294,7 @@ Dann neuer Store.
 **A:** ❌ **NEIN!** Alle bestehenden Stores bleiben wie sie sind:
 - **BoardStore** → Custom (Multi-Board, Export/Import zu komplex)
 - **ChatStore** → Custom (Memory Ranking, AI Context zu speziell)
-- **AuthStore** → Custom (NDK Integration, async profile fetching)
+- **AuthStore** → Custom (applesauce Signer, async profile fetching)
 - **SettingsStore** → Custom (async config.json loading)
 
 **BaseStore ist nur für NEUE einfache Stores** (z.B. NotificationStore, RecentBoardsStore in Phase 2+)

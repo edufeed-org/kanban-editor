@@ -128,18 +128,18 @@ Dieses Verzeichnis hilft dir, die richtige Dokumentation schnell zu finden. WÃ�
 ---
 
 ### ðŸŒ Nostr / Backend Developer
-**Ziel:** Nostr Events publizieren, NDK nutzen, Auth implementieren
+**Ziel:** Nostr Events publizieren, applesauce nutzen, Auth implementieren
 
 **Learning Path:**
 1. **Core Spec:** [`AGENTS.md`](../AGENTS.md)
 2. **AuthStore Integration:** [`ARCHITECTURE/STORES/AUTHSTORE.md`](./ARCHITECTURE/STORES/AUTHSTORE.md) (Komplette Spezifikation)
-3. **NDK Integration:** [`ARCHITECTURE/NDK.md`](./ARCHITECTURE/NDK.md)
+3. **Nostr via applesauce:** [`ARCHITECTURE/NOSTR-APPLESAUCE.md`](./ARCHITECTURE/NOSTR-APPLESAUCE.md)
 4. **Event Schema:** [`GUIDES/Kanban-NIP.md`](./GUIDES/Kanban-NIP.md)
 5. **Auth UI-Komponenten:** [`ARCHITECTURE/AUTH-UI-COMPONENTS.md`](./ARCHITECTURE/AUTH-UI-COMPONENTS.md) (LoginDialog, LeftSidebarFooter)
 6. **State Management:** [`ARCHITECTURE/STORES/README.md`](./ARCHITECTURE/STORES/README.md)
 
 **HÃ¤ufige Aufgaben:**
-- Event publizieren? â†’ [`ARCHITECTURE/NDK.md`](./ARCHITECTURE/NDK.md)
+- Event publizieren? â†’ [`ARCHITECTURE/NOSTR-APPLESAUCE.md`](./ARCHITECTURE/NOSTR-APPLESAUCE.md)
 - User authentifizieren? â†’ [`ARCHITECTURE/STORES/AUTHSTORE.md`](./ARCHITECTURE/STORES/AUTHSTORE.md) + [`ARCHITECTURE/AUTH-UI-COMPONENTS.md`](./ARCHITECTURE/AUTH-UI-COMPONENTS.md)
 - Event-Schema verstehen? â†’ [`GUIDES/Kanban-NIP.md`](./GUIDES/Kanban-NIP.md)
 
@@ -210,7 +210,7 @@ Dieses Verzeichnis hilft dir, die richtige Dokumentation schnell zu finden. WÃ�
 
 | Thema | Dokument | Umfang |
 |-------|----------|--------|
-| **NDK Setup** | [`ARCHITECTURE/NDK.md`](./ARCHITECTURE/NDK.md) | 20 min |
+| **Nostr Setup (applesauce)** | [`ARCHITECTURE/NOSTR-APPLESAUCE.md`](./ARCHITECTURE/NOSTR-APPLESAUCE.md) | 20 min |
 | **Offline-First** | [`ARCHITECTURE/STORES/SYNCMANAGER.md`](./ARCHITECTURE/STORES/SYNCMANAGER.md) | 30 min |
 | **Lokale Secrets (Windows/PowerShell)** | [`GUIDES/LOCAL-ENV-SETUP.md`](./GUIDES/LOCAL-ENV-SETUP.md) | 10 min |
 | **Ollama lokal in Browser-App** | [`MANUAL/13-OLLAMA.md`](./MANUAL/13-OLLAMA.md) | 5 min |
@@ -267,7 +267,7 @@ docs/
 â”‚
 â”œâ”€â”€ ARCHITECTURE/
 â”‚   â”œâ”€â”€ AUTH-UI-COMPONENTS.md
-â”‚   â”œâ”€â”€ NDK.md
+â”‚   â”œâ”€â”€ NOSTR-APPLESAUCE.md
 â”‚   â”œâ”€â”€ REACTIVITY.md
 â”‚   â”œâ”€â”€ UX-RULES.md
 â”‚   â””â”€â”€ STORES/
@@ -310,7 +310,7 @@ docs/
 |---|---|---|
 | **PM / Stakeholder** | 30 min | README + KONZEPT + ROADMAP |
 | **Frontend Dev** | 3-4 Std. | README + AGENTS + UX-RULES + REACTIVITY + STORES/README.md + PROP-VS-STATE-CHEATSHEET |
-| **Nostr Dev** | 1.5-2 Std. | AGENTS + NDK + Kanban-NIP + STORES/AUTHSTORE.md |
+| **Nostr Dev** | 1.5-2 Std. | AGENTS + NOSTR-APPLESAUCE + Kanban-NIP + STORES/AUTHSTORE.md |
 | **KI Dev** | 1-1.5 Std. | AGENTS (Chat Sektion) + STORES/README.md + STORES/CHATBOTSTORE.md |
 | **VollstÃ¤ndiges Team** | 5-6 Std. | Alle Dokumente |
 
@@ -337,7 +337,7 @@ docs/
 - [ ] UX-RULES.md als Referenz gebookmarkt
 
 ### Nostr Devs zusÃ¤tzlich:
-- [ ] NDK.md gelesen
+- [ ] NOSTR-APPLESAUCE.md gelesen
 - [ ] Kanban-NIP.md verstanden
 - [ ] STORES/AUTHSTORE.md + AUTH-UI-COMPONENTS.md gelesen
 
@@ -356,8 +356,8 @@ docs/
 | Datei | Zweck | Status |
 |-------|-------|--------|
 | [`AUTH-UI-COMPONENTS.md`](./ARCHITECTURE/AUTH-UI-COMPONENTS.md) | âœ… **NEU (29.10.)**: Auth UI-Komponenten (LoginDialog, LeftSidebarFooter, ProfileEditor) | âœ… Neu (29.10.) |
-| [`NDK.md`](./ARCHITECTURE/NDK.md) | Nostr Development Kit Integration | âœ… |
-| [`NOSTR-APPLESAUCE.md`](./ARCHITECTURE/NOSTR-APPLESAUCE.md) | applesauce Pool/Store/Signer neben NDK (NDK wird entfernt) | ✅ |
+| [`archive/NDK.md`](./archive/NDK.md) | Archiviert (2026-11-24): NDK-Integration, ersetzt durch NOSTR-APPLESAUCE.md | archiviert |
+| [`NOSTR-APPLESAUCE.md`](./ARCHITECTURE/NOSTR-APPLESAUCE.md) | applesauce Pool/Store/Signer (ersetzt NDK) | ✅ |
 | [`REACTIVITY.md`](./ARCHITECTURE/REACTIVITY.md) | âœ… Master File: Svelte 5 Runes + Verification | âœ… Master (25.10.) |
 | [`UX-RULES.md`](./ARCHITECTURE/UX-RULES.md) | shadcn-svelte UI Guidelines | âœ… |
 | **AGENT/** | **KI-Integration Pattern (4 Dateien - Phase 3.0 Complete)** | |

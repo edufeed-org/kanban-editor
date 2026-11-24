@@ -1,6 +1,6 @@
-# Nostr via applesauce (neben NDK)
+# Nostr via applesauce
 
-**Status:** NDK wird entfernt (Migration `feat/ndk-to-applesauce`). Neuer Code nutzt nur diese Module; bestehende NDK-Aufrufer wechseln schrittweise.
+**Status:** Migration abgeschlossen (2026-11-24, `feat/ndk-to-applesauce`): NDK ist vollständig entfernt, die gesamte Relay-I/O, Events und Signer laufen auf applesauce v7. Frühere NDK-Doku: [`docs/archive/NDK.md`](../archive/NDK.md).
 
 ## Module (`src/lib/nostr/`)
 
@@ -35,7 +35,7 @@ AUTH bekommen nur konfigurierte Relays (`defaultRelays()`, URL-normalisiert); je
 - `subscribeToUpdates()` sammelt alle Board-Subscriptions in einer `Subscription`; `NostrIntegration.dispose()` (auch beim Board-Wechsel) ruft `.unsubscribe()`. Kommentar-Subscriptions (`nostr/comments.ts`) sind ref-counted pro Karte.
 - `pool.subscription` liefert kein EOSE. Die Column-Order-Patches brauchen es (Catch-up puffert nur das neueste Patch bis EOSE) und abonnieren daher pro Relay (`pool.relay(url).subscription`), Ende des Catch-ups = erstes EOSE bzw. erster Relay-Fehler.
 - `NostrIntegration.ready` ersetzt `getNDK()`; `boardStore.initializeNostr()` hat keinen `ndk`-Parameter mehr. Sharing-Methoden (`BoardSharingOperations.*`) nehmen kein `ndk` mehr und pruefen den Signer ueber `currentSigner()`.
-- Relay-Hints (naddr) werden einfach zusaetzlich abgefragt: `query(f, { relays: [...defaultRelays(), ...hints] })`; der Pool verbindet lazy, es gibt kein "nur verbundene Relays" mehr (Snapshots fragen die Default-Relays inkl. privater).
+- Relay-Hints (naddr) werden einfach zusaetzlich abgefragt: `query(f, { relays: hintRelays(hints) })`; der Pool verbindet lazy, es gibt kein "nur verbundene Relays" mehr (Snapshots fragen die Default-Relays inkl. privater).
 
 ## `pool.status$`
 

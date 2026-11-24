@@ -77,6 +77,9 @@
 - localStorage: vollständig gespeichert in `getContextData()`
 - UI: LeftSidebarFooter.svelte zeigt Author korrekt
 
+#### ✅ 1.7: Migration NDK -> applesauce v7 (DONE - 24.11.2026)
+- NDK vollstaendig entfernt; Pool, Store und Signer auf applesauce. Architektur: [`NOSTR-APPLESAUCE.md`](../ARCHITECTURE/NOSTR-APPLESAUCE.md), Details/Bundle-Groesse: [`CHANGELOG/2026-Q4.md`](../CHANGELOG/2026-Q4.md).
+
 #### ✅ 1.1: Nostr Publishing (DONE - 10.11.)
 - Implementation: `src/lib/stores/boardstore/nostr.ts` (1641 Zeilen!)
   - `boardToNostrEvent()` - Board zu Kind 30301

@@ -235,7 +235,7 @@
 
 **Mocking-Strategie:**
 - Mock `svelte-persisted-store` für Test-Environment
-- Mock NDK Signers (`NDKNip07Signer`, `NDKPrivateKeySigner`)
+- Mock applesauce Signers (`ExtensionSigner`, `PrivateKeySigner`)
 - Mock `window.nostr` für NIP-07 Tests
 - Mock Fetch für NIP-05 Verification
 
@@ -286,7 +286,7 @@
 - ✅ Card → Event (Kind 30302)
 
 **Mocking:**
-- MockNDK und MockNDKEvent für Event-Serialisierung
+- Event-Serialisierung mit einfachen `EventTemplate`-Objekten (kein NDK-Mock mehr)
 - Type-Safe Testing mit TypeScript Interfaces
 
 ### 2. **E2E Tests** (Playwright)

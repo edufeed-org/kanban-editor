@@ -113,20 +113,19 @@ Die korrekte Initialisierung der Stores in `+layout.svelte` ist entscheidend fü
 // 1. SettingsStore: Lädt config.json und User-Settings aus localStorage.
 await settingsStore.loadAndCacheConfig();
 
-// 2. NDK: Wird mit den Relays aus dem SettingsStore initialisiert.
-const ndk = new NDK({ explicitRelayUrls: settingsStore.getRelayUrls() });
-await ndk.connect();
+// 2. Relays: Default-Relays für den applesauce-Pool setzen (`$lib/nostr/pool`).
+setDefaultRelays(allRelays);
 
-// 3. AuthStore: Initialisiert die User-Session. Benötigt NDK und Config-Daten.
-const authStore = initializeAuth(ndk);
+// 3. AuthStore: Initialisiert die User-Session. Benötigt Config-Daten.
+const authStore = initializeAuth();
 await authStore.restoreSession();
 
 // 4. BoardStore: Benötigt den AuthStore zur Autorisierung von Aktionen.
 // (Wird als globaler Singleton importiert, keine explizite Initialisierung nötig)
 
-// 5. SyncManager: Benötigt NDK für Publishing.
-const syncManager = new SyncManager(ndk);
-boardStore.setSyncManager(syncManager); // Abhängigkeit injizieren
+// 5. SyncManager + BoardStore-Nostr (Pool, kein ndk-Parameter).
+initializeSyncManager();
+boardStore.initializeNostr();
 ```
 
 **Regel:** Diese Reihenfolge ist **nicht verhandelbar**. Änderungen führen zu Race Conditions und undefiniertem Verhalten.
@@ -144,7 +143,7 @@ window.boardStore.uiData // Für die UI aufbereitete Daten
 window.boardStore.getAllBoards() // Liste aller verfügbaren Boards
 
 // AuthStore API
-window.authStore.currentUser // Aktueller NDKUser
+window.authStore.currentUser // Aktueller SessionUser
 window.authStore.getPubkey()
 window.authStore.isAuthenticated
 

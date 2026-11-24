@@ -97,7 +97,7 @@ docs/ARCHITECTURE/NOSTR/
 
 - **Nostr Standards:** [NIP-01 (Basic Protocol)](https://github.com/nostr-protocol/nips/blob/master/01.md)
 - **Replaceable Events:** [NIP-16](https://github.com/nostr-protocol/nips/blob/master/16.md)
-- **NDK Docs:** [Nostr Development Kit](https://docs.nostr.com/)
+- **applesauce:** [Docs](https://applesauce.build/) (NDK wurde entfernt, siehe `../NOSTR-APPLESAUCE.md`)
 - **Projekt ROADMAP:** [`docs/COLLABORATION/ROADMAP.md`](../../../COLLABORATION/ROADMAP.md)
 - **Governance Rules:** [`docs/DOCUMENTATION-RULES-v3.md`](../../DOCUMENTATION-RULES-v3.md)
 

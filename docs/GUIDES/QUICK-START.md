@@ -43,7 +43,7 @@ START → STORES.md Section III (generateShareLink API)
 ```
 START → AGENTS.md Section V.1 (Event Mapping)
       → Kanban-NIP.md (Kind 30301/30302/1)
-      → NDK.md (Event Publishing)
+      → NOSTR-APPLESAUCE.md (Event Publishing)
 ```
 
 ---
@@ -131,7 +131,7 @@ import Dexie, { type Table } from 'dexie';
 
 export interface QueuedEventRow {
   id?: number;
-  event: string;              // Serialized NDKEvent
+  event: string;              // Serialized NostrEvent
   timestamp: number;
   retries: number;            // 0-3
   type: 'board' | 'card' | 'comment';
@@ -247,8 +247,8 @@ export class BoardStore {
   private syncManager: SyncManager;
   private chat: Chat;
 
-  constructor(ndk: NDK) {
-    this.syncManager = new SyncManager(ndk);
+  constructor() {
+    this.syncManager = new SyncManager();
     this.chat = new Chat(this.board);
   }
 
@@ -260,7 +260,7 @@ export class BoardStore {
     // 2. Publish to Nostr (or queue if offline)
     const result = this.board.findCardAndColumn(cardId);
     if (result) {
-      const event = cardToNostrEvent(result.card, result.column.name, 0, '...', ndk);
+      const event = cardToNostrEvent(result.card, result.column.name, 0, '...');
       await this.syncManager.publishOrQueue(event, 'card');
     }
   }
@@ -310,12 +310,11 @@ console.log(`Token size: ${token.length} chars`);
 
 ### Events Not Publishing?
 ```typescript
-// Check NDK connection
-console.log('NDK ready:', ndk.pool.relays().size);
+// Check relay connection (applesauce pool)
+console.log('Nostr ready:', boardStore.nostrReady);
 
 // Check Auth status
-const user = await ndk.signer?.user();
-console.log('Authenticated as:', user?.pubkey);
+console.log('Authenticated as:', authStore.getPubkey());
 
 // Check SyncManager retry logic
 const stats = await syncManager.getRetryStats();
@@ -330,7 +329,7 @@ console.log('Retry stats:', stats);
 ### Core Dependencies (Phase 1.1)
 ```bash
 pnpm install
-# Includes: svelte, typescript, @nostr-dev-kit/ndk, shadcn-svelte
+# Includes: svelte, typescript, applesauce, shadcn-svelte
 ```
 
 ### Offline-First (Phase 1.2)

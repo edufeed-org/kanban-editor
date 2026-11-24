@@ -20,7 +20,7 @@ Um mitwirken zu können, solltest du dich mit den folgenden Technologien auskenn
 *   **Framework:** Svelte 5 (mit Runes)
 *   **Sprache:** TypeScript (im Strict-Modus)
 *   **UI-Komponenten:** [shadcn-svelte](https://www.shadcn-svelte.com/)
-*   **Protokoll:** Nostr (Erfahrung mit `nostr-dev-kit/ndk` ist ein großes Plus)
+*   **Protokoll:** Nostr (Erfahrung mit `applesauce` / `nostr-tools` ist ein großes Plus)
 *   **Styling:** Tailwind CSS
 
 ## Loslegen – Deine Entwicklungsumgebung einrichten
@@ -64,10 +64,10 @@ Wir suchen aktuell vor allem Unterstützung in den folgenden Bereichen. Dies sin
 Hier wird die Kernlogik implementiert, um unsere Board-Daten in Nostr-Events (gemäß dem definierten **Kanban-NIP**) zu übersetzen und umgekehrt.
 
 *   **Aufgabe:** Implementiere die Funktionen in `src/lib/utils/nostrEvents.ts`:
-    *   `boardToNostrEvent(board: Board): NDKEvent`
-    *   `nostrEventToBoard(event: NDKEvent): BoardProps`
-    *   `cardToNostrEvent(card: Card, ...): NDKEvent`
-    *   `nostrEventToCard(event: NDKEvent): CardProps`
+    *   `boardToNostrEvent(board: Board): EventTemplate`
+    *   `nostrEventToBoard(event: NostrEvent): BoardProps`
+    *   `cardToNostrEvent(card: Card, ...): EventTemplate`
+    *   `nostrEventToCard(event: NostrEvent): CardProps`
     *   `createCommentEvent(...)`
 *   **Wo anfangen?** Schau dir die Spezifikation in der `AGENTS.md` (Abschnitt V.1) an. Dort findest du eine Beispiel-Implementierung und die genauen Anforderungen.
 

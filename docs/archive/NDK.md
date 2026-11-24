@@ -1,3 +1,5 @@
+> **ARCHIVIERT (2026-11-24):** NDK wurde vollständig durch applesauce v7 ersetzt. Aktuelle Doku: [`docs/ARCHITECTURE/NOSTR-APPLESAUCE.md`](../ARCHITECTURE/NOSTR-APPLESAUCE.md). Dieses Dokument beschreibt nur den früheren Stand.
+
 # NDK Integration für Kanban-Board
 
 ## Übersicht

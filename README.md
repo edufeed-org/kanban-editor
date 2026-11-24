@@ -72,7 +72,7 @@ Ein intelligentes Kanban-Board mit KI-Unterstützung und Nostr-Integration, geba
 - **[STORES.md](./docs/ARCHITECTURE/STORES/README.md)** - Svelte 5 Store-Architektur & Export/Import API
 - **[AUTHOR-FIELD-ATTRIBUTION.md](./docs/ARCHITECTURE/STORES/BOARDSTORE.md)** - Serialisierung & Persistierung Pattern
 - **[AUTHSTORE-INTEGRATION-GUIDE.md](./docs/ARCHITECTURE/STORES/AUTHSTORE.md)** - AuthStore API Reference
-- **[NDK.md](./docs/ARCHITECTURE/NDK.md)** - NDK Integration & Nostr-Event Publishing
+- **[NOSTR-APPLESAUCE.md](./docs/ARCHITECTURE/NOSTR-APPLESAUCE.md)** - applesauce (Pool/Store/Signer) & Nostr-Event Publishing
 - **[Kanban-NIP.md](./docs/GUIDES/Kanban-NIP.md)** - Nostr Event Schema (NIP-30301/30302)
 - **[NOSTR-USER.md](./docs/ARCHITECTURE/STORES/AUTHSTORE.md)** - Benutzerauthentifizierung (NIP-07)
 - **[UX-RULES.md](./docs/ARCHITECTURE/UX-RULES.md)** - shadcn-svelte UI Guidelines
@@ -91,7 +91,7 @@ Ein intelligentes Kanban-Board mit KI-Unterstützung und Nostr-Integration, geba
 |-------|-------|--------|----------|
 | **Product Manager** | KONZEPT.md | ROADMAP.md | — |
 | **Frontend Dev** | 📚 Index (Frontend Path) | UX-RULES.md | AUTHOR-FIELD-ATTRIBUTION.md |
-| **Nostr Dev** | 📚 Index (Nostr Path) | NDK.md | AUTHSTORE-INTEGRATION-GUIDE.md |
+| **Nostr Dev** | 📚 Index (Nostr Path) | NOSTR-APPLESAUCE.md | AUTHSTORE-INTEGRATION-GUIDE.md |
 | **Backend/Auth** | AUTHSTORE-INTEGRATION-GUIDE.md | NOSTR-USER.md | Session-Management |
 | **KI-Integration** | AGENTS.md (Chat-Klasse) | ROADMAP.md (Phase 3) | — |
 
@@ -106,13 +106,13 @@ Ein intelligentes Kanban-Board mit KI-Unterstützung und Nostr-Integration, geba
 ├─ Core Technical: AGENTS.md
 │   ├→ BoardModel.ts (Klassen)
 │   ├→ STORES.md (State Management)
-│   │   ├→ NDK.md (Event Publishing)
+│   │   ├→ NOSTR-APPLESAUCE.md (Event Publishing)
 │   │   ├→ AUTHSTORE-INTEGRATION-GUIDE.md (Auth API)
 │   │   ├→ AUTHOR-FIELD-ATTRIBUTION.md (Serialisierung!)
 │   │   └→ ROADMAP.md (Milestones)
 │   └→ UX-RULES.md (Komponenten)
 │
-├─ Nostr Specifics: NDK.md
+├─ Nostr Specifics: NOSTR-APPLESAUCE.md
 │   ├→ Kanban-NIP.md (Event Schema)
 │   └→ NOSTR-USER.md (Signing)
 │
@@ -143,7 +143,7 @@ Nostr Events      Event Queue (IndexedDB)
     ↓                    ↓
 Nostr Events      Retry-Logik (2^n Backoff)
     ↓
-NDK → Nostr Relays
+applesauce RelayPool → Nostr Relays
 ```
 
 ## 🚀 Quick Start
@@ -218,7 +218,7 @@ runTestSuite();
 |---------|---------|-------|-------|
 | **svelte** | 5 | UI Framework mit Runes (`$state`, `$derived`) | 1.1 |
 | **typescript** | ^5.0 | Strikte Typisierung für alle Klassen | 1.1 |
-| **@nostr-dev-kit/ndk** | ^0.9+ | Nostr Protocol Client, Event Publishing | 1.1 |
+| **applesauce-core / -relay / -signers** | ^7 | Nostr Relay-Pool, Event-Store, Signer (ersetzt NDK) | 1.1 |
 | **dexie** | ^4.0+ | IndexedDB Wrapper für Event-Queue (Offline) | **1.2** |
 | **jsoncrush** | ^1.5+ | Kompression für Share-Links (71% Reduktion) | **1.5** |
 | **shadcn-svelte** | Latest | UI Komponenten (Card, Dialog, Button, etc.) | 1.1 |
@@ -276,21 +276,8 @@ jsoncrush:   eyJiIjoiYm9hcmQtMTIzIiwibCI6IlByb2plY3QgUGhvZW... — 0.9 KB ✅
 // Befindet sich in: src/lib/components/ui/
 ```
 
-#### 🔌 **@nostr-dev-kit/ndk** (Nostr Protocol)
-```typescript
-// Abstraktion über Nostr Relay-Komplexität hinweg
-
-// NDK Funktionen:
-✅ Event Publishing: event.publish() auf Relays
-✅ Event Subscriptions: ndk.subscribe({kinds: [1]})
-✅ Relay Management: Automatisches Failover
-✅ Caching: Optional mit IndexedDB Adapter
-
-// Im Projekt:
-• boardStore nutzt NDK für Publish
-• SyncManager nutzt NDK für Queue-Verarbeitung
-• Chat nutzt NDK für Nostr Events
-```
+#### 🔌 **applesauce** (Nostr Protocol)
+Pool, Event-Store und Signer: siehe [docs/ARCHITECTURE/NOSTR-APPLESAUCE.md](./docs/ARCHITECTURE/NOSTR-APPLESAUCE.md). NDK wurde entfernt.
 
 ## �📦 Projekt-Struktur
 
@@ -329,7 +316,7 @@ src/
 │   │   └── ui/                    # shadcn-svelte components
 │   └── hooks/
 └── routes/
-    ├── +layout.svelte             # ✅ NDK + Dexie Initialisierung
+    ├── +layout.svelte             # ✅ Relay-Defaults + Auth-Initialisierung
     ├── +page.svelte               # ✅ Landing Page mit Auth
     └── cardsboard/                # ✅ Kanban-Board Route
         ├── +page.svelte           # ✅ Board-Page mit Sidebar-Layout
@@ -347,7 +334,7 @@ src/
 ## 🔧 Technologie-Stack
 
 - **Frontend:** Svelte 5 (Runes), TypeScript
-- **Nostr:** NDK, @nostr-dev-kit/svelte
+- **Nostr:** applesauce (core, relay, signers), nostr-tools
 - **UI:** Shadcn-Svelte, Tailwind CSS 4
 - **State:** Svelte Runes ($state, $derived)
 - **Persistenz:** IndexedDB (via svelte-persisted-store)
@@ -408,7 +395,7 @@ Die **offline-first** Funktionalität basiert auf zwei Komponenten:
 ```typescript
 interface QueuedEventRow {
   id?: number;                    // Auto-increment PK
-  event: string;                  // Serialisiertes NDKEvent
+  event: string;                  // Serialisiertes NostrEvent
   timestamp: number;              // Erstellungszeit
   retries: number;                // Versuchszähler (0-3)
   type: 'board' | 'card' | 'comment';  // Event-Typ für Analysen
@@ -692,7 +679,7 @@ MIT License - siehe [LICENSE](./README.md) für Details.
 ## 🙏 Credits
 
 - **Nostr:** [Nostr Protocol](https://github.com/nostr-protocol/nostr)
-- **NDK:** [@nostr-dev-kit/ndk](https://github.com/nostr-dev-kit/ndk)
+- **applesauce:** [hzrd149/applesauce](https://github.com/hzrd149/applesauce)
 - **Kanban-NIP:** [vivganes/kanbanstr](https://github.com/vivganes/kanbanstr)
 - **Svelte:** [Svelte 5](https://svelte.dev/)
 

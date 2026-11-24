@@ -2,7 +2,7 @@
 
 **Datum:** 29. Oktober 2025  
 **Projekt:** Nostr-basiertes KI-Kanban-Board  
-**Framework:** Svelte 5, shadcn-svelte, NDK
+**Framework:** Svelte 5, shadcn-svelte, applesauce
 
 ---
 
@@ -637,9 +637,9 @@ Dialog zum Bearbeiten des Nostr-Profils (Kind 0 Event).
 ```svelte
 <script lang="ts">
   import "../app.css";
-  import NDK from '@nostr-dev-kit/ndk';
   import { initializeAuth } from '$lib/stores/authStore.svelte';
   import { settingsStore } from '$lib/stores/settingsStore.svelte';
+  import { setDefaultRelays } from '$lib/nostr/pool';
   import { setContext, onMount } from 'svelte';
   
   import LoginSheet from '$lib/components/auth/LoginSheet.svelte';
@@ -654,14 +654,11 @@ Dialog zum Bearbeiten des Nostr-Profils (Kind 0 Event).
     // 1. Config laden
     await settingsStore.loadAndCacheConfig();
     
-    // 2. NDK initialisieren
-    const ndk = new NDK({
-      explicitRelayUrls: settingsStore.settings.relaysPublic
-    });
-    await ndk.connect();
+    // 2. Relays für den applesauce-Pool setzen
+    setDefaultRelays(settingsStore.settings.relaysPublic);
     
-    // 3. AuthStore initialisieren
-    authStore = initializeAuth(ndk);
+    // 3. AuthStore initialisieren (kein ndk-Parameter)
+    authStore = initializeAuth();
     setContext('authStore', authStore);
     
     // 4. Check ob User eingeloggt
@@ -1103,7 +1100,7 @@ import { User, Settings } from "lucide-svelte";
 - **[STORES/AUTHSTORE.md](./STORES/AUTHSTORE.md)** — Store-Logik & API
 - **[REACTIVITY.md](./REACTIVITY.md)** — Svelte 5 Runes Pattern
 - **[UX-RULES.md](./UX-RULES.md)** — shadcn-svelte Guidelines
-- **[NDK.md](./NDK.md)** — NDK Integration
+- **[NOSTR-APPLESAUCE.md](./NOSTR-APPLESAUCE.md)** — applesauce-Integration
 
 ---
 
