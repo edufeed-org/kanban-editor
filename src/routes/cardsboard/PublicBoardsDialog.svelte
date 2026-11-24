@@ -9,7 +9,7 @@
 	import { nostrEventToBoard } from "$lib/utils/nostrEvents.js";
 	import type { BoardProps } from "$lib/classes/BoardModel.js";
 	import { goto } from "$app/navigation";
-	import { nip19 } from "nostr-tools";
+	import * as nip19 from "nostr-tools/nip19";
 	import GlobeIcon from "@lucide/svelte/icons/globe";
 	import UserIcon from "@lucide/svelte/icons/user";
 	import CalendarIcon from "@lucide/svelte/icons/calendar";

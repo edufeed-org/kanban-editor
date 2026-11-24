@@ -466,7 +466,7 @@ describe('liascriptExport', () => {
 });
 
 describe('publishBoardAsLiaScriptToNostr', () => {
-	it('publishes to the default relays (whole pool, NDK parity)', async () => {
+	it('publishes to the default relays (whole pool)', async () => {
 		const { vi } = await import('vitest');
 		const { pool, setDefaultRelays } = await import('$lib/nostr/pool');
 		const { setSigner } = await import('$lib/nostr/signer.svelte');

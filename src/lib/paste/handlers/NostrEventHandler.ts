@@ -12,7 +12,7 @@
  */
 
 import type { IPasteHandler, PasteContext, PasteResult, ClipboardData } from '../types.js';
-import { nip19 } from 'nostr-tools';
+import * as nip19 from 'nostr-tools/nip19';
 import { nostrToAmb, type AmbLearningResource, type NostrEvent } from '@edufeed-org/amb-nostr-converter';
 import { settingsStore } from '$lib/stores/settingsStore.svelte.js';
 import { hintRelays, query } from '$lib/nostr/pool';

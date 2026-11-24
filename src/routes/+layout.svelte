@@ -1,36 +1,5 @@
-<script module lang="ts">
-  // 🔧 MODULE-LEVEL SINGLETON: Überlebt Re-Renders
-  // Muss in module sein, damit es nicht bei jedem Render zurückgesetzt wird
-  import { NDKSvelte } from "@nostr-dev-kit/svelte";
-  
-  let _cachedNdk: NDKSvelte | null = null;
-  let _cachedRelays: string[] = [];
-  
-  export function getOrCreateNdk(relays: string[]): NDKSvelte {
-    // Falls bereits erstellt UND Relays identisch sind → cached zurückgeben
-    const relaysKey = relays.slice().sort().join(',');
-    const cachedKey = _cachedRelays.slice().sort().join(',');
-    
-    if (_cachedNdk && relaysKey === cachedKey) {
-      return _cachedNdk;
-    }
-    
-    // Neue Instanz nur wenn nötig
-    _cachedNdk = new NDKSvelte({
-      explicitRelayUrls: relays,
-      enableOutboxModel: false
-    });
-    _cachedRelays = [...relays];
-    _cachedNdk.connect();
-    console.log('🔌 NDK instance created (singleton)');
-    
-    return _cachedNdk;
-  }
-</script>
-
 <script lang="ts">
   import "../app.css";
-  import { createReactivePool } from "@nostr-dev-kit/svelte/stores";
   import { setContext, onMount } from 'svelte';
   import { Toaster } from "svelte-sonner";
   // import "$lib/utils/demoBoardLoader.js"; // Demo-Funktionen für Browser-Console registrieren
@@ -52,33 +21,12 @@
     ...settingsStore.settings.relaysEdufeed  // ← NEU: Edufeed-Relays für AMB publishing
   ].filter((url, index, arr) => arr.indexOf(url) === index); // Deduplizieren
   
-  // 🔧 SINGLETON: Nutze module-level Cache (überlebt Re-Renders)
   setDefaultRelays(allRelays);
-  const ndk = getOrCreateNdk(allRelays);
   const authStore = initializeAuth();
 
   onMount(async () => {
     // Apply theme (system/light/dark) on initial load
     settingsStore.applyTheme();
-    // 🔌 FIRST: Wait for NDK to connect before proceeding
-    // This prevents "NDK not initialized" race conditions
-    // ⚡ OPTIMIZATION: Connection timeout nach 3 Sekunden
-    // Note: ndk.connect() was already called in getOrCreateNdk(), this just waits
-    try {
-      console.log('⏳ Waiting for NDK connection...');
-      
-      const timeoutPromise = new Promise((_, reject) => 
-        setTimeout(() => reject(new Error('Connection timeout')), 3000)
-      );
-      
-      // ndk.connect() returns a promise that resolves when connected
-      await Promise.race([ndk.connect(), timeoutPromise]);
-      console.log('✅ NDK connected to relays');
-    } catch (error) {
-      console.warn('⚠️ NDK connection timeout or failed (continuing anyway):', error);
-      // Continue anyway - NDK will retry in background
-    }
-
     // 🔑 SECOND: Initialize SyncManager (before AuthStore restores session)
     // Must exist before AuthStore restores a session
     try {
@@ -99,7 +47,7 @@
     }
 
     // 🔐 FOURTH: Restore AuthStore session
-    // At this point: NDK connected, SyncManager ready, BoardStore has NDK
+    // At this point: SyncManager ready, BoardStore Nostr initialized
     // restoreSession() will call onAuthChanged() which loads shared boards
     try {
       await authStore.restoreSession();
@@ -126,10 +74,6 @@
     }
   });
 
-  // Create reactive pool store for Svelte 5
-  createReactivePool(ndk);
-
-  setContext('ndk', ndk);
   setContext('authStore', authStore);
 </script>
 

@@ -1,7 +1,6 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import { Board, Chat } from '$lib/classes/BoardModel.js';
 import type { Card, Column } from '$lib/classes/BoardModel.js';
-import { MockNDK, MockNDKEvent } from '$lib/utils/mockNdk.js';
 
 
 describe('Kanban Board Tests', () => {
@@ -233,10 +232,8 @@ describe('Kanban Board Tests', () => {
     });
 
     describe('Nostr Event Serialization', () => {
-        const mockNdk = new MockNDK();
-
         it('should serialize board to event', () => {
-            const boardEvent = new MockNDKEvent({ kind: 30301 });
+            const boardEvent = { kind: 30301, tags: [] as string[][], content: '' };
             boardEvent.tags = [
                 ["d", board.id],
                 ["title", board.name],
@@ -251,7 +248,7 @@ describe('Kanban Board Tests', () => {
 
         it('should serialize card to event', () => {
             const sampleCard = progressCol.addCard({ heading: "Test Card" });
-            const cardEvent = new MockNDKEvent({ kind: 30302 });
+            const cardEvent = { kind: 30302, tags: [] as string[][], content: '' };
             cardEvent.tags = [
                 ["d", sampleCard.id],
                 ["s", progressCol.name],

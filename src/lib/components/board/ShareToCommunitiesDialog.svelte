@@ -13,7 +13,7 @@
     import { createBoardNaddr, createBoardNaddrUrl } from "$lib/utils/nostrEvents";
     import { toast } from "svelte-sonner";
     import UsersIcon from "@lucide/svelte/icons/users";
-    import { nip19 } from "nostr-tools";
+    import * as nip19 from "nostr-tools/nip19";
 
     type CommunityInfo = {
         pubkey: string;

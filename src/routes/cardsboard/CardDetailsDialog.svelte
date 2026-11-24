@@ -65,7 +65,7 @@
 
 	/**
 	 * 🔥 Load existing comments THEN subscribe to real-time updates
-	 * 🚀 Wait for NDK to be ready first (prevents race condition)
+	 * 🚀 Wait for Nostr to be ready first (prevents race condition)
 	 */
 	onMount(async () => {
 		// Guard: Ignore DnD placeholder cards (they're temporary and have no real data)
@@ -81,18 +81,18 @@
 			return;
 		}
 
-		// 🚀 Wait for NDK to be ready before attempting Nostr operations
-		if (!boardStore.ndkReady) {
-			console.debug('[CardViewDialog] Waiting for NDK to be ready...');
-			// Wait up to 5 seconds for NDK
+		// 🚀 Wait for Nostr to be ready before attempting Nostr operations
+		if (!boardStore.nostrReady) {
+			console.debug('[CardViewDialog] Waiting for Nostr to be ready...');
+			// Wait up to 5 seconds for Nostr
 			const maxWait = 5000;
 			const startTime = Date.now();
-			while (!boardStore.ndkReady && (Date.now() - startTime) < maxWait) {
+			while (!boardStore.nostrReady && (Date.now() - startTime) < maxWait) {
 				await new Promise(resolve => setTimeout(resolve, 100));
 			}
 			
-			if (!boardStore.ndkReady) {
-				console.warn('[CardViewDialog] NDK not ready after timeout - skipping Nostr operations');
+			if (!boardStore.nostrReady) {
+				console.warn('[CardViewDialog] Nostr not ready after timeout - skipping Nostr operations');
 				return;
 			}
 		}

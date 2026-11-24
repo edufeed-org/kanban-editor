@@ -86,7 +86,7 @@
 
     async function loadSnapshots() {
         // Check if board is connected to relays first
-        if (!boardStore.ndkReady) {
+        if (!boardStore.nostrReady) {
             loadError = 'Nostr-Verbindung noch nicht bereit. Bitte warte einen Moment.';
             return;
         }
@@ -125,8 +125,8 @@
             return;
         }
 
-        // Check if NDK is ready before attempting to save
-        if (!boardStore.ndkReady) {
+        // Check if Nostr is ready before attempting to save
+        if (!boardStore.nostrReady) {
             toast.error('Nostr-Verbindung nicht bereit', {
                 description: 'Bitte warte, bis die Verbindung hergestellt ist.'
             });
@@ -269,8 +269,8 @@
                     Neue Version speichern
                 </div>
                 
-                <!-- NDK Status Warning -->
-                {#if !boardStore.ndkReady}
+                <!-- Nostr Status Warning -->
+                {#if !boardStore.nostrReady}
                     <div class="flex items-center gap-2 text-sm text-amber-600 dark:text-amber-500 bg-amber-100 dark:bg-amber-950/50 px-3 py-2 rounded-md">
                         <AlertTriangleIcon class="h-4 w-4" />
                         <span>Nostr-Verbindung wird hergestellt...</span>
@@ -282,12 +282,12 @@
                         bind:value={snapshotLabel}
                         placeholder="z.B. 'Vor großem Umbau' oder 'Version 1.0'"
                         class="flex-1"
-                        disabled={isSaving || !boardStore.ndkReady}
+                        disabled={isSaving || !boardStore.nostrReady}
                         onkeydown={(e: KeyboardEvent) => e.key === 'Enter' && createSnapshot()}
                     />
                     <Button 
                         onclick={createSnapshot}
-                        disabled={isSaving || !snapshotLabel.trim() || !boardStore.ndkReady}
+                        disabled={isSaving || !snapshotLabel.trim() || !boardStore.nostrReady}
                         class="gap-2"
                     >
                         {#if isSaving}

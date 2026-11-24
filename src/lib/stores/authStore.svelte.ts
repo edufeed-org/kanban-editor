@@ -1,6 +1,6 @@
 import { persisted } from "svelte-persisted-store";
 import { ExtensionSigner, NostrConnectSigner, PrivateKeySigner } from "applesauce-signers";
-import { nip19 } from "nostr-tools";
+import * as nip19 from "nostr-tools/nip19";
 import { get } from 'svelte/store'
 
 import { settingsStore } from "./settingsStore.svelte.js";

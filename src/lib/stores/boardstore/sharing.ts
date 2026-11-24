@@ -604,7 +604,7 @@ export class BoardSharingOperations {
         // OLD IMPLEMENTATION BELOW - DO NOT USE
         /*
         if (!ndk) {
-            throw new Error('NDK Instanz erforderlich für addViewer');
+            throw new Error('Nostr erforderlich für addViewer');
         }
         // Normalisiere npub → hex falls nötig
         let normalizedPubkey = pubkey;

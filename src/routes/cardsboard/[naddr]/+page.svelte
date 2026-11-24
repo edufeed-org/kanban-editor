@@ -20,7 +20,7 @@
     import { followBoardState } from '$lib/stores/followBoardState.svelte.js';
     import { Board, Card, Column, type CardProps } from '$lib/classes/BoardModel.js';
     import { BoardStorage } from '$lib/stores/boardstore/storage.js';
-    import { nip19 } from 'nostr-tools';
+    import * as nip19 from 'nostr-tools/nip19';
     import { hintRelays, query } from '$lib/nostr/pool';
     import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
     import AlertCircleIcon from '@lucide/svelte/icons/alert-circle';
@@ -223,7 +223,7 @@
                 relays: naddrData.relays
             });
 
-            // 2. Quick-Checks BEVOR NDK gewartet wird (brauchen kein Netzwerk)
+            // 2. Quick-Checks BEVOR auf Nostr gewartet wird (brauchen kein Netzwerk)
             
             // ✅ Quick-Check: Board ist bereits das aktive Board → sofort fertig
             if (boardStore.data?.id === naddrData.identifier) {
@@ -244,7 +244,7 @@
                 return;
             }
 
-            // ✅ Check: Board bereits lokal im Cache → direkt laden (kein NDK nötig)
+            // ✅ Check: Board bereits lokal im Cache → direkt laden (kein Netzwerk nötig)
             const boardId = naddrData.identifier;
             const existingBoard = BoardStorage.loadBoard(boardId);
             
@@ -277,18 +277,18 @@
                 return;
             }
 
-            // 3. Ab hier: Board muss von Nostr geladen werden → NDK erforderlich
-            loadingStep = 'NDK initialisieren...';
+            // 3. Ab hier: Board muss von Nostr geladen werden → Nostr-Verbindung erforderlich
+            loadingStep = 'Verbindung wird aufgebaut...';
             
-            // Warte bis boardStore.ndkReady true ist
+            // Warte bis boardStore.nostrReady true ist
             let attempts = 0;
-            while (!boardStore.ndkReady && attempts < 50) {
+            while (!boardStore.nostrReady && attempts < 50) {
                 await new Promise(resolve => setTimeout(resolve, 100));
                 attempts++;
             }
             
-            if (!boardStore.ndkReady) {
-                throw new Error('NDK konnte nicht initialisiert werden');
+            if (!boardStore.nostrReady) {
+                throw new Error('Verbindung konnte nicht aufgebaut werden');
             }
 
             // 4. Relay-Hints (nur pro Abfrage, nicht in den Default-Relays)

@@ -15,7 +15,7 @@ describe('BoardStore.forceReloadCurrentBoardFromNostr()', () => {
 		store = new BoardStore();
 
 		// Für diese Tests simulieren wir, dass Nostr initialisiert ist
-		(store as any).ndkReady = true;
+		(store as any).nostrReady = true;
 		(store as any).nostrIntegration = { ready: true };
 	});
 
@@ -79,8 +79,8 @@ describe('BoardStore.forceReloadCurrentBoardFromNostr()', () => {
 		expect(loadBoardSpy).toHaveBeenCalledTimes(2);
 	});
 
-	it('wirft, wenn ndkReady=false', async () => {
-		(store as any).ndkReady = false;
+	it('wirft, wenn nostrReady=false', async () => {
+		(store as any).nostrReady = false;
 		await expect(store.forceReloadCurrentBoardFromNostr())
 			.rejects
 			.toThrow(/nicht initialisiert/i);

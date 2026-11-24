@@ -91,8 +91,6 @@
     "@edufeed-org/amb-nostr-converter": "https://git.edufeed.org/api/packages/edufeed/npm/amb-nostr-converter/-/0.0.0-e9b9054/amb-nostr-converter-0.0.0-e9b9054.tgz",
     "@edufeed-org/oer-finder-plugin": "^0.2.6",
     "@fontsource-variable/roboto-condensed": "^5.1.1",
-    "@nostr-dev-kit/ndk": "2.17.4",
-    "@nostr-dev-kit/svelte": "^2.0.8",
     "@tiptap/core": "^3.13.0",
     "@tiptap/extension-image": "^3.13.0",
     "@tiptap/extension-link": "^3.13.0",

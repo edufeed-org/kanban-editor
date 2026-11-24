@@ -2,7 +2,7 @@
 	import { presenceStore } from '$lib/stores/presenceStore.svelte.js';
 	import { authStore } from '$lib/stores/authStore.svelte.js';
 	import * as Tooltip from "$lib/components/ui/tooltip/index.js";
-	import { nip19 } from 'nostr-tools';
+	import * as nip19 from 'nostr-tools/nip19';
 	
 	// Props
 	let { maxVisible = 5 }: { maxVisible?: number } = $props();
@@ -38,7 +38,7 @@
 			}
 		}
 		
-		// 3. If authStore has a current user, check via NDK user object
+		// 3. If authStore has a current user, check via signer user
 		if (authStore.currentUser?.pubkey === pubkey) {
 			return true;
 		}

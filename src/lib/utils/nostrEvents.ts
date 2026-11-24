@@ -16,7 +16,7 @@
  */
 
 import type { EventTemplate, NostrEvent } from 'nostr-tools';
-import { nip19 } from 'nostr-tools';
+import * as nip19 from 'nostr-tools/nip19';
 import { query } from '$lib/nostr/pool';
 import type { Board, Column, Card, Comment } from '../classes/BoardModel.js';
 import type { BoardProps, CardProps, ColumnProps } from '../classes/BoardModel.js';

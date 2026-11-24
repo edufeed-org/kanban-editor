@@ -98,7 +98,7 @@
       
       // Add timeout to prevent infinite loading
       const timeoutPromise = new Promise((_, reject) => 
-        setTimeout(() => reject(new Error('QR generation timeout - check NDK connection')), 10000)
+        setTimeout(() => reject(new Error('QR generation timeout - check relay connection')), 10000)
       );
       
       // Generate the nostrconnect URL using authStore with timeout

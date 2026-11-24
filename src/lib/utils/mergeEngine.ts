@@ -102,7 +102,7 @@ export interface MergeResult {
 export interface EditingSession {
   cardId: string;
   baseVersion: CardContent;      // Die Version, mit der User anfing
-  baseEventId: string;           // NDK Event ID
+  baseEventId: string;           // Event ID
   baseTimestamp: number;         // created_at des base Events
   editStartTime: number;         // Wann User anfing zu editieren (local timestamp)
   clientId: string;              // Eindeutige Client-ID für Soft Lock

@@ -14,7 +14,7 @@
     import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
     import { toast } from "svelte-sonner";
     import { createBoardNaddr, createBoardNaddrUrl, slugifyBoardName } from "$lib/utils/nostrEvents";
-    import { nip19 } from 'nostr-tools';
+    import * as nip19 from 'nostr-tools/nip19';
     import QRCode from 'qrcode';
     import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
     import QrCodeIcon from "@lucide/svelte/icons/qr-code";

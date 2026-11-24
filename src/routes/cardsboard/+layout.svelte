@@ -161,7 +161,7 @@ $effect(() => {
 	
 	// Async initialization and tracking
 	(async () => {
-		if (boardStore.ndkReady) {
+		if (boardStore.nostrReady) {
 			// Initialize on first use
 			if (!presenceStore.initialized) {
 				// Only use relaysPublic and relaysPrivate for presence, NOT relaysEdufeed

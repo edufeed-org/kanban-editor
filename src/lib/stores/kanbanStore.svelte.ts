@@ -49,10 +49,10 @@ export class BoardStore {
 	// Non-reactive guard to avoid repeated recovery attempts on spam-clicks.
 	private tombstoneRecoveryInFlight = new Set<string>();
     
-    // 🚀 NEW: NDK Ready Signal (prevents race conditions)
-    public ndkReady = $state(false);
+    // 🚀 NEW: Nostr Ready Signal (prevents race conditions)
+    public nostrReady = $state(false);
     
-    // Module instances (public for external access to NDK)
+    // Module instances (public for external access to Nostr)
     public nostrIntegration: NostrIntegration;
 
     constructor() {
@@ -138,7 +138,7 @@ export class BoardStore {
     
     /**
      * ⚡ Fix anonymous board author after auth
-     * Wird von +layout.svelte aufgerufen nachdem NDK ready ist
+     * Wird von +layout.svelte aufgerufen nachdem Nostr ready ist
      */
     public fixAnonymousBoardAuthor(): void {
         try {
@@ -936,8 +936,8 @@ export class BoardStore {
         this.subscribeToNostrUpdates();
         console.log('[BoardStore] ✅ Live subscription started - ready for multi-browser sync');
         
-        // 🚀 Signal that NDK is ready - components can now safely use Nostr methods
-        this.ndkReady = true;
+        // 🚀 Signal that Nostr is ready - components can now safely use Nostr methods
+        this.nostrReady = true;
         console.log('[BoardStore] ✅ Nostr ready signal set - components can now use Nostr');
     }
 
@@ -1118,7 +1118,7 @@ export class BoardStore {
      * Erzwingt ein Neuladen des aktuell aktiven Boards aus Nostr.
      *
      * Verhalten:
-     * - Guard: NDK muss initialisiert sein (`ndkReady`), und es muss mindestens ein Relay verbunden sein.
+     * - Guard: Nostr muss initialisiert sein (`nostrReady`), und es muss mindestens ein Relay verbunden sein.
      * - Löscht optional den lokalen Cache-Eintrag (`kanban-{boardId}`), damit kein stale localStorage-Stand geladen wird.
      * - Lädt anschließend Boards/Board erneut aus Nostr.
      *
@@ -1127,7 +1127,7 @@ export class BoardStore {
     public async forceReloadCurrentBoardFromNostr(options?: {
         clearLocalCache?: boolean;
     }): Promise<void> {
-        if (!this.ndkReady) {
+        if (!this.nostrReady) {
             throw new Error('Nostr ist noch nicht initialisiert');
         }
 

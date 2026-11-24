@@ -8,6 +8,10 @@ declare global {
 		// interface PageState {}
 		// interface Platform {}
 	}
+	// NIP-07 browser extension (type formerly came in via the NDK packages)
+	interface Window {
+		nostr?: import('nostr-tools/nip07').WindowNostr;
+	}
 }
 
 // The private package currently ships without resolvable type declarations

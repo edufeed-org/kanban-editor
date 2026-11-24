@@ -4,7 +4,7 @@
      * 
      * Löst einen Kurzlink (z.B. /b/projekt-x) auf:
      * 1. Nimm den Slug aus der URL
-     * 2. Warte auf NDK-Bereitschaft
+     * 2. Warte auf Nostr-Bereitschaft
      * 3. Suche Shortlink-Event (Kind 30491) mit d-Tag = slug
      * 4. Lese den naddr aus dem Event
      * 5. Leite zur /cardsboard/[naddr] Route weiter
@@ -33,17 +33,17 @@
             }
 
             resolvedSlug = slug;
-            loadingStep = 'NDK initialisieren...';
+            loadingStep = 'Verbindung wird aufgebaut...';
 
-            // Warte auf NDK (max 10s statt 5s — initializeNostr lädt auch Boards)
+            // Warte auf Nostr (max 10s statt 5s — initializeNostr lädt auch Boards)
             let attempts = 0;
-            while (!boardStore.ndkReady && attempts < 100) {
+            while (!boardStore.nostrReady && attempts < 100) {
                 await new Promise(resolve => setTimeout(resolve, 100));
                 attempts++;
             }
 
-            if (!boardStore.ndkReady) {
-                throw new Error('NDK konnte nicht initialisiert werden');
+            if (!boardStore.nostrReady) {
+                throw new Error('Verbindung konnte nicht aufgebaut werden');
             }
 
             // Shortlink-Event von Nostr laden (mit Retry-Logik in resolveShortlinkBySlug)

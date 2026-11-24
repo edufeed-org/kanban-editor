@@ -138,7 +138,7 @@ describe('SyncManager', () => {
     });
 
     it('should queue event when publish fails', async () => {
-      // Make NDK online
+      // Make the pool online
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
 
       vi.mocked(publish).mockRejectedValue(new Error('relay down'));
