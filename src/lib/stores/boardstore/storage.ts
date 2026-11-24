@@ -1,10 +1,9 @@
 // src/lib/stores/boardstore/storage.ts
 // localStorage Verwaltung für Boards
 
-import { Board, Column, Card, type BoardProps, type CardProps, type ColumnProps } from '../../classes/BoardModel.js';
-import { generateTimestamp, generateDTag } from '../../utils/idGenerator.js';
+import { Board, type BoardProps } from '../../classes/BoardModel.js';
+import { generateTimestamp } from '../../utils/idGenerator.js';
 import { authStore } from '../authStore.svelte.js';
-import { settingsStore } from '../settingsStore.svelte.js';
 import { isBoardTombstoned, tombstoneBoard } from './deletedBoards.js';
 
 export class BoardStorage {
@@ -71,21 +70,6 @@ export class BoardStorage {
             console.warn('⚠️ Fehler beim Laden der Board-IDs:', error);
             return [];
         }
-    }
-
-    /**
-     * ⚠️ DEPRECATED: saveBoardIds() - Nicht mehr nötig!
-     * 
-     * Nach Metadata-Refactoring (Nov 2025):
-     * - Board-IDs werden automatisch aus localStorage.keys() geladen (loadBoardIds())
-     * - Keine separate Board-Liste mehr notwendig
-     * - Alle Aufrufe aus kanbanStore.svelte.ts entfernt
-     * 
-     * @deprecated Entfernt am 13.11.2025 - loadBoardIds() scannt localStorage-Keys
-     */
-    public static saveBoardIds(boardIds: string[]): void {
-        // NO-OP: Methode für alte externe Referenzen erhalten, aber macht nichts
-        // Keine Warning mehr, da alle internen Aufrufe entfernt wurden
     }
 
     /**
@@ -165,8 +149,11 @@ export class BoardStorage {
             authorName: authorName,
             // maintainers sind ausschließlich Co-Editoren (Owner darf hier NICHT auftauchen)
             maintainers: normalizedMaintainers,
+            followers: data.followers || [],
             tags: data.tags || [],
             ccLicense: data.ccLicense || 'cc-by-4.0',
+            // ISO strings only: a number would be read as Unix seconds by the constructor
+            createdAt: typeof data.createdAt === 'string' ? data.createdAt : undefined,
             updatedAt: data.updatedAt, // ← KRITISCH: Timestamp MUSS aus localStorage kommen!
             lastAccessedAt: data.lastAccessedAt, // ✅ NEW (REFACTORING): Load from board
             hasUnseenChanges: data.hasUnseenChanges ?? false, // ✅ NEW (REFACTORING): Load from board
@@ -176,6 +163,7 @@ export class BoardStorage {
                 color: colData.color || 'slate',
                 cards: colData.cards?.map((cardData: any) => ({
                     id: cardData.id,
+                    eventId: cardData.eventId,
                     heading: cardData.heading,
                     content: cardData.content,
                     image: cardData.image,
@@ -186,54 +174,15 @@ export class BoardStorage {
                     labels: cardData.labels || [],
                     links: cardData.links || [],
                     attendees: cardData.attendees || [],
-                    publishState: cardData.publishState || 'private'
+                    publishState: cardData.publishState || 'private',
+                    rank: cardData.rank,
+                    createdAt: typeof cardData.createdAt === 'string' ? cardData.createdAt : undefined,
+                    updatedAt: cardData.updatedAt
                 })) || []
             })) || []
         };
         
         return new Board(boardProps);
-    }
-
-    /**
-     * Erstellt ein Default-Board mit Standardspalten
-     */
-    public static createDefaultBoard(): Board {
-        const defaultColumnNames = settingsStore.settings.defaultColumns || ['To Do', 'In Progress', 'Done'];
-        
-        console.log('🆕 Erstelle Default Board mit Spalten:', defaultColumnNames);
-        
-        const columns = defaultColumnNames.map(name => ({ 
-            name, 
-            color: BoardStorage.getDefaultColorForColumn(name) 
-        }));
-        
-        const author = BoardStorage.getSafeAuthor();
-        
-        return new Board({
-            name: 'Mein KI Kanban Board',
-            description: 'Ein intelligentes Kanban-Board mit KI-Unterstützung',
-            author: author,
-            // Owner ist KEIN Maintainer (Editor) – maintainers sind nur Co-Editoren.
-            maintainers: [],
-            columns
-        });
-    }
-
-    /**
-     * Gibt Standard-Farbe basierend auf Spalten-Namen zurück
-     */
-    private static getDefaultColorForColumn(name: string): string {
-        const lowerName = name.toLowerCase();
-        if (lowerName.includes('to do') || lowerName.includes('todo') || lowerName.includes('backlog')) {
-            return 'blue';
-        }
-        if (lowerName.includes('progress') || lowerName.includes('working') || lowerName.includes('doing')) {
-            return 'orange';
-        }
-        if (lowerName.includes('done') || lowerName.includes('complete') || lowerName.includes('finished')) {
-            return 'green';
-        }
-        return 'slate';
     }
 
     /**

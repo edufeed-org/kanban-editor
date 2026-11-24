@@ -23,7 +23,9 @@ import { authStore } from '$lib/stores/authStore.svelte';
 // ============================================================================
 
 export interface QueuedEvent {
-  id?: string;
+  id: string;
+  /** Account that queued the entry; replay waits until this account is logged in again */
+  pubkey?: string;
   event: string;
   timestamp: number;
   retries: number;
@@ -43,7 +45,6 @@ export interface SyncStatus {
 }
 
 export interface SyncConfig {
-  maxRetries?: number;
   backoffMultiplier?: number;
   baseDelayMs?: number;
   maxQueueSize?: number;
@@ -57,6 +58,8 @@ class SignedPublishError extends Error {
   }
 }
 
+const MAX_RETRY_DELAY_MS = 5 * 60_000;
+
 export class SyncManager {
   private isOnline = $state(typeof window !== 'undefined' ? navigator.onLine : true);
   private isSyncing = $state(false);
@@ -66,7 +69,6 @@ export class SyncManager {
   private inflightPublishes: Map<string, Promise<NostrEvent>> = new Map();
   private config: Required<SyncConfig>;
   private syncIntervalId: NodeJS.Timeout | undefined;
-  private retryTimeoutId: NodeJS.Timeout | undefined;
   
   
   // ⚡ CRITICAL: Tracke eigene publizierte Events (Echo-Prevention)
@@ -88,7 +90,6 @@ export class SyncManager {
 
   constructor(config: SyncConfig = {}) {
     this.config = {
-      maxRetries: config.maxRetries ?? 3,
       backoffMultiplier: config.backoffMultiplier ?? 2,
       baseDelayMs: config.baseDelayMs ?? 1000,
       maxQueueSize: config.maxQueueSize ?? 1000,
@@ -192,6 +193,8 @@ export class SyncManager {
 
   private async queueEvent(event: EventTemplate | NostrEvent, type: 'board' | 'card' | 'comment', priority: 'high' | 'normal' | 'low', publishState?: PublishState, targetRelays?: string[]): Promise<void> {
     const queuedEvent: QueuedEvent = {
+      id: crypto.randomUUID(),
+      pubkey: authStore.getPubkey() ?? undefined,
       event: JSON.stringify(event),
       timestamp: Date.now(),
       retries: 0,
@@ -236,34 +239,36 @@ export class SyncManager {
     console.log(`[SyncManager] Starting sync - ${this.eventQueue.length} events to process`);
     const queueSnapshot = [...this.eventQueue];
     let successCount = 0;
+    const currentPubkey = authStore.getPubkey();
     for (const queuedEvent of queueSnapshot) {
+      // queued by another account: keep it until that account is back, never sign it as someone else
+      if (queuedEvent.pubkey && queuedEvent.pubkey !== currentPubkey) continue;
       try {
-        const currentIdx = this.eventQueue.findIndex(e => e.timestamp === queuedEvent.timestamp);
+        const currentIdx = this.eventQueue.findIndex(e => e.id === queuedEvent.id);
         if (currentIdx === -1) continue;
         const rawEvent = JSON.parse(queuedEvent.event);
         console.log(`[SyncManager] Publishing queued ${queuedEvent.type} event (attempt ${queuedEvent.retries + 1})`);
         await this.signAndPublish(rawEvent, queuedEvent.targetRelays);
-        this.removeFromQueue(queuedEvent.timestamp);
+        this.removeFromQueue(queuedEvent.id);
         successCount++;
         console.log(`[SyncManager] Event synced`);
       } catch (error) {
         console.error('[SyncManager] Sync failed for event:', error);
-        const idx = this.eventQueue.findIndex(e => e.timestamp === queuedEvent.timestamp);
+        const idx = this.eventQueue.findIndex(e => e.id === queuedEvent.id);
         if (idx >= 0) {
+          // never drop: a failed event stays queued and is retried (user data must not be lost silently)
           const currentEvent = this.eventQueue[idx];
           const updatedEvent = { ...currentEvent, retries: currentEvent.retries + 1 };
-          if (updatedEvent.retries >= this.config.maxRetries) {
-            console.error(`[SyncManager] Event failed ${updatedEvent.retries} times - removing from queue`);
-            this.removeFromQueue(queuedEvent.timestamp);
-          } else {
-            const updatedQueue = [...this.eventQueue];
-            updatedQueue[idx] = updatedEvent;
-            this.eventQueue = updatedQueue;
-            const delayMs = Math.pow(this.config.backoffMultiplier, updatedEvent.retries) * this.config.baseDelayMs;
-            this.nextRetryTime = Date.now() + delayMs;
-            console.log(`[SyncManager] Next retry in ${delayMs}ms (attempt ${updatedEvent.retries + 1})`);
-            this.saveQueueToStorage();
-          }
+          const updatedQueue = [...this.eventQueue];
+          updatedQueue[idx] = updatedEvent;
+          this.eventQueue = updatedQueue;
+          const delayMs = Math.min(
+            Math.pow(this.config.backoffMultiplier, updatedEvent.retries) * this.config.baseDelayMs,
+            MAX_RETRY_DELAY_MS
+          );
+          this.nextRetryTime = Date.now() + delayMs;
+          console.log(`[SyncManager] Next retry in ${delayMs}ms (attempt ${updatedEvent.retries + 1})`);
+          this.saveQueueToStorage();
         }
         console.log('[SyncManager] Stopping sync - will retry remaining events on next attempt');
         break;
@@ -275,8 +280,8 @@ export class SyncManager {
     this.saveQueueToStorage();
   }
 
-  private removeFromQueue(timestamp: number): void {
-    this.eventQueue = this.eventQueue.filter(e => e.timestamp !== timestamp);
+  private removeFromQueue(id: string): void {
+    this.eventQueue = this.eventQueue.filter(e => e.id !== id);
     this.saveQueueToStorage();
   }
 
@@ -305,7 +310,6 @@ export class SyncManager {
 
   public dispose(): void {
     if (this.syncIntervalId) clearInterval(this.syncIntervalId);
-    if (this.retryTimeoutId) clearTimeout(this.retryTimeoutId);
   }
 
 
@@ -313,6 +317,8 @@ export class SyncManager {
     if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
     try {
       const queueData = this.eventQueue.map(e => ({
+        id: e.id,
+        pubkey: e.pubkey,
         event: e.event,
         timestamp: e.timestamp,
         retries: e.retries,
@@ -333,20 +339,13 @@ export class SyncManager {
     try {
       const stored = localStorage.getItem('nostr-event-queue');
       if (stored) {
-        this.eventQueue = JSON.parse(stored);
+        // entries persisted before ids existed get one now
+        this.eventQueue = JSON.parse(stored).map((e: QueuedEvent) => ({ ...e, id: e.id ?? crypto.randomUUID() }));
         console.log(`[SyncManager] Loaded ${this.eventQueue.length} queued events from storage`);
       }
     } catch (error) {
       console.error('[SyncManager] Failed to load queue from storage:', error);
       this.eventQueue = [];
-    }
-  }
-
-  private priorityScore(priority?: string): number {
-    switch (priority) {
-      case 'high': return 3;
-      case 'low': return 1;
-      default: return 2;
     }
   }
 

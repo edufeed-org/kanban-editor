@@ -7,6 +7,7 @@ vi.mock('../../storage.js', () => {
 		BoardStorage: {
 			loadBoard: vi.fn(),
 			deleteBoard: vi.fn(),
+			saveBoard: vi.fn(),
 		},
 	};
 });
@@ -16,6 +17,8 @@ vi.mock('../deletionEventsCache.js', () => {
 		saveProcessedDeletions: vi.fn((set: Set<string>) => set),
 	};
 });
+
+vi.mock('../commentCache.js', () => ({ saveCommentsToStorage: vi.fn() }));
 
 import { saveProcessedDeletions } from '../deletionEventsCache.js';
 
@@ -177,4 +180,53 @@ describe('handleDeletionEvent (Kind 5) authorization + safety', () => {
 			expect((BoardStorage as any).deleteBoard).toHaveBeenCalledWith('board-999');
 			expect(saveProcessedDeletions).toHaveBeenCalledTimes(1);
 		});
+
+	it('does not mark a card deletion processed when the card is on another board, so a replay applies it', async () => {
+		const ctx = createCtx();
+		const deletionEvent = {
+			id: 'del-7',
+			kind: 5,
+			pubkey: 'pubkey-target',
+			created_at: Math.floor(Date.now() / 1000),
+			tags: [['a', '30302:pubkey-target:card-1']],
+		};
+		const otherBoard = createBoardStoreMock();
+		otherBoard.data.findCardAndColumn = vi.fn(() => null as any);
+
+		await handleDeletionEvent(ctx as any, deletionEvent as any, otherBoard as any);
+		expect(ctx.processedEvents.has('del-7')).toBe(false);
+
+		const boardWithCard = createBoardStoreMock();
+		await handleDeletionEvent(ctx as any, deletionEvent as any, boardWithCard as any);
+		expect(boardWithCard.deleteCardFromNostr).toHaveBeenCalledWith('card-1');
+		expect(ctx.processedEvents.has('del-7')).toBe(true);
+	});
+
+	it('removes a comment referenced by e tag only when signed by the comment author', async () => {
+		const comments = [
+			{ id: 'c1', eventId: 'ev-1', author: 'alice', text: 'a' },
+			{ id: 'c2', eventId: 'ev-2', author: 'bob', text: 'b' },
+		];
+		const card = { id: 'card-1', comments };
+		const boardStore: any = {
+			data: { id: 'board-1', columns: [{ id: 'col-1', cards: [card] }] },
+			triggerUpdate: vi.fn(),
+		};
+		const del = (id: string, pubkey: string, eventId: string) => ({
+			id,
+			kind: 5,
+			pubkey,
+			created_at: Math.floor(Date.now() / 1000),
+			tags: [['e', eventId]],
+		});
+
+		// bob may not delete alice's comment
+		await handleDeletionEvent(createCtx() as any, del('del-8', 'bob', 'ev-1') as any, boardStore);
+		expect(card.comments).toHaveLength(2);
+
+		await handleDeletionEvent(createCtx() as any, del('del-9', 'alice', 'ev-1') as any, boardStore);
+		expect(card.comments.map((c: any) => c.id)).toEqual(['c2']);
+		expect(boardStore.triggerUpdate).toHaveBeenCalledWith({ publish: false });
+		expect(saveProcessedDeletions).toHaveBeenCalledTimes(1);
+	});
 });

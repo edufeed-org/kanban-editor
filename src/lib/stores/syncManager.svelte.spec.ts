@@ -36,6 +36,7 @@ vi.mock('./authStore.svelte', () => ({
   authStore: {
     isAuthenticated: true, // Default to authenticated for tests
     currentUser: { pubkey: 'mock-pubkey' },
+    getPubkey: vi.fn(() => 'mock-pubkey'),
   }
 }));
 
@@ -74,7 +75,6 @@ describe('SyncManager', () => {
 
     // Create fresh SyncManager instance
     syncManager = new SyncManager({
-      maxRetries: 3,
       baseDelayMs: 100, // Short delays for tests
       maxQueueSize: 10,
     });
@@ -96,7 +96,6 @@ describe('SyncManager', () => {
 
     it('should initialize with custom config', () => {
       const manager = new SyncManager({
-        maxRetries: 5,
         baseDelayMs: 500,
       });
       expect(manager.status).toBeDefined();
@@ -353,7 +352,7 @@ describe('SyncManager', () => {
       manager.dispose();
     });
 
-    it('should remove event after max retries', async () => {
+    it('keeps a repeatedly failing event queued (never drops it)', async () => {
       const queued = [
         {
           event: '{"kind":30301}',
@@ -369,16 +368,14 @@ describe('SyncManager', () => {
       // Set offline first to prevent auto-sync during initialization
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
       syncManager.forceOnlineStatus(false);
-      const manager = new SyncManager({
-        maxRetries: 3,
-      });
+      const manager = new SyncManager();
       
       // Now force online and sync manually
       manager.forceOnlineStatus(true);
       await manager.syncQueue();
 
-      // Event should be removed (exceeds max retries)
-      expect(manager.status.queuedEvents).toBe(0);
+      expect(manager.getQueuedEvents()).toHaveLength(1);
+      expect(manager.getQueuedEvents()[0].retries).toBe(3);
       manager.dispose();
     });
 
@@ -440,6 +437,48 @@ describe('SyncManager', () => {
       expect(publish).toHaveBeenCalledWith(signed, undefined);
       expect(manager.getQueuedEvents()).toHaveLength(0);
       manager.dispose();
+    });
+
+    it('syncQueue publishes every entry queued in the same millisecond', async () => {
+      vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+      syncManager.forceOnlineStatus(false);
+      for (let i = 0; i < 3; i++) await syncManager.publishOrQueue(tpl(30302, `c${i}`), 'card');
+      expect(syncManager.getQueuedEvents()).toHaveLength(3);
+
+      syncManager.forceOnlineStatus(true);
+      await syncManager.syncQueue();
+
+      expect(publish).toHaveBeenCalledTimes(3);
+      expect(syncManager.getQueuedEvents()).toHaveLength(0);
+      vi.mocked(Date.now).mockRestore();
+    });
+
+    it('assigns ids to persisted entries that have none', () => {
+      localStorage.setItem('nostr-event-queue', JSON.stringify([
+        { event: '{"kind":1}', timestamp: 1, retries: 0, type: 'comment' },
+        { event: '{"kind":1}', timestamp: 1, retries: 0, type: 'comment' },
+      ]));
+      const manager = new SyncManager();
+      const [a, b] = manager.getQueuedEvents();
+      expect(a.id).toBeTruthy();
+      expect(a.id).not.toBe(b.id);
+      manager.dispose();
+    });
+
+    it('syncQueue keeps entries queued by another account instead of signing them', async () => {
+      const { authStore } = await import('./authStore.svelte');
+      syncManager.forceOnlineStatus(false);
+      await syncManager.publishOrQueue(tpl(30302, 'from-a'), 'card');
+      expect(syncManager.getQueuedEvents()[0].pubkey).toBe('mock-pubkey');
+
+      vi.mocked(authStore.getPubkey).mockReturnValue('other-pubkey');
+      syncManager.forceOnlineStatus(true);
+      await syncManager.syncQueue();
+
+      expect(sign).not.toHaveBeenCalled();
+      expect(publish).not.toHaveBeenCalled();
+      expect(syncManager.getQueuedEvents()).toHaveLength(1);
+      vi.mocked(authStore.getPubkey).mockReturnValue('mock-pubkey');
     });
 
     it('should calculate exponential backoff correctly', async () => {

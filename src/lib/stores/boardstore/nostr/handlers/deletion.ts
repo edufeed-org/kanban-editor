@@ -1,5 +1,6 @@
 import { BoardStorage } from '../../storage.js';
 import { saveProcessedDeletions } from '../deletionEventsCache.js';
+import { saveCommentsToStorage } from '../commentCache.js';
 import { unixSecondsToMs } from '../time.js';
 
 export type DeletionEventHandlerContext = {
@@ -50,7 +51,10 @@ export async function handleDeletionEvent(
 		// NIP-09: Parse 'a' tags für replaceable events
 		// Format: ['a', '30301:pubkey:board-id'] oder ['a', '30302:pubkey:card-id']
 		const aTags = deletionEvent.tags.filter((t: any) => t[0] === 'a');
-		if (!Array.isArray(aTags) || aTags.length === 0) {
+		const eTagIds = new Set<string>(
+			deletionEvent.tags.filter((t: any) => t[0] === 'e' && typeof t[1] === 'string').map((t: any) => t[1])
+		);
+		if (aTags.length === 0 && eTagIds.size === 0) {
 			// Nicht persistieren (irrelevant), aber in-memory dedup verhindern
 			ctx.processedEvents.add(deletionId);
 			return;
@@ -153,10 +157,36 @@ export async function handleDeletionEvent(
 			}
 		}
 
+		// ===== COMMENT DELETION (Kind 1, referenced by 'e' tag) =====
+		// Only the comment's author may delete it.
+		const board = boardStore?.data;
+		if (eTagIds.size > 0 && Array.isArray(board?.columns)) {
+			let commentsChanged = false;
+			for (const column of board.columns) {
+				for (const card of column.cards || []) {
+					const comments: any[] = card.comments || [];
+					const kept = comments.filter(
+						(c) => !(c?.eventId && eTagIds.has(c.eventId) && c.author === deletionPubkey)
+					);
+					if (kept.length !== comments.length) {
+						card.comments = kept;
+						saveCommentsToStorage(card.id, kept);
+						commentsChanged = true;
+					}
+				}
+			}
+			if (commentsChanged) {
+				didProcessRelevantDeletion = true;
+				BoardStorage.saveBoard(board);
+				boardStore.triggerUpdate?.({ publish: false });
+			}
+		}
+
 		// Persistiere nur, wenn wir mindestens eine autorisierte/relevante Löschung verarbeitet haben.
 		// Das reduziert unnötiges Wachstum von `nostr-processed-deletions` bei globalen/irrelevanten Deletes.
-		ctx.processedEvents.add(deletionId);
+		// Not applied (e.g. card is on another board): leave it unmarked so a replay after a board switch applies it.
 		if (didProcessRelevantDeletion) {
+			ctx.processedEvents.add(deletionId);
 			ctx.processedDeletionEvents.add(deletionId);
 			const persisted = saveProcessedDeletions(ctx.processedDeletionEvents);
 			syncSetInPlace(ctx.processedDeletionEvents, persisted);

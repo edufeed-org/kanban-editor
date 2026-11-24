@@ -77,11 +77,16 @@ export function saveDeletedCards(map: DeletedCardsMap): void {
 	}
 }
 
+// Parsed tombstones keyed by their raw JSON: re-parsed only when storage content changes (any writer, any tab)
+let readCache: { raw: string | null; map: DeletedCardsMap } | null = null;
+
 export function isCardTombstoned(boardId: string, cardId: string): boolean {
-	if (!getLocalStorage()) return false;
+	const storage = getLocalStorage();
+	if (!storage) return false;
 	if (!boardId || !cardId) return false;
-	const map = loadDeletedCards();
-	return map[boardId]?.[cardId] !== undefined;
+	const raw = storage.getItem(DELETED_CARDS_KEY);
+	if (readCache?.raw !== raw) readCache = { raw, map: loadDeletedCards() };
+	return readCache.map[boardId]?.[cardId] !== undefined;
 }
 
 export function tombstoneCard(boardId: string, cardId: string, deletedAtMs: number = Date.now()): void {

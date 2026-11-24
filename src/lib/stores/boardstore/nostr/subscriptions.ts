@@ -11,6 +11,7 @@ import { handleColumnOrderPatchEvent } from './handlers/columnOrderPatch.js';
 import { handleDeletionEvent } from './handlers/deletion.js';
 import { BoardSharingOperations } from '../sharing.js';
 import { isBoardTombstoned } from '../deletedBoards.js';
+import { BoardStorage } from '../storage.js';
 
 // marks a failed per-relay stream so the column-order catch-up never waits on a dead relay
 const EVENT_STREAM_END = Symbol('stream-end');
@@ -109,6 +110,9 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 
 	console.log('[BoardStore] 🛰️ Subscribing to board, card AND deletion events (Collaboration v3.0)');
 
+	// Handlers must see the store's current board object (it can be replaced for the same id, e.g. snapshot restore)
+	const liveBoard = (): Board => (boardStore?.data?.id === currentBoard.id ? boardStore.data : currentBoard);
+
 	// ⚡ OPTIMIZATION: Filtere alte Deletion Events aus (nur letzte 7 Tage)
 	const sevenDaysAgo = Math.floor((Date.now() - 7 * 24 * 60 * 60 * 1000) / 1000);
 
@@ -120,7 +124,7 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 			await handleBoardEvent(
 				{ processedEvents, boardDeletionTimestamps },
 				event,
-				currentBoard,
+				liveBoard(),
 				boardStore
 			);
 		}
@@ -140,7 +144,7 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 			await handleCardEvent(
 				{ processedEvents, cardDeletionTimestamps },
 				event,
-				currentBoard,
+				liveBoard(),
 				boardStore
 			);
 		}
@@ -194,7 +198,7 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 			const applied = await handleColumnOrderPatchEvent(
 				{ processedEvents },
 				bufferedLatestPatch.event,
-				currentBoard,
+				liveBoard(),
 				boardStore
 			);
 			console.info('[BoardStore] 🧩 ColumnOrderPatch catch-up done', {
@@ -220,13 +224,16 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 			// Catch-up: nur das neueste Event puffern, nicht alles anwenden.
 			if (columnOrderPatchCatchUpActive) {
 				columnOrderPatchCatchUpReceived++;
+				// 🔒 only owner/maintainers may be buffered, or a stranger's newer patch would hide the real one
+				const board = liveBoard();
+				if (board.author && event.pubkey && !board.isMaintainer(event.pubkey)) return;
 				const eventTimeMs = getPatchEventTimeMs(event);
 				if (!bufferedLatestPatch || eventTimeMs >= bufferedLatestPatch.eventTimeMs) {
 					bufferedLatestPatch = { event, eventTimeMs };
 				}
 				return;
 			}
-			const applied = await handleColumnOrderPatchEvent({ processedEvents }, event, currentBoard, boardStore);
+			const applied = await handleColumnOrderPatchEvent({ processedEvents }, event, liveBoard(), boardStore);
 			if (applied) {
 				const eventTimeMs = getPatchEventTimeMs(event);
 				console.info('[BoardStore] 🧩 ColumnOrderPatch applied (live)', {
@@ -311,7 +318,7 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 				await handleBoardEvent(
 					{ processedEvents, boardDeletionTimestamps },
 					event,
-					currentBoard,
+					liveBoard(),
 					boardStore
 				);
 			}
@@ -368,7 +375,18 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 					: undefined,
 			};
 
-			if (typeof boardStore?.upsertBoardFromNostr === 'function') {
+			// 🔒 A local board with this d-tag belongs to its stored author: nobody else may overwrite it,
+			// and the owner only with a newer event (LWW, as in handlers/board.ts).
+			const localBoard = BoardStorage.loadBoard(dTag);
+			if (localBoard?.author && localBoard.author !== canonicalOwner) {
+				processedEvents.add(event.id);
+				return;
+			}
+			const isNewer =
+				!localBoard?.updatedAt ||
+				unixSecondsToMs(event.created_at) > unknownTimestampToMs(localBoard.updatedAt);
+
+			if (isNewer && typeof boardStore?.upsertBoardFromNostr === 'function') {
 				boardStore.upsertBoardFromNostr(boardProps);
 			}
 

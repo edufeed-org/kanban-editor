@@ -356,6 +356,10 @@ export class NostrIntegration {
             
             const cardProcessingPromises = cardEvents.map(async (cardEvent) => {
                 try {
+                    // 🔒 Same rule as the live card handler: only owner + maintainers
+                    if (board.author && cardEvent.pubkey && !board.isMaintainer(cardEvent.pubkey)) {
+                        return null;
+                    }
                     const cardProps = nostrEventToCard(cardEvent);
                     
                     // Validiere dass Card zum Board gehört (akzeptiere beide möglichen boardRefs)
@@ -425,7 +429,9 @@ export class NostrIntegration {
         // (z.B. initializeNostr + loadBoard + UI). Wenn Board+User gleich bleiben, dürfen
         // wir NICHT jedes Mal dispose+resubscribe ausführen, sonst gibt es mehrfaches
         // ColumnOrderPatch subscribe + unnötige Catch-up Replays.
-        const subscriptionKey = `${pubkey}|${currentBoard.id}|${currentBoard.author || ''}`;
+        // maintainers are part of the key: they scope the deletion filter and the card/patch authorization
+        const maintainersKey = [...(currentBoard.maintainers || [])].sort().join(',');
+        const subscriptionKey = `${pubkey}|${currentBoard.id}|${currentBoard.author || ''}|${maintainersKey}`;
         if (this.boardSubscription && this.activeBoardSubscriptionKey === subscriptionKey) {
             return;
         }

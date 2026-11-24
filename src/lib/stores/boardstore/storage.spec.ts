@@ -558,3 +558,35 @@ describe('BoardStorage', () => {
         });
     });
 });
+
+describe('BoardStorage.reconstructBoard round-trip', () => {
+    it('keeps card eventId/createdAt/updatedAt and board createdAt/followers', async () => {
+        const { Board } = await import('../../classes/BoardModel.js');
+        const board = new Board({
+            id: 'board-roundtrip-123',
+            name: 'RT',
+            author: 'a'.repeat(64),
+            followers: ['b'.repeat(64)],
+            createdAt: 1_700_000_000,
+            updatedAt: '2024-01-01T00:00:00.000Z',
+            columns: [{ id: 'col-1', name: 'Todo', cards: [] }]
+        });
+        board.columns[0].addCard({
+            id: 'card-1',
+            heading: 'Card',
+            eventId: 'e'.repeat(64),
+            createdAt: '2023-06-01T00:00:00.000Z',
+            updatedAt: '2023-06-02T00:00:00.000Z'
+        });
+
+        const json = JSON.parse(JSON.stringify(board.getContextData(true)));
+        const restored = BoardStorage.reconstructBoard(json);
+        const card = restored.columns[0].cards[0];
+
+        expect(card.eventId).toBe('e'.repeat(64));
+        expect(card.createdAt).toBe('2023-06-01T00:00:00.000Z');
+        expect(card.updatedAt).toBe('2023-06-02T00:00:00.000Z');
+        expect(restored.createdAt).toBe(board.createdAt);
+        expect(restored.followers).toEqual(['b'.repeat(64)]);
+    });
+});
