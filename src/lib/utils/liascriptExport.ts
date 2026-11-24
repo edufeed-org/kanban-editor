@@ -222,7 +222,8 @@ export async function publishBoardAsLiaScriptToNostr(
 		// 2. Optional: Normales Board-Event publizieren (falls noch nicht geschehen)
 		if (!board.eventId && board.publishState !== 'published') {
 			console.log('📤 Publiziere zuerst normales Board-Event...');
-			boardStore.setPublishState('published');
+			// Board nur einmal publizieren: awaited, damit board.eventId fuer das e-Tag gesetzt ist
+			boardStore.setPublishState('published', { publish: false });
 			await boardStore.publishBoardAndGetEventId();
 		}
 

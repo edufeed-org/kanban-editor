@@ -290,11 +290,7 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 			].filter((v): v is string => typeof v === 'string' && v.length > 0)
 		)
 	);
-	subscriptions.add(liveEvents({
-		kinds: [5],
-		since: sevenDaysAgo,
-		...(deletionAuthors.length > 0 ? { authors: deletionAuthors } : {}),
-	}, async (event: any) => {
+	const onDeletion = async (event: any) => {
 		if (event.kind === 5) {
 			await handleDeletionEvent(
 				{ processedEvents, processedDeletionEvents, cardDeletionTimestamps, boardDeletionTimestamps },
@@ -302,7 +298,24 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 				boardStore
 			);
 		}
-	}));
+	};
+	subscriptions.add(liveEvents({
+		kinds: [5],
+		since: sevenDaysAgo,
+		...(deletionAuthors.length > 0 ? { authors: deletionAuthors } : {}),
+	}, onDeletion));
+
+	// Kommentar-Loeschungen kommen auch von Kommentierenden ausserhalb owner/maintainers;
+	// per '#e' auf bekannte Kommentar-IDs scopen. Der Handler prueft, dass der Loeschende der Autor ist.
+	// shortcut: IDs vom Subscribe-Zeitpunkt; Kommentare, die danach entstehen, erst nach dem naechsten Resubscribe.
+	const commentEventIds = currentBoard.columns.flatMap((col: any) =>
+		(col.cards || []).flatMap((card: any) =>
+			(card.comments || []).map((c: any) => c?.eventId).filter((id: unknown): id is string => typeof id === 'string')
+		)
+	);
+	if (commentEventIds.length > 0) {
+		subscriptions.add(liveEvents({ kinds: [5], '#e': commentEventIds }, onDeletion));
+	}
 
 	// 4️⃣ Shared Board Updates vom Owner
 	if (currentBoard.author && currentBoard.author !== pubkey) {

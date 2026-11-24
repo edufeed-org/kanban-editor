@@ -425,8 +425,6 @@ export class BoardStore {
         const filteredBoardIds = this.boardIds.filter(id => id !== 'demo-board' && id !== 'placeholder-board');
         const allBoards = BoardStorage.getAllBoardsMetadata(filteredBoardIds);
 
-        // shortcut: getAllBoardsMetadata() liefert keine maintainers → ein loadBoard() pro Board (2 Parses statt 1);
-        // maintainers in die Metadaten aufnehmen (storage.ts), wenn die Liste groß wird.
         return allBoards.flatMap(board => {
             if (board.id === this.board.id) {
                 // Aktuelles Board: Live-Daten statt localStorage
@@ -446,12 +444,17 @@ export class BoardStore {
                 }];
             }
 
-            const fullBoard = BoardStorage.loadBoard(board.id);
-            if (!fullBoard) return [];
+            let { author, maintainers } = board;
+            // Legacy-Boards (author = Anzeigename) braucht die Author-Migration aus reconstructBoard()
+            if (!author || !/^[0-9a-f]{64}$/.test(author)) {
+                const fullBoard = BoardStorage.loadBoard(board.id);
+                if (!fullBoard) return [];
+                ({ author, maintainers } = fullBoard);
+            }
             // ✅ Leave/Hide Guard: verlassene (oder explizit versteckte) Boards nicht anzeigen (author-scoped).
-            if (BoardSharingOperations.isBoardHidden(board.id, fullBoard.author)) return [];
+            if (BoardSharingOperations.isBoardHidden(board.id, author)) return [];
             // Nur Boards, deren Owner oder Maintainer der aktuelle Benutzer ist
-            if (fullBoard.author !== currentUserPubkey && !fullBoard.maintainers?.includes(currentUserPubkey!)) return [];
+            if (author !== currentUserPubkey && !maintainers?.includes(currentUserPubkey!)) return [];
             return [board];
         });
     }
@@ -1442,7 +1445,7 @@ export class BoardStore {
         }
     }
 
-    public setPublishState(state: 'private' | 'published'): void {
+    public setPublishState(state: 'private' | 'published', { publish = true }: { publish?: boolean } = {}): void {
         // Permission Check: Kann Benutzer Board-Einstellungen ändern?
         const userRole = this.getCurrentUserRole();
         const boardId = this.board.id;
@@ -1455,7 +1458,7 @@ export class BoardStore {
         }
         
         BoardOperations.setBoardPublishState(this.board, state);
-        this.triggerUpdate({ publish: true });
+        this.triggerUpdate({ publish });
 
         // ⚡ WICHTIG: Wenn Board auf "published" gesetzt wird, müssen alle Cards auch 
         // auf öffentlichen Relays publiziert werden, sonst wird das Board leer angezeigt!
@@ -1866,6 +1869,7 @@ export class BoardStore {
 
     private syncPublishTimer: ReturnType<typeof setTimeout> | null = null;
     private pendingSyncColumnOrderPublish = false;
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- interne Publish-Buchhaltung, nicht UI-State
     private pendingSyncMovedCardIds = new Set<string>();
     private lastDnDSyncAbortToastAt = 0;
     public dndSyncAbortToken = $state(0);
@@ -2248,10 +2252,21 @@ export class BoardStore {
             return; // Silently fail - Permission denied message already shown
         }
         
+        const card = this.board.findCardAndColumn(cardId)?.card;
+        const comment = card?.comments.find(c => c.id === commentId);
         if (BoardOperations.deleteComment(this.board, cardId, commentId)) {
             this.triggerUpdate();
             this.publishCardAsync(cardId);
+            // Kind-5 nur fuer eigene, publizierte Kommentare (NIP-09: nur der Autor darf loeschen)
+            if (card && comment?.eventId && comment.author === authStore.getPubkey()) {
+                void this.nostrIntegration?.deleteComment(comment, card);
+            }
         }
+    }
+
+    /** UI neu berechnen und speichern, ohne zu publizieren (fuer Aenderungen, die von Relays kamen) */
+    public applyRemoteChange(): void {
+        this.triggerUpdate({ publish: false });
     }
 
     /**
@@ -2498,7 +2513,10 @@ export class BoardStore {
             // Guard: Prüfen ob der Slug bereits von einem anderen Board belegt ist.
             // NIP-33 würde das bestehende Event still überschreiben — das wäre ein
             // Datenverlust für das andere Board.
-            const collision = await checkSlugCollision(slug, board.author, board.id);
+            // Kurzlinks sind pro Signer gescoped (/b/<autor>/<slug>), also gegen die eigenen Events pruefen
+            const signerPubkey = authStore.getPubkey();
+            if (!signerPubkey) return false;
+            const collision = await checkSlugCollision(slug, signerPubkey, board.id);
             if (collision) {
                 console.warn(`[BoardStore] ⚠️ Slug "${slug}" bereits vergeben für ${collision}`);
                 const err = new Error(`Slug "${slug}" ist bereits als Kurzlink für ein anderes Board vergeben.`);

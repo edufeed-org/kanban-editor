@@ -8,6 +8,8 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
+- Kurzlinks enthalten jetzt den Autor: `/b/<nip05 oder npub>/<slug>` statt `/b/<slug>`, damit niemand fremde Slugs kapern kann; Editoren koennen eigene Kurzlinks erstellen, alte Links funktionieren weiter. Geloeschte eigene Kommentare verschwinden jetzt auch bei anderen Nutzern. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-24---audit-follow-ups).
+
 - Sicherheit & Datenverlust (Audit 2026-11-24): Karten-/Board-Texte anderer Nutzer werden jetzt bereinigt angezeigt (kein Skript-Ausfuehren mehr), fremde Karten/Boards/Kurzlinks werden ignoriert, Offline-Queue verliert keine Aenderungen mehr, Boards behalten Karten und Zeitstempel bei Updates, die KI fragt vor dem Loeschen nach. Ca. 3.000 Zeilen und 14 Pakete entfernt. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-24---audit-fixes).
 
 - Nostr: NDK ist vollstaendig durch applesauce v7 ersetzt (Anmeldung/Signer, Lesen und Live-Subscriptions, Sharing, Praesenz, Publish, Relay-Status); Client-Bundle ca. 10 % kleiner. Keine sichtbare Aenderung ausser der robusteren Relay-Verbindung. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md).

@@ -1,5 +1,6 @@
 import MarkdownIt from 'markdown-it';
 import TurndownService from 'turndown';
+import { sanitizeHtml } from '../markdown-renderer/renderMarkdown.js';
 
 const markdown = new MarkdownIt({
 	html: true,
@@ -43,9 +44,9 @@ export function normalizeBrTags(text: string): string {
 
 export function markdownToHtml(content: string): string {
 	if (!content) return '';
-	if (isFullyHtml(content)) return content;
+	if (isFullyHtml(content)) return sanitizeHtml(content);
 
-	return markdown.render(normalizeBrTags(content));
+	return sanitizeHtml(markdown.render(normalizeBrTags(content)));
 }
 
 export function htmlToMarkdown(html: string): string {

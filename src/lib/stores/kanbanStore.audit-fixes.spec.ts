@@ -200,4 +200,22 @@ describe('BoardStore audit fixes (2026-11)', () => {
 		expect(denied.success).toBe(false);
 		expect((store as any).board.findColumn('board-paste-2-col-1').cards).toHaveLength(1);
 	});
+
+	it('deleteComment publishes a kind-5 deletion only for own published comments', () => {
+		const board = makeBoard('board-c-1', OWNER);
+		const card = board.columns[0].cards[0];
+		card.comments = [
+			{ id: 'c-mine', text: 'mine', author: OWNER, createdAt: new Date().toISOString(), eventId: 'ev-mine' } as any,
+			{ id: 'c-other', text: 'other', author: OTHER, createdAt: new Date().toISOString(), eventId: 'ev-other' } as any
+		];
+		openBoard(board);
+		(nostr as any).deleteComment = vi.fn(async () => {});
+
+		store.deleteComment(card.id, 'c-other');
+		expect((nostr as any).deleteComment).not.toHaveBeenCalled();
+
+		store.deleteComment(card.id, 'c-mine');
+		expect((nostr as any).deleteComment).toHaveBeenCalledTimes(1);
+		expect((nostr as any).deleteComment.mock.calls[0][0].eventId).toBe('ev-mine');
+	});
 });

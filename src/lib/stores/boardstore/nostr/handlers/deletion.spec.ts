@@ -210,7 +210,7 @@ describe('handleDeletionEvent (Kind 5) authorization + safety', () => {
 		const card = { id: 'card-1', comments };
 		const boardStore: any = {
 			data: { id: 'board-1', columns: [{ id: 'col-1', cards: [card] }] },
-			triggerUpdate: vi.fn(),
+			applyRemoteChange: vi.fn(),
 		};
 		const del = (id: string, pubkey: string, eventId: string) => ({
 			id,
@@ -226,7 +226,7 @@ describe('handleDeletionEvent (Kind 5) authorization + safety', () => {
 
 		await handleDeletionEvent(createCtx() as any, del('del-9', 'alice', 'ev-1') as any, boardStore);
 		expect(card.comments.map((c: any) => c.id)).toEqual(['c2']);
-		expect(boardStore.triggerUpdate).toHaveBeenCalledWith({ publish: false });
+		expect(boardStore.applyRemoteChange).toHaveBeenCalled();
 		expect(saveProcessedDeletions).toHaveBeenCalledTimes(1);
 	});
 });

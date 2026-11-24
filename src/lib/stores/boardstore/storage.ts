@@ -309,6 +309,7 @@ export class BoardStorage {
         lastAccessed?: number; // ✅ NEW: From board.lastAccessedAt
         hasUnseenChanges?: boolean; // ✅ NEW: From board.hasUnseenChanges
         author?: string;
+        maintainers?: string[];
         publishState?: string;
     }> {
         if (typeof window === 'undefined') return [];
@@ -357,6 +358,7 @@ export class BoardStorage {
                     lastAccessed: parseTimestamp(boardData.lastAccessedAt), // ✅ From board!
                     hasUnseenChanges: boardData.hasUnseenChanges ?? false,  // ✅ From board!
                     author: boardData.author,
+                    maintainers: Array.isArray(boardData.maintainers) ? boardData.maintainers : [],
                     publishState: boardData.publishState
                 };
                 

@@ -44,7 +44,7 @@ function protectMarkdownUrls(text: string): { processed: string; urlMap: Map<str
 const YOUTUBE_EMBED = /^https:\/\/www\.youtube(-nocookie)?\.com\/embed\//;
 let hooksInstalled = false;
 
-function sanitize(html: string): string {
+export function sanitizeHtml(html: string): string {
 	// Fail closed: ohne DOM (SSR/Prerender) nichts rendern. Inhalte kommen ohnehin erst clientseitig von Nostr.
 	if (!DOMPurify.isSupported) return '';
 	if (!hooksInstalled) {
@@ -65,7 +65,7 @@ export function renderMarkdown(content: string): string {
 	if (!content) return '';
 
 	// Vollständiges HTML durchlassen (aber sanitisiert)
-	if (isFullyHtml(content)) return sanitize(content);
+	if (isFullyHtml(content)) return sanitizeHtml(content);
 
 	// <br>-Tags normalisieren (können von Turndown/TipTap stammen)
 	const { processed, urlMap } = protectMarkdownUrls(normalizeBrTags(content));
@@ -77,5 +77,5 @@ export function renderMarkdown(content: string): string {
 		html = html.replaceAll(key, url);
 	}
 
-	return sanitize(html);
+	return sanitizeHtml(html);
 }

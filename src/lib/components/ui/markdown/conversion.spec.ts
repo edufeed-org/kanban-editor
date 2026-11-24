@@ -1,8 +1,15 @@
+/** @vitest-environment jsdom */
 import { describe, expect, it } from 'vitest';
 
 import { htmlToMarkdown, isFullyHtml, markdownToHtml } from './conversion.js';
 
 describe('markdown conversion helpers', () => {
+	it('strips script handlers before content reaches the editor', () => {
+		const html = markdownToHtml('<p>hi <img src="x" onerror="alert(1)"></p>');
+		expect(html).toContain('hi');
+		expect(html).not.toContain('onerror');
+	});
+
 	it('preserves paragraph breaks for plain multiline text when loading the editor', () => {
 		const content = 'Das ist ein Absatz.\n\nDas ist die naechste Zeile';
 

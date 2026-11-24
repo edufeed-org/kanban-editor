@@ -178,7 +178,7 @@ export async function handleDeletionEvent(
 			if (commentsChanged) {
 				didProcessRelevantDeletion = true;
 				BoardStorage.saveBoard(board);
-				boardStore.triggerUpdate?.({ publish: false });
+				boardStore.applyRemoteChange?.();
 			}
 		}
 
