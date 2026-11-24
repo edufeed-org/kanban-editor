@@ -35,7 +35,8 @@ import { NEVER } from 'rxjs';
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools';
 import { NostrConnectSigner, Helpers } from 'applesauce-signers';
 import { currentSigner, setSigner } from '$lib/nostr/signer.svelte';
-import { AuthStore } from '$lib/stores/authStore.svelte.js';
+import { AuthStore, NIP46_PERMISSIONS } from '$lib/stores/authStore.svelte.js';
+import { EVENT_KINDS } from '$lib/utils/nostrEvents';
 
 const kind0 = (pubkey: string, created_at: number, profile: object) => ({
 	id: `id-${created_at}`,
@@ -214,6 +215,19 @@ describe('AuthStore (unit)', () => {
 		expect(currentSigner()).toBeInstanceOf(NostrConnectSigner);
 		expect(store.getSessionInfo().session.signerType).toBe('nip46');
 		expect(h.syncQueue).toHaveBeenCalledTimes(1);
+	});
+
+	it('NIP46_PERMISSIONS covers every EVENT_KINDS value', () => {
+		for (const kind of Object.values(EVENT_KINDS)) {
+			expect(NIP46_PERMISSIONS).toContain(`sign_event:${kind}`);
+		}
+	});
+
+	it('superseded QR wait resolves null instead of rejecting', async () => {
+		const first = await store.generateNip46QRCode();
+		const waiting = first.waitForApproval();
+		await store.generateNip46QRCode();
+		await expect(waiting).resolves.toBeNull();
 	});
 
 	it('updateProfile publishes kind 0 for a signed-in user', async () => {

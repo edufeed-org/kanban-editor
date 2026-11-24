@@ -7,6 +7,7 @@ import { settingsStore } from "./settingsStore.svelte.js";
 import { toast } from "svelte-sonner";
 import { currentSigner, setSigner } from "$lib/nostr/signer.svelte";
 import { defaultRelays, pool, publish, query } from "$lib/nostr/pool";
+import { EVENT_KINDS } from "$lib/utils/nostrEvents";
 
 export interface UserSession {
   pubkey: string;
@@ -39,8 +40,12 @@ export interface SessionUser {
 }
 
 /** Event kinds this app signs; requested up front from NIP-46 signers */
-const NIP46_PERMISSIONS = NostrConnectSigner.buildSigningPermissions([
-  0, 1, 5, 20000, 20001, 22242, 30023, 30142, 30222, 30301, 30302, 30303,
+export const NIP46_PERMISSIONS = NostrConnectSigner.buildSigningPermissions([
+  ...new Set([
+    ...Object.values(EVENT_KINDS),
+    // signed outside nostrEvents.ts: profile, presence, relay auth, long-form export, AMB, communities, snapshots
+    0, 20000, 22242, 30023, 30142, 30222, 30303,
+  ]),
 ]);
 
 /** Newest kind 0 of a pubkey, parsed; undefined when none or malformed */
@@ -291,7 +296,7 @@ export class AuthStore {
    */
   public async generateNip46QRCode(): Promise<{
     url: string;
-    waitForApproval: () => Promise<SessionUser>;
+    waitForApproval: () => Promise<SessionUser | null>;
   }> {
     try {
       this.isLoading = true;
@@ -324,7 +329,12 @@ export class AuthStore {
           console.log('[AuthStore] Waiting for mobile approval...');
           this.isLoading = true;
           try {
-            await connected;
+            try {
+              await connected;
+            } catch (error) {
+              if (abort.signal.aborted) return null; // superseded by a newer QR code: not an error
+              throw error;
+            }
             console.log('[AuthStore] Mobile approval received!');
 
             const pubkey = await remoteSigner.getPublicKey();
