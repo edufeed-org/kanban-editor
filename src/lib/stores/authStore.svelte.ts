@@ -1,13 +1,12 @@
 import { persisted } from "svelte-persisted-store";
-import { NDKNip07Signer, NDKPrivateKeySigner } from "@nostr-dev-kit/ndk";
-import type NDK from "@nostr-dev-kit/ndk";
-import { NDKNip46Signer, type NDKUser } from "@nostr-dev-kit/ndk";
+import { ExtensionSigner, NostrConnectSigner, PrivateKeySigner } from "applesauce-signers";
+import { nip19 } from "nostr-tools";
 import { get } from 'svelte/store'
 
 import { settingsStore } from "./settingsStore.svelte.js";
 import { toast } from "svelte-sonner";
-import { setSigner } from "$lib/nostr/signer.svelte";
-import { ndkSignerBridge } from "$lib/nostr/ndkSignerBridge";
+import { currentSigner, setSigner } from "$lib/nostr/signer.svelte";
+import { defaultRelays, pool, publish, query } from "$lib/nostr/pool";
 
 export interface UserSession {
   pubkey: string;
@@ -24,21 +23,74 @@ export interface UserSession {
   expires: number;
 }
 
+/** Parsed kind 0 content */
+export type NostrProfile = UserSession["profile"] & {
+  image?: string;
+  display_name?: string;
+  displayName?: string;
+  [key: string]: unknown;
+};
+
+/** The logged-in user (also the shape the login methods resolve with) */
+export interface SessionUser {
+  pubkey: string;
+  npub: string;
+  profile?: NostrProfile;
+}
+
+/** Event kinds this app signs; requested up front from NIP-46 signers */
+const NIP46_PERMISSIONS = NostrConnectSigner.buildSigningPermissions([
+  0, 1, 5, 20000, 20001, 22242, 30023, 30142, 30222, 30301, 30302, 30303,
+]);
+
+/** Newest kind 0 of a pubkey, parsed; undefined when none or malformed */
+async function fetchProfile(pubkey: string): Promise<NostrProfile | undefined> {
+  const events = await query({ kinds: [0], authors: [pubkey] });
+  const newest = events.reduce<(typeof events)[number] | undefined>(
+    (a, e) => (!a || e.created_at > a.created_at ? e : a),
+    undefined
+  );
+  if (!newest) return undefined;
+  try {
+    return JSON.parse(newest.content);
+  } catch (error) {
+    console.warn(`⚠️ Malformed profile for ${pubkey}:`, error);
+    return undefined;
+  }
+}
+
+async function toSessionUser(pubkey: string): Promise<SessionUser> {
+  return { pubkey, npub: nip19.npubEncode(pubkey), profile: await fetchProfile(pubkey) };
+}
+
+/** Publish the offline queue right away instead of waiting for the periodic sync */
+async function syncQueuedEvents(): Promise<void> {
+  try {
+    const { getSyncManager } = await import('./syncManager.svelte.js');
+    getSyncManager().syncQueue().catch((error) => console.warn('[AuthStore] ⚠️ Queue sync failed:', error));
+  } catch (error) {
+    console.warn('[AuthStore] ⚠️ Queue sync skipped:', error);
+  }
+}
+
 export class AuthStore {
   private sessionStore = persisted<UserSession | null>(
     "nostr-user-session",
     null
   );
 
-  public currentUser = $state<NDKUser | null>(null);
+  public currentUser = $state<SessionUser | null>(null);
   public isAuthenticated = $derived(!!this.currentUser);
   public isLoading = $state(false);
   public errorMessage = $state<string | null>(null);
   
   // 🚀 NEW: User Profile Cache (pubkey → profile.name)
   private userProfileCache = $state<Map<string, string | null>>(new Map());
+
+  /** Cancels a pending nostrconnect (QR) wait */
+  private qrAbort: AbortController | null = null;
   
-  constructor(private ndk: NDK) {
+  constructor() {
     // ℹ️ restoreSessionOrCreateDemo ist jetzt async
     // Wird von +layout.svelte aufgerufen als await initializeAuth().restoreSession()
     
@@ -63,7 +115,7 @@ export class AuthStore {
    * MUSS von +layout.svelte nach initializeAuth() aufgerufen werden!
    * 
    * @example
-   * const authStore = initializeAuth(ndk);
+   * const authStore = initializeAuth();
    * await authStore.restoreSession();  // ← WICHTIG!
    */
   public async restoreSession(): Promise<void> {
@@ -73,7 +125,7 @@ export class AuthStore {
   /**
    * NIP-07 Browser Extension Login
    */
-  public async loginWithNip07(): Promise<NDKUser> {
+  public async loginWithNip07(): Promise<SessionUser> {
     try {
       this.isLoading = true;
 
@@ -85,18 +137,15 @@ export class AuthStore {
         return Promise.reject(message);
       }
 
-      const signer = new NDKNip07Signer();
-      this.ndk.signer = signer;
-      setSigner(ndkSignerBridge(signer, this.ndk));
-
-      const user = await signer.user();
-
-      await user.fetchProfile();
+      const signer = new ExtensionSigner();
+      const pubkey = await signer.getPublicKey();
+      setSigner(signer); // before the profile query: AUTH-protected relays need it
+      const user = await toSessionUser(pubkey);
 
       this.currentUser = user;
 
       await this.saveSession(user, "nip07");
-      
+      void syncQueuedEvents();
 
       // 🔗 Nach erfolgreichem Login: Boards aus Nostr laden & Live-Subscription starten
       try {
@@ -127,7 +176,7 @@ export class AuthStore {
   /**
    * Private Key (nsec) Login - DEVELOPMENT ONLY!
    */
-  public async loginWithNsec(nsec: string): Promise<NDKUser> {
+  public async loginWithNsec(nsec: string): Promise<SessionUser> {
     try {
       // TODO: Check if in development environment and throw error if not
 
@@ -141,12 +190,10 @@ export class AuthStore {
         return Promise.reject(errorMessage);
       }
 
-      const signer = new NDKPrivateKeySigner(nsec);
-      this.ndk.signer = signer;
-      setSigner(ndkSignerBridge(signer, this.ndk));
-
-      const user = await signer.user();
-      await user.fetchProfile();
+      const signer = PrivateKeySigner.fromKey(nsec);
+      const pubkey = await signer.getPublicKey();
+      setSigner(signer); // before the profile query: AUTH-protected relays need it
+      const user = await toSessionUser(pubkey);
 
       this.currentUser = user;
 
@@ -156,7 +203,8 @@ export class AuthStore {
       // ⚠️ ACHTUNG: sessionStorage wird bei Tab-Schließung geleert (=sicher für Development)
       sessionStorage.setItem("nostr-nsec-temp", nsec);
       console.log("💾 nsec temporarily stored in sessionStorage (cleared on tab close)");
-      
+      void syncQueuedEvents();
+
       
       // 🔗 Nach erfolgreichem nsec-Login: Demo-Board Migration & Nostr Sync
       try {
@@ -186,7 +234,7 @@ export class AuthStore {
   /**
    * NIP-46 Remote Signing - FUTURE
    */
-  public async loginWithNip46(connectionString: string): Promise<NDKUser> {
+  public async loginWithNip46(connectionString: string): Promise<SessionUser> {
     try {
       this.isLoading = true;
       this.errorMessage = null;
@@ -196,22 +244,19 @@ export class AuthStore {
         toast.error(message);
         return Promise.reject(message);
       }
-      const signer = NDKNip46Signer.bunker(this.ndk, connectionString);
-
-      signer.on("authUrl", (url) => { window.open(url, "auth", "width=600,height=600") })
-
-      this.ndk.signer = signer;
-
-      setSigner(ndkSignerBridge(signer, this.ndk));
-
-      await this.ndk.connect(10000)
-
-      const user = await signer.blockUntilReady()
-
-      await user.fetchProfile();
+      // NIP-46 relays come from the URI; they are no default relays, so authOpts() sends them no AUTH
+      const signer = await NostrConnectSigner.fromBunkerURI(connectionString.trim(), {
+        pool,
+        permissions: NIP46_PERMISSIONS,
+        onAuth: async (url) => { window.open(url, "auth", "width=600,height=600") },
+      });
+      const pubkey = await signer.getPublicKey();
+      setSigner(signer); // before the profile query: AUTH-protected relays need it
+      const user = await toSessionUser(pubkey);
 
       this.currentUser = user;
       await this.saveSession(user, "nip46");
+      void syncQueuedEvents();
 
 
       try {
@@ -246,103 +291,65 @@ export class AuthStore {
    */
   public async generateNip46QRCode(): Promise<{
     url: string;
-    waitForApproval: () => Promise<NDKUser>;
+    waitForApproval: () => Promise<SessionUser>;
   }> {
     try {
       this.isLoading = true;
       this.errorMessage = null;
 
-      console.log('[AuthStore] Starting NIP-46 QR generation...');
-      
-      // Get user's configured relays from NDK pool
-      const userRelays = Array.from(this.ndk.pool?.relays.values() || [])
-        .map(relay => relay.url)
-        .filter(url => url && url.startsWith('wss://'));
-      
-      console.log('[AuthStore] Using relays for NIP-46:', userRelays);
-      
-      // Create local signer (ephemeral keypair for this session)
-      console.log('[AuthStore] Creating local signer...');
-      const localSigner = NDKPrivateKeySigner.generate();
-      
-      // Create NIP-46 signer that will wait for remote connection
-      console.log('[AuthStore] Creating NIP-46 signer...');
-      const remoteSigner = new NDKNip46Signer(this.ndk, undefined, localSigner);
-      
-      // ✅ CRITICAL: Set signer on NDK BEFORE createAccount
-      // This allows NDK to start listening for NIP-46 connection requests
-      this.ndk.signer = remoteSigner;
-      setSigner(ndkSignerBridge(remoteSigner, this.ndk));
-      console.log('[AuthStore] NIP-46 signer set on NDK');
-      
-      // Try createAccount with a 5-second timeout
-      const createAccountWithTimeout = () => {
-        return Promise.race([
-          remoteSigner.createAccount(),
-          new Promise<string>((_, reject) => 
-            setTimeout(() => reject(new Error('createAccount timeout - constructing URL manually')), 5000)
-          )
-        ]);
-      };
-      
-      let nostrconnectUrl: string;
-      try {
-        nostrconnectUrl = await createAccountWithTimeout();
-        console.log('[AuthStore] createAccount() succeeded');
-      } catch (timeoutError) {
-        // Fallback: Construct the URL manually using user's configured relays
-        console.warn('[AuthStore] createAccount() timed out, using manual URL construction');
-        const localPubkey = await localSigner.user();
-        const pubkeyHex = localPubkey.pubkey;
-        
-        // Build relay parameters - include all user relays for better connectivity
-        const relayParams = userRelays.map(url => `relay=${encodeURIComponent(url)}`).join('&');
-        const metadata = encodeURIComponent(JSON.stringify({name: 'Kanban Board', url: window.location.origin}));
-        
-        nostrconnectUrl = `nostrconnect://${pubkeyHex}?${relayParams}&metadata=${metadata}`;
-        console.log('[AuthStore] Manual URL construction complete with', userRelays.length, 'relays');
-      }
-      
+      // A new QR code replaces the previous one: stop listening for it
+      this.qrAbort?.abort();
+      const abort = (this.qrAbort = new AbortController());
+
+      const relays = defaultRelays().filter((url) => url.startsWith('wss://'));
+      console.log('[AuthStore] Using relays for NIP-46:', relays);
+
+      // Ephemeral client keypair; the remote signer answers on these relays through the shared pool
+      const remoteSigner = new NostrConnectSigner({ relays, pool });
+      const nostrconnectUrl = remoteSigner.getNostrConnectURI({
+        name: 'Kanban Board',
+        url: window.location.origin,
+        permissions: NIP46_PERMISSIONS,
+      });
+      // Listen from now on so an approval right after scanning is not missed
+      const connected = remoteSigner.waitForSigner(abort.signal);
+      connected.catch(() => {}); // handled in waitForApproval; avoids an unhandled rejection when never awaited
+
       console.log('🔗 Generated nostrconnect URL:', nostrconnectUrl.substring(0, 80) + '...');
-      
-      // ✅ IMPORTANT: Set loading to false after URL generation
-      // The waitForApproval will handle its own loading state
       this.isLoading = false;
 
-      // Return URL and a promise that resolves when connection is approved
       return {
         url: nostrconnectUrl,
         waitForApproval: async () => {
           console.log('[AuthStore] Waiting for mobile approval...');
           this.isLoading = true;
-          
-          // ✅ Signer already set on NDK before QR generation
-          // Just wait for remote app to approve (blockUntilReady will listen for connection)
-          const user = await remoteSigner.blockUntilReady();
-          
-          console.log('[AuthStore] Mobile approval received!');
-          
-          // Fetch user profile
-          await user.fetchProfile();
-          
-          this.currentUser = user;
-          await this.saveSession(user, "nip46");
-          
-          
-          // Load boards from Nostr
           try {
-            const { boardStore } = await import('./kanbanStore.svelte.js');
-            boardStore.updateBoardAuthor?.();
-            await boardStore.onAuthChanged?.();
-            await boardStore.loadBoardsFromNostrForCurrentUser?.();
-            boardStore.subscribeToBoardUpdatesForCurrentUser?.();
-            console.log('[AuthStore] ✅ Boards synced from Nostr after NIP-46 QR login');
-          } catch (error) {
-            console.warn('[AuthStore] ⚠️ Failed to sync boards from Nostr after NIP-46 QR login:', error);
+            await connected;
+            console.log('[AuthStore] Mobile approval received!');
+
+            const pubkey = await remoteSigner.getPublicKey();
+            setSigner(remoteSigner);
+            const user = await toSessionUser(pubkey);
+            this.currentUser = user;
+            await this.saveSession(user, "nip46");
+            void syncQueuedEvents();
+
+            try {
+              const { boardStore } = await import('./kanbanStore.svelte.js');
+              boardStore.updateBoardAuthor?.();
+              await boardStore.onAuthChanged?.();
+              await boardStore.loadBoardsFromNostrForCurrentUser?.();
+              boardStore.subscribeToBoardUpdatesForCurrentUser?.();
+              console.log('[AuthStore] ✅ Boards synced from Nostr after NIP-46 QR login');
+            } catch (error) {
+              console.warn('[AuthStore] ⚠️ Failed to sync boards from Nostr after NIP-46 QR login:', error);
+            }
+
+            return user;
+          } finally {
+            if (this.qrAbort === abort) this.qrAbort = null;
+            this.isLoading = false;
           }
-          
-          this.isLoading = false;
-          return user;
         }
       };
     } catch (error) {
@@ -350,10 +357,6 @@ export class AuthStore {
       const { message = 'NIP-46 QR generation failed' } = error as Error;
       this.errorMessage = message;
       console.error('[AuthStore] QR generation error:', error);
-      console.error('[AuthStore] Error details:', {
-        message: (error as Error).message,
-        stack: (error as Error).stack
-      });
       toast.error(message);
       return Promise.reject(error);
     }
@@ -372,7 +375,9 @@ export class AuthStore {
   public async logout(): Promise<void> {
     this.currentUser = null;
     this.userProfileCache.clear(); // Clear profile cache to prevent data leaks
-    this.ndk.signer = undefined;
+    this.qrAbort?.abort();
+    const signer = currentSigner();
+    if (signer instanceof NostrConnectSigner) void signer.close();
     setSigner(null);
 
     this.sessionStore.set(null);
@@ -395,7 +400,7 @@ export class AuthStore {
    * Save Session (ohne Private Keys!)
    */
   private async saveSession(
-    user: NDKUser,
+    user: SessionUser,
     signerType: "nip07" | "nsec" | "nip46"
   ): Promise<void> {
     const session: UserSession = {
@@ -446,7 +451,6 @@ export class AuthStore {
             
             // Clear session completely - both in-memory and persisted storage
             this.currentUser = null;
-            this.ndk.signer = undefined;
             setSigner(null);
             this.userProfileCache.clear();
             this.sessionStore.set(null);
@@ -463,18 +467,17 @@ export class AuthStore {
         }
 
         // �🔑 KRITISCH: Signer rekonstruieren basierend auf signerType
-        let signer: any = null;
+        let signer: ExtensionSigner | PrivateKeySigner | null = null;
         
         if (stored.signerType === "nip07") {
           console.log("🔄 Rekonstruiere NIP-07 Signer nach Page Reload...");
           try {
-            signer = new NDKNip07Signer();
-            this.ndk.signer = signer;
-            setSigner(ndkSignerBridge(signer, this.ndk));
+            // Set before verifying (as before): an extension that injects window.nostr late still signs later
+            signer = new ExtensionSigner();
+            setSigner(signer);
             
             // Verify signer is accessible
-            const signerUser = await signer.user();
-            if (signerUser.pubkey !== stored.pubkey) {
+            if ((await signer.getPublicKey()) !== stored.pubkey) {
               throw new Error("NIP-07 pubkey mismatch - extension changed?");
             }
             console.log("✅ NIP-07 Signer successfully reconnected!");
@@ -495,14 +498,11 @@ export class AuthStore {
           
           if (savedNsec) {
             try {
-              signer = new NDKPrivateKeySigner(savedNsec);
-              this.ndk.signer = signer;
-              setSigner(ndkSignerBridge(signer, this.ndk));
-              
-              const signerUser = await signer.user();
-              if (signerUser.pubkey !== stored.pubkey) {
+              signer = PrivateKeySigner.fromKey(savedNsec);
+              if ((await signer.getPublicKey()) !== stored.pubkey) {
                 throw new Error(`nsec pubkey mismatch`);
               }
+              setSigner(signer);
               console.log(`✅ nsec Signer successfully reconnected!`);
               
 
@@ -530,23 +530,14 @@ export class AuthStore {
             pubkey: stored.pubkey,
             npub: stored.npub,
             profile: stored.profile
-          } as any;
+          };
           console.log(`✅ Demo-Session wiederhergestellt: ${stored.profile.name}`);
           return;
         }
 
-        // Für echte Nostr-Sessions: Versuch zu fetchen
-        const user = await this.ndk.fetchUser(stored.pubkey);
-        
-        if (!user) {
-          console.log("⚠️  Failed to fetch user from NDK - staying logged out");
-          this.sessionStore.set(null);
-          this.currentUser = null;
-          return;
-        }
-
-        user.profile = stored.profile;
-        this.currentUser = user;
+        // Für echte Nostr-Sessions: Profil aus der Session (kein Netzwerk nötig)
+        this.currentUser = { pubkey: stored.pubkey, npub: stored.npub, profile: stored.profile };
+        if (signer) void syncQueuedEvents();
 
         console.log(
           `🔄 Session restored for ${stored.profile.name || "Anonymous"}`
@@ -614,12 +605,12 @@ export class AuthStore {
 
     this.sessionStore.set(demoSession);
     
-    // Erstelle einfaches User-Mock für Demo (kompatibel mit NDKUser API)
+    // Demo-User ohne Signer
     this.currentUser = {
       pubkey: demoId,
       npub: demoSession.npub,
       profile: demoSession.profile
-    } as any;
+    };
 
     console.log(`✅ Demo-Session erstellt: ${demoId}`);
     console.log(`   User kann lokal Boards anlegen und bearbeiten`);
@@ -697,8 +688,13 @@ export class AuthStore {
 
       // Nur für echte Nostr-User publizieren (nicht für Demo)
       const session = this.getStoredSession();
-      if (session?.signerType !== "demo" && this.ndk.signer) {
-        await this.currentUser.publish();
+      if (session?.signerType !== "demo" && currentSigner()) {
+        await publish({
+          kind: 0,
+          content: JSON.stringify(this.currentUser.profile),
+          tags: [],
+          created_at: Math.floor(Date.now() / 1000),
+        });
       }
 
       const session2 = this.getStoredSession();
@@ -890,12 +886,8 @@ export class AuthStore {
       // Mark as "fetching" (null = fetching in progress)
       this.userProfileCache.set(pubkey, null);
       
-      // Fetch profile via NDK
-      const user = this.ndk.getUser({ pubkey });
-      await user.fetchProfile();
-      
       // Cache result (name or null if no profile)
-      const displayName = user.profile?.name || null;
+      const displayName = (await fetchProfile(pubkey))?.name || null;
       this.userProfileCache.set(pubkey, displayName);
       
       console.log(`📇 Cached profile for ${this.truncatePubkey(pubkey)}: ${displayName || 'no name'}`);
@@ -982,14 +974,10 @@ export class AuthStore {
     };
   }
 
-  public async fetchProfileFromPubkey(pubkey: string) {
-    try {
-      const user = await this.ndk.fetchUser(pubkey);
-      if (user) return user.fetchProfile();
-      console.warn(`⚠️ Profile not found for ${pubkey}:`);
-    } catch (error) {
-      console.warn(`⚠️ Failed to fetch profile for ${pubkey}:`, error);
-    }
+  public async fetchProfileFromPubkey(pubkey: string): Promise<NostrProfile | undefined> {
+    const profile = await fetchProfile(pubkey);
+    if (!profile) console.warn(`⚠️ Profile not found for ${pubkey}`);
+    return profile;
   }
 
 }
@@ -1001,12 +989,11 @@ export class AuthStore {
 class AuthStoreWrapper {
   private static instance: AuthStore | null = null;
   private static initialized = false;
-  private static lastNdk: NDK | null = null;
 
   static getInstance(): AuthStore {
     if (!this.instance) {
       throw new Error(
-        '❌ authStore not initialized! Call initializeAuth(ndk) from +layout.svelte first.'
+        '❌ authStore not initialized! Call initializeAuth() from +layout.svelte first.'
       );
     }
     return this.instance;
@@ -1020,13 +1007,10 @@ class AuthStoreWrapper {
     return this.instance;
   }
 
-  static initialize(ndk: NDK): AuthStore {
-    // 🔴 BUG FIX: Create new instance if NDK changed or instance doesn't exist
-    // This prevents stale user data from previous sessions when switching users
-    if (!this.instance || this.lastNdk !== ndk) {
-      console.log('🔄 Creating new AuthStore instance (NDK changed or not initialized)');
-      this.instance = new AuthStore(ndk);
-      this.lastNdk = ndk;
+  static initialize(): AuthStore {
+    if (!this.instance) {
+      console.log('🔄 Creating new AuthStore instance');
+      this.instance = new AuthStore();
     }
     this.initialized = true;
     return this.instance;
@@ -1042,7 +1026,6 @@ class AuthStoreWrapper {
    */
   static reset(): void {
     this.instance = null;
-    this.lastNdk = null;
     this.initialized = false;
     console.log('🔄 AuthStoreWrapper reset for fresh initialization');
   }
@@ -1187,10 +1170,10 @@ export const authStore = new AuthStoreProxy();
  * // In src/routes/+layout.svelte:
  * import { initializeAuth } from '$lib/stores/authStore.svelte.ts';
  * 
- * initializeAuth(ndk);  // ✅ Muss VOR Komponenten-Render aufgerufen werden!
+ * initializeAuth();  // ✅ Muss VOR Komponenten-Render aufgerufen werden!
  */
-export function initializeAuth(ndk: NDK): AuthStore {
-  return AuthStoreWrapper.initialize(ndk);
+export function initializeAuth(): AuthStore {
+  return AuthStoreWrapper.initialize();
 }
 
 

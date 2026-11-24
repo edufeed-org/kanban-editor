@@ -13,27 +13,20 @@ vi.mock('svelte-persisted-store', () => {
     };
 });
 
-// Mock NDK with user profile fetching
-const mockNdk = {
-    getUser: vi.fn((params: { pubkey: string }) => {
-        return {
-            pubkey: params.pubkey,
-            fetchProfile: vi.fn(async () => {
-                // Simulate different scenarios based on pubkey
-                if (params.pubkey === 'pubkey-with-name') {
-                    return { name: 'Alice' };
-                } else if (params.pubkey === 'pubkey-no-profile') {
-                    return {}; // No profile.name
-                } else if (params.pubkey === 'pubkey-error') {
-                    throw new Error('NDK fetch failed');
-                }
-                return { name: 'Bob' }; // Default
-            }),
-            profile: null // Will be set after fetchProfile()
-        };
-    }),
-    signer: undefined
+// Profiles come from kind 0 events via query()
+const kind0 = (pubkey: string, created_at: number, content: string) => ({
+    id: `${pubkey}-${created_at}`, pubkey, kind: 0, created_at, tags: [], content, sig: 'sig'
+});
+const queryImpl = async (filter: { authors: string[] }) => {
+    const pubkey = filter.authors[0];
+    if (pubkey === 'pubkey-with-name') return [kind0(pubkey, 1, JSON.stringify({ name: 'Alice' }))];
+    if (pubkey === 'pubkey-no-profile') return [];
+    if (pubkey === 'b'.repeat(64)) return [kind0(pubkey, 1, JSON.stringify({ about: 'no name' }))];
+    return [kind0(pubkey, 1, JSON.stringify({ name: 'Bob' }))];
 };
+const h = vi.hoisted(() => ({ query: vi.fn() }));
+vi.mock('$lib/nostr/pool', () => ({ query: h.query, publish: vi.fn(), pool: {}, defaultRelays: () => [] }));
+const mockQuery = h.query;
 
 // Import AuthStore implementation
 import { AuthStore } from '$lib/stores/authStore.svelte.js';
@@ -46,10 +39,9 @@ describe('AuthStore - Profile Cache System', () => {
         localStorage.clear();
         // @ts-ignore
         delete globalThis.nostr;
-        store = new AuthStore(mockNdk as any);
+        store = new AuthStore();
         
-        // Reset NDK mock call counts
-        mockNdk.getUser.mockClear();
+        mockQuery.mockReset().mockImplementation(queryImpl);
     });
 
     describe('truncatePubkey()', () => {
@@ -123,16 +115,16 @@ describe('AuthStore - Profile Cache System', () => {
         it('should trigger async fetchUserProfile() if pubkey not cached', () => {
             const uncachedPubkey = 'a'.repeat(64); // Long pubkey to ensure truncation
             
-            // Spy on NDK.getUser to verify it's called
-            const getUserSpy = vi.spyOn(mockNdk, 'getUser');
+            // Spy on query() to verify it's called
+            
             
             const result = store.getDisplayNameForPubkey(uncachedPubkey);
             
             // Should return truncated pubkey immediately (while fetching)
             expect(result).toBe('aaaaaaaa...aaaa');
             
-            // Should have triggered NDK.getUser
-            expect(getUserSpy).toHaveBeenCalledWith({ pubkey: uncachedPubkey });
+            // Should have triggered query()
+            expect(mockQuery).toHaveBeenCalledWith({ kinds: [0], authors: [uncachedPubkey] });
         });
 
         it('should return truncated pubkey while profile is being fetched', () => {
@@ -146,7 +138,7 @@ describe('AuthStore - Profile Cache System', () => {
     });
 
     describe('fetchUserProfile()', () => {
-        it('should fetch profile via NDK and cache the name', async () => {
+        it('should fetch profile via query() and cache the name', async () => {
             const pubkey = 'pubkey-with-name';
             
             // Trigger fetch
@@ -155,15 +147,15 @@ describe('AuthStore - Profile Cache System', () => {
             // Wait for async fetch
             await new Promise(resolve => setTimeout(resolve, 50));
             
-            // Verify NDK.getUser was called
-            expect(mockNdk.getUser).toHaveBeenCalledWith({ pubkey });
+            // Verify query() was called
+            expect(mockQuery).toHaveBeenCalledWith({ kinds: [0], authors: [pubkey] });
             
             // Call again - should NOT trigger new fetch (cache hit)
-            mockNdk.getUser.mockClear();
+            mockQuery.mockClear();
             store.getDisplayNameForPubkey(pubkey);
             
-            // Should NOT call NDK again (cached)
-            expect(mockNdk.getUser).not.toHaveBeenCalled();
+            // Should NOT query again (cached)
+            expect(mockQuery).not.toHaveBeenCalled();
         });
 
         it('should prevent duplicate fetches for same pubkey', async () => {
@@ -176,8 +168,8 @@ describe('AuthStore - Profile Cache System', () => {
             
             await new Promise(resolve => setTimeout(resolve, 50));
             
-            // Should only call NDK.getUser ONCE
-            expect(mockNdk.getUser).toHaveBeenCalledTimes(1);
+            // Should only call query() ONCE
+            expect(mockQuery).toHaveBeenCalledTimes(1);
         });
 
         it('should cache null if profile has no name', async () => {
@@ -188,32 +180,23 @@ describe('AuthStore - Profile Cache System', () => {
             
             await new Promise(resolve => setTimeout(resolve, 50));
             
-            // Should have called NDK
-            expect(mockNdk.getUser).toHaveBeenCalled();
+            // Should have queried
+            expect(mockQuery).toHaveBeenCalled();
             
             // Call again - should use cached null, not fetch again
-            mockNdk.getUser.mockClear();
+            mockQuery.mockClear();
             const result = store.getDisplayNameForPubkey(pubkey);
             
             // Should return truncated (cached null = no name available)
             expect(result).toBe('bbbbbbbb...bbbb');
-            expect(mockNdk.getUser).not.toHaveBeenCalled();
+            expect(mockQuery).not.toHaveBeenCalled();
         });
 
-        it('should handle NDK fetch errors gracefully', async () => {
+        it('should handle query errors gracefully', async () => {
             const pubkey = 'c'.repeat(64); // Long pubkey
             
-            // Mock NDK to simulate fetch error in fetchProfile()
-            const originalGetUser = mockNdk.getUser;
-            mockNdk.getUser = vi.fn((opts: { pubkey: string }) => {
-                const mockUser = {
-                    pubkey: opts.pubkey,
-                    fetchProfile: vi.fn(async () => {
-                        throw new Error('Network error');
-                    })
-                };
-                return mockUser;
-            });
+            // Malformed kind 0 content must not break the cache
+            mockQuery.mockResolvedValueOnce([kind0(pubkey, 1, '{not json')]);
             
             // Trigger fetch (will throw error in fetchProfile)
             store.getDisplayNameForPubkey(pubkey);
@@ -223,9 +206,6 @@ describe('AuthStore - Profile Cache System', () => {
             // Should still return truncated pubkey (error handled gracefully)
             const result = store.getDisplayNameForPubkey(pubkey);
             expect(result).toBe('cccccccc...cccc');
-            
-            // Restore original mock
-            mockNdk.getUser = originalGetUser;
         });
 
         it('should cache successful profile fetch and return name on next call', async () => {
@@ -242,8 +222,23 @@ describe('AuthStore - Profile Cache System', () => {
             // Should return name (cached)
             // Note: Actual behavior depends on reactive cache update
             // In real app, component would re-render when cache updates
-            expect(mockNdk.getUser).toHaveBeenCalledTimes(1); // Only fetched once
+            expect(mockQuery).toHaveBeenCalledTimes(1); // Only fetched once
         });
+    });
+
+    it('profile is newest kind 0 and cached', async () => {
+        const pubkey = 'e'.repeat(64);
+        mockQuery.mockResolvedValueOnce([
+            kind0(pubkey, 5, JSON.stringify({ name: 'Newest' })),
+            kind0(pubkey, 1, JSON.stringify({ name: 'Oldest' }))
+        ]);
+
+        store.getDisplayNameForPubkey(pubkey);
+        await new Promise(resolve => setTimeout(resolve, 10));
+
+        expect(store.getDisplayNameForPubkey(pubkey)).toBe('Newest');
+        expect(mockQuery).toHaveBeenCalledTimes(1);
+        expect(await store.fetchProfileFromPubkey('pubkey-with-name')).toEqual({ name: 'Alice' });
     });
 
     describe('Profile Cache - Integration', () => {
@@ -260,14 +255,14 @@ describe('AuthStore - Profile Cache System', () => {
             await new Promise(resolve => setTimeout(resolve, 100));
             
             // Should have fetched all three
-            expect(mockNdk.getUser).toHaveBeenCalledTimes(3);
+            expect(mockQuery).toHaveBeenCalledTimes(3);
             
             // Call again - should use cache
-            mockNdk.getUser.mockClear();
+            mockQuery.mockClear();
             pubkeys.forEach(pk => store.getDisplayNameForPubkey(pk));
             
             // Should NOT fetch again (all cached)
-            expect(mockNdk.getUser).not.toHaveBeenCalled();
+            expect(mockQuery).not.toHaveBeenCalled();
         });
 
         it('should work correctly in CardDetailsDialog scenario', () => {

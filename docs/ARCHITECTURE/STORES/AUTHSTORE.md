@@ -1,9 +1,9 @@
 # AuthStore Dokumentation
 
 **Datei:** `src/lib/stores/authStore.svelte.ts`  
-**Technologie:** Svelte 5 Runes (Klassen-basierter Store) + NDK  
+**Technologie:** Svelte 5 Runes (Klassen-basierter Store) + applesauce-signers  
 **Pattern:** Manuelles `localStorage` (siehe `STORE-PATTERNS.md`)  
-**Zweck:** Benutzerauthentifizierung mit Nostr (NIP-07, nsec, Demo-Mode)
+**Zweck:** Benutzerauthentifizierung mit Nostr (NIP-07, nsec, NIP-46, Demo-Mode)
 
 ---
 
@@ -23,10 +23,10 @@
 
 ## Architektur & Pattern
 
-Der `AuthStore` verwaltet die **Benutzerauthentifizierung** und die **Session** in einer Svelte 5 Klassen-basierten Store. Er folgt dem **manuellen `localStorage` Pattern**, da er eine asynchrone Initialisierung (NDK, `fetchProfile`) und die Verwaltung einer einzelnen, aber komplexen Session-Objekts benötigt.
+Der `AuthStore` verwaltet die **Benutzerauthentifizierung** und die **Session** in einer Svelte 5 Klassen-basierten Store. Er folgt dem **manuellen `localStorage` Pattern**, da er eine asynchrone Initialisierung (Profil per `query`) und die Verwaltung einer einzelnen, aber komplexen Session-Objekts benötigt.
 
 **Warum nicht `persisted()`?**
-- **Async-Initialisierung:** Der `AuthStore` muss auf die NDK-Initialisierung und das Laden von Konfigurationen warten.
+- **Async-Initialisierung:** Der `AuthStore` muss auf das Laden von Konfigurationen warten.
 - **Komplexe Logik:** Session-Wiederherstellung, Expiration-Checks und Signer-Management erfordern manuelle Kontrolle.
 
 ```mermaid
@@ -55,37 +55,37 @@ graph TD
     D -- liest --> E
     D -- schreibt --> A
     Login-Methoden -- interagiert mit --> F
-    NDK -- interagiert mit --> G
+    Login-Methoden -- setSigner / query --> G
 ```
 
 ### Kern-Implementierung (`authStore.svelte.ts`)
 
 ```typescript
-// src/lib/stores/authStore.svelte.ts
-import type NDK from '@nostr-dev-kit/ndk';
-import { NDKNip07Signer, NDKPrivateKeySigner, type NDKUser } from '@nostr-dev-kit/ndk';
+import { ExtensionSigner, NostrConnectSigner, PrivateKeySigner } from 'applesauce-signers';
+import { currentSigner, setSigner } from '$lib/nostr/signer.svelte';
+import { defaultRelays, pool, publish, query } from '$lib/nostr/pool';
 
-const AUTH_SESSION_KEY = 'kanban-auth-session';
+/** Rueckgabe aller Login-Methoden und Typ von currentUser */
+export interface SessionUser {
+    pubkey: string;          // hex
+    npub: string;
+    profile?: NostrProfile;  // geparstes neuestes Kind 0
+}
 
 export class AuthStore {
-    // 1. Reaktiver State mit Svelte 5 Runes
-    public currentUser = $state<NDKUser | null>(null);
-    public isLoading = $state<boolean>(true);
+    public currentUser = $state<SessionUser | null>(null);
+    public isAuthenticated = $derived(!!this.currentUser);
+    public isLoading = $state(false);
     public errorMessage = $state<string | null>(null);
-
-    // 2. Abgeleiteter reaktiver State
-    public isAuthenticated = $derived(this.currentUser !== null);
-
-    private ndk: NDK;
-
-    constructor(ndkInstance: NDK) {
-        this.ndk = ndkInstance;
-        this.restoreSession(); // Session beim Start wiederherstellen
-    }
-    
     // ... Login-Methoden, etc.
 }
 ```
+
+**Signer:** Jeder Login setzt den applesauce-Signer direkt per `setSigner(signer)` (`src/lib/nostr/signer.svelte.ts`); `logout()` setzt `setSigner(null)`. Alles Signieren (`publish`, NIP-42 AUTH) liest `currentSigner()`. Kein NDK-Signer mehr.
+
+**Profil:** neuestes Kind 0 per `query({ kinds: [0], authors: [pubkey] })` + `JSON.parse(content)`; kaputtes JSON ergibt kein Profil (kein Fehler).
+
+**Offline-Queue:** Nach jedem erfolgreichen Login/Restore mit Signer ruft der AuthStore `getSyncManager().syncQueue()` auf (Fehler werden nur geloggt), statt auf den periodischen Sync zu warten.
 
 ---
 
@@ -94,33 +94,15 @@ export class AuthStore {
 ### Flow 1: NIP-07 Browser Extension Login (Production)
 
 ```typescript
-/**
- * NIP-07: Sichere Login via Browser Extension
- * Nutzt window.nostr API (Alby, nos2x, etc.)
- */
-public async loginWithNip07(): Promise<NDKUser> {
-    this.isLoading = true;
-    
-    // 1. Extension Check
-    if (!window.nostr) {
-        throw new Error('Nostr extension not found. Install Alby or nos2x.');
-    }
-    
-    // 2. Signer initialisieren
-    const signer = new NDKNip07Signer();
-    this.ndk.signer = signer;
-    
-    // 3. User laden
-    const user = await signer.user();
+public async loginWithNip07(): Promise<SessionUser> {
+    if (!window.nostr) { toast.error('Nostr-Browser-Extension nicht gefunden.'); return Promise.reject(...); }
+    const signer = new ExtensionSigner();
+    const user = await toSessionUser(await signer.getPublicKey()); // pubkey + npub + Kind 0
+    setSigner(signer);
     this.currentUser = user;
-    
-    // 4. Profil laden
-    this.currentUser.profile = await user.fetchProfile() || undefined;
-    
-    // 5. Session speichern (ohne Private Key!)
     await this.saveSession(user, 'nip07');
-    
-    this.isLoading = false;
+    void syncQueuedEvents();
+    // danach: boardStore.onAuthChanged / loadBoardsFromNostrForCurrentUser / subscribe...
     return user;
 }
 ```
@@ -128,11 +110,11 @@ public async loginWithNip07(): Promise<NDKUser> {
 **Sequenzdiagramm:**
 
 ```
-User → Browser Extension (Alby) → AuthStore → NDK → Nostr Relays
+User → Browser Extension (Alby) → AuthStore → query() → Nostr Relays
   1. Klick "Login"
   2. Extension popup: Pubkey freigeben?
   3. Extension gibt Pubkey zurück
-  4. NDK lädt Profil von Relays
+  4. Profil (Kind 0) wird von den Default-Relays geladen
   5. Session wird gespeichert (nur pubkey!)
 ```
 
@@ -141,33 +123,15 @@ User → Browser Extension (Alby) → AuthStore → NDK → Nostr Relays
 ### Flow 2: nsec Private Key Login (Development ONLY!)
 
 ```typescript
-/**
- * ⚠️ DEVELOPMENT ONLY!
- * Nimmt nsec1... String und erstellt lokalen Signer
- */
-public async loginWithNsec(nsec: string): Promise<NDKUser> {
-    // TODO: Check if in development environment
-    
-    this.isLoading = true;
-    
-    // 1. nsec Format validieren
-    if (!nsec.startsWith('nsec1') || nsec.length !== 63) {
-        throw new Error('Invalid nsec format');
-    }
-    
-    // 2. Privat-Signer erstellen
-    const signer = new NDKPrivateKeySigner(nsec);
-    this.ndk.signer = signer;
-    
-    // 3. User laden
-    const user = await signer.user();
-    await user.fetchProfile();
+public async loginWithNsec(nsec: string): Promise<SessionUser> {
+    if (!nsec.startsWith('nsec1') || nsec.length !== 63) { /* toast + reject */ }
+    const signer = PrivateKeySigner.fromKey(nsec);
+    const user = await toSessionUser(await signer.getPublicKey());
+    setSigner(signer);
     this.currentUser = user;
-    
-    // 4. Session speichern (ohne nsec!)
-    await this.saveSession(user, 'nsec');
-    
-    this.isLoading = false;
+    await this.saveSession(user, 'nsec');               // ohne nsec!
+    sessionStorage.setItem('nostr-nsec-temp', nsec);    // nur sessionStorage, fuer Reload
+    void syncQueuedEvents();
     return user;
 }
 ```
@@ -178,6 +142,27 @@ public async loginWithNsec(nsec: string): Promise<NDKUser> {
 - ✅ Nur für lokale Development/Testing
 
 **REGEL 2:** nsec-Login MUSS deaktiviert werden in Production-Build!
+
+### Flow 2b: NIP-46 Remote Signer (Bunker / QR)
+
+```typescript
+// bunker://-URI (Eingabe)
+const signer = await NostrConnectSigner.fromBunkerURI(uri, {
+    pool, permissions: NIP46_PERMISSIONS, onAuth: async (url) => { window.open(url, 'auth', ...) }
+});
+setSigner(signer);
+
+// QR / nostrconnect:// (Amber etc.)
+const signer = new NostrConnectSigner({ relays: defaultRelays().filter(wss), pool });
+const url = signer.getNostrConnectURI({ name: 'Kanban Board', url: location.origin, permissions: NIP46_PERMISSIONS });
+const connected = signer.waitForSigner(abort.signal); // lauscht sofort
+// waitForApproval(): await connected → setSigner(signer) → Session 'nip46'
+```
+
+- `NIP46_PERMISSIONS` = `sign_event:<kind>` fuer alle Kinds, die die App signiert (0, 1, 5, 20000, 20001, 22242, 30023, 30142, 30222, 30301, 30302, 30303).
+- NIP-46-Relays (aus der Bunker-URI bzw. die `wss://`-Default-Relays beim QR) laufen ueber den gemeinsamen `pool`; Relays aus der Bunker-URI sind keine Default-Relays und bekommen daher kein NIP-42 AUTH.
+- Ein neuer QR-Code bricht das Warten auf den vorherigen ab; `logout()` bricht ebenfalls ab und schliesst einen aktiven `NostrConnectSigner`.
+- NIP-46-Sessions werden beim Reload **nicht** wiederhergestellt (kein Signer nach Reload, wie bisher).
 
 ### Flow 3: Demo-Modus (Offline Identity)
 
@@ -254,7 +239,7 @@ export interface UserSession {
 
 ```typescript
 private async saveSession(
-    user: NDKUser,
+    user: SessionUser,
     signerType: 'nip07' | 'nsec' | 'nip46'
 ): Promise<void> {
     const session: UserSession = {
@@ -279,58 +264,16 @@ private async saveSession(
 
 **REGEL 5:** Session Expiration ist **7 Tage** für echte Nostr-Sessions, **30 Tage** für Demo.
 
-### Session wiederherstellen (Manuelles localStorage)
+### Session wiederherstellen
 
-```typescript
-private async restoreSession(): Promise<void> {
-    const storedJson = localStorage.getItem(AUTH_SESSION_KEY);
-    if (!storedJson) {
-        this.isLoading = false;
-        console.log('👤 Keine Session gefunden.');
-        return;
-    }
+`restoreSession()` (aufgerufen aus `+layout.svelte`):
 
-    const stored: UserSession = JSON.parse(storedJson);
-    
-    // Expiration Check
-    if (Date.now() > stored.expires) {
-        localStorage.removeItem(AUTH_SESSION_KEY);
-        this.currentUser = null;
-        this.isLoading = false;
-        console.log('⏰ Session expired');
-        return;
-    }
-    
-    // Demo-Session: Direkt aktivieren
-    if (stored.signerType === 'demo') {
-        this.currentUser = { ...stored } as any; // Type assertion for simplicity
-        this.isLoading = false;
-        console.log('✅ Demo-Session wiederhergestellt');
-        return;
-    }
-    
-    // Nostr-Session: User von NDK laden
-    try {
-        const user = await this.ndk.fetchUser({ pubkey: stored.pubkey });
-        if (user) {
-            user.profile = stored.profile;
-            this.currentUser = user;
-            
-            // Signer wiederherstellen (nur NIP-07)
-            if (stored.signerType === 'nip07' && window.nostr) {
-                this.ndk.signer = new NDKNip07Signer();
-            }
-            console.log('🔄 Nostr-Session wiederhergestellt');
-        }
-    } catch (error) {
-        console.error("Fehler bei der Wiederherstellung der Nostr-Session:", error);
-        this.currentUser = null;
-        localStorage.removeItem(AUTH_SESSION_KEY);
-    } finally {
-        this.isLoading = false;
-    }
-}
-```
+1. Abgelaufen → Session loeschen, ausgeloggt.
+2. `nsec`-Session ohne `nostr-nsec-temp` in sessionStorage → komplett ausloggen (auch der Konstruktor prueft das vorab).
+3. `nip07`: `new ExtensionSigner()` wird sofort gesetzt (eine spaet injizierte Extension signiert spaeter trotzdem); Pubkey-Abgleich mit der Session, bei Erfolg Queue-Sync.
+4. `nsec`: `PrivateKeySigner.fromKey(savedNsec)`, Pubkey-Abgleich, erst dann `setSigner`, Queue-Sync.
+5. `demo` / `nip46`: kein Signer; `currentUser = { pubkey, npub, profile }` aus der gespeicherten Session (kein Netzwerk).
+6. Danach Boards laden (`boardStore.onAuthChanged`, `loadBoardsFromNostrForCurrentUser`, Subscriptions).
 
 **REGEL 6:** Beim App-Start wird **automatisch** die letzte Session wiederhergestellt.
 
@@ -341,11 +284,13 @@ public async logout(): Promise<void> {
     // 1. User löschen ($state wird reaktiv)
     this.currentUser = null;
     
-    // 2. Signer entfernen
-    this.ndk.signer = undefined;
+    // 2. Signer entfernen (laufendes QR-Warten abbrechen, NIP-46 schliessen)
+    this.qrAbort?.abort();
+    setSigner(null);
     
-    // 3. Session aus localStorage löschen
-    localStorage.removeItem(AUTH_SESSION_KEY);
+    // 3. Session + nsec löschen
+    this.sessionStore.set(null);
+    sessionStorage.removeItem('nostr-nsec-temp');
     
     console.log('🚪 User logged out');
 }
@@ -427,8 +372,8 @@ public async updateProfile(profileData: {
     
     // 2. Nur für echte Nostr-User publizieren
     const session = this.getStoredSession();
-    if (session?.signerType !== 'demo' && this.ndk.signer) {
-        await this.currentUser.publish();  // ← Kind 0 Event
+    if (session?.signerType !== 'demo' && currentSigner()) {
+        await publish({ kind: 0, content: JSON.stringify(this.currentUser.profile), tags: [], created_at: now }); // ← Kind 0
     }
     
     // 3. Session aktualisieren
@@ -719,7 +664,7 @@ const board = new Board({
 ```typescript
 class AuthStore {
     // Reaktive States
-    public currentUser: NDKUser | null
+    public currentUser: SessionUser | null
     public isAuthenticated: boolean  // $derived
     public isLoading: boolean
     public errorMessage: string | null
@@ -730,16 +675,17 @@ class AuthStore {
 
 ```typescript
 // Production
-loginWithNip07(): Promise<NDKUser>
+loginWithNip07(): Promise<SessionUser>
 
 // Development ONLY
-loginWithNsec(nsec: string): Promise<NDKUser>
+loginWithNsec(nsec: string): Promise<SessionUser>
 
 // Demo-Modus
 createDemoSession(): void
 
-// Future
-loginWithNip46(connectionString: string): Promise<NDKUser>
+// NIP-46
+loginWithNip46(connectionString: string): Promise<SessionUser>   // bunker://
+generateNip46QRCode(): Promise<{ url: string; waitForApproval: () => Promise<SessionUser> }>
 ```
 
 ### User-Info Getter
@@ -856,7 +802,7 @@ getUserName(): string | null
 getStatus(): {
     isAuthenticated: boolean
     isLoading: boolean
-    user: NDKUser | null
+    user: SessionUser | null
     error: string | null
 }
 
@@ -903,7 +849,7 @@ const session = {
 
 ```typescript
 // ✅ RICHTIG: Environment-Check
-public async loginWithNsec(nsec: string): Promise<NDKUser> {
+public async loginWithNsec(nsec: string): Promise<SessionUser> {
     if (import.meta.env.PROD) {
         throw new Error('nsec login is disabled in production');
     }
@@ -953,27 +899,20 @@ function sanitizeImageUrl(url: string): string {
 ### Initialisierung in +layout.svelte
 
 ```typescript
-import NDK from '@nostr-dev-kit/ndk';
 import { initializeAuth } from '$lib/stores/authStore.svelte';
-import { settingsStore } from '$lib/stores/settingsStore.svelte';
+import { setDefaultRelays } from '$lib/nostr/pool';
 
-// 1. Config laden (BEVOR AuthStore!)
-await settingsStore.loadAndCacheConfig();
+// 1. Default-Relays setzen (Profile, NIP-42 AUTH, QR-Relays)
+setDefaultRelays(allRelays);
 
-// 2. NDK initialisieren
-const ndk = new NDK({
-    explicitRelayUrls: settingsStore.settings.relaysPublic
-});
-await ndk.connect();
+// 2. AuthStore initialisieren (kein ndk-Parameter mehr)
+const authStore = initializeAuth();
 
-// 3. AuthStore initialisieren
-const authStore = initializeAuth(ndk);
-
-// 4. Session wird automatisch wiederhergestellt
-// (via restoreSessionOrCreateDemo im Constructor)
+// 3. Session wiederherstellen
+await authStore.restoreSession();
 ```
 
-**REGEL 14:** Reihenfolge ist **kritisch**: Config → NDK → AuthStore!
+**REGEL 14:** Reihenfolge ist **kritisch**: Config → Default-Relays → AuthStore!
 
 ### Verwendung in Komponenten
 
@@ -1025,7 +964,7 @@ public addCard(columnId: string, props: CardProps) {
 
 - **[AUTH-UI-COMPONENTS.md](../AUTH-UI-COMPONENTS.md)** — UI-Komponenten (LoginSheet, UserHeader, ProfileEditor)
 - **[REACTIVITY.md](../REACTIVITY.md)** — Svelte 5 Runes Pattern
-- **[NDK.md](../NDK.md)** — NDK Integration Details
+- **[NOSTR-APPLESAUCE.md](../NOSTR-APPLESAUCE.md)** — Signer, Pool, query/publish
 - **[UX-RULES.md](../UX-RULES.md)** — shadcn-svelte Guidelines
 
 ---
@@ -1039,6 +978,6 @@ public addCard(columnId: string, props: CardProps) {
 | **REGEL 4** | Sessions ohne Private Keys speichern | 🔴 CRITICAL |
 | **REGEL 12** | Auto-Logout bei Expiration | 🟠 HIGH |
 | **REGEL 13** | User-Input validieren (Profile URLs) | 🟠 HIGH |
-| **REGEL 14** | Initialisierung: Config → NDK → AuthStore | 🔴 CRITICAL |
+| **REGEL 14** | Initialisierung: Config → Default-Relays → AuthStore | 🔴 CRITICAL |
 
 **Ohne diese Regeln: Account-Diebstahl & Security-Breaches! ⚠️**

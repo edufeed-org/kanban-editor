@@ -1,27 +1,51 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { writable } from 'svelte/store';
 
 
 // Mock persisted store to use a plain svelte writable so AuthStore can use get()/set()
-vi.mock('svelte-persisted-store', () => {
+const persistedStores = vi.hoisted(() => new Map<string, any>());
+vi.mock('svelte-persisted-store', async () => {
+	const { writable } = await import('svelte/store');
 	return {
+		// shared per key, like localStorage, so a second AuthStore sees the saved session
 		persisted: (key: string, initial: any) => {
-			const store = writable(initial);
-			return store;
+			if (!persistedStores.has(key)) persistedStores.set(key, writable(initial));
+			return persistedStores.get(key);
 		}
 	};
 });
 
-// Provide a minimal mock NDK instance used by the AuthStore constructor
-const mockNdk = {
-	fetchUser: vi.fn(async (pubkey: string) => {
-		return { pubkey, npub: `npub-${pubkey}`, profile: { name: 'Fetched User' } };
-	}),
-	signer: undefined
-};
+const h = vi.hoisted(() => ({
+	query: vi.fn(async (): Promise<any[]> => []),
+	publish: vi.fn(async () => ({})),
+	syncQueue: vi.fn(async () => {}),
+	pool: { subscription: vi.fn(), publish: vi.fn() }
+}));
+vi.mock('$lib/nostr/pool', () => ({
+	pool: h.pool,
+	query: h.query,
+	publish: h.publish,
+	defaultRelays: () => ['wss://relay.one', 'ws://localhost:7777', 'wss://relay.two']
+}));
+vi.mock('$lib/stores/syncManager.svelte.js', () => ({
+	getSyncManager: () => ({ syncQueue: h.syncQueue })
+}));
+vi.mock('$lib/stores/kanbanStore.svelte.js', () => ({ boardStore: {} }));
 
-// Now import the AuthStore implementation
+import { NEVER } from 'rxjs';
+import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools';
+import { NostrConnectSigner, Helpers } from 'applesauce-signers';
+import { currentSigner, setSigner } from '$lib/nostr/signer.svelte';
 import { AuthStore } from '$lib/stores/authStore.svelte.js';
+
+const kind0 = (pubkey: string, created_at: number, profile: object) => ({
+	id: `id-${created_at}`,
+	pubkey,
+	kind: 0,
+	created_at,
+	tags: [],
+	content: JSON.stringify(profile),
+	sig: 'sig'
+});
 
 describe('AuthStore (unit)', () => {
 	let store: any;
@@ -33,7 +57,17 @@ describe('AuthStore (unit)', () => {
 		// ensure window.nostr removed by default
 		// @ts-ignore
 		delete globalThis.nostr;
-		store = new AuthStore(mockNdk as any);
+		vi.restoreAllMocks();
+		persistedStores.clear();
+		store = new AuthStore();
+		sessionStorage.clear();
+		setSigner(null);
+		h.query.mockReset().mockResolvedValue([]);
+		h.publish.mockClear();
+		h.syncQueue.mockClear();
+		h.pool.subscription.mockReset().mockReturnValue(NEVER);
+		h.pool.publish.mockReset().mockResolvedValue([]);
+
 	});
 
 	it('createDemoSession sets currentUser and session', () => {
@@ -65,24 +99,129 @@ describe('AuthStore (unit)', () => {
 		await expect(store.loginWithNip46('anything')).rejects.toThrow();
 	});
 
-	it.skip('loginWithNsec accepts valid nsec and sets currentUser', async () => {
-		// create a valid nsec of length 63 starting with nsec1
-		const nsec = 'nsec1' + 'a'.repeat(58);
+	it('loginWithNsec sets a PrivateKeySigner, keeps the nsec in sessionStorage only and syncs the queue', async () => {
+		const sk = generateSecretKey();
+		const pk = getPublicKey(sk);
+		const nsec = nip19.nsecEncode(sk);
+		h.query.mockResolvedValue([kind0(pk, 1, { name: 'Nsec User' })]);
+
 		const result = await store.loginWithNsec(nsec);
-		expect(result).toBeTruthy();
-		expect(store.currentUser).toBeTruthy();
-		expect(store.getPubkey()).toBeDefined();
+
+		expect(result).toEqual({ pubkey: pk, npub: nip19.npubEncode(pk), profile: { name: 'Nsec User' } });
+		expect(await currentSigner()!.getPublicKey()).toBe(pk);
+		expect(sessionStorage.getItem('nostr-nsec-temp')).toBe(nsec);
+		expect(JSON.stringify({ ...localStorage })).not.toContain(nsec);
+		expect(store.getUserName()).toBe('Nsec User');
+		expect(h.syncQueue).toHaveBeenCalledTimes(1);
 	});
 
-	it.skip('loginWithNip07 requires window.nostr and sets currentUser', async () => {
-		// provide window.nostr
+	it('loginWithNip07 uses the extension signer and sets currentUser', async () => {
+		const pk = getPublicKey(generateSecretKey());
 		// @ts-ignore
-		globalThis.nostr = {};
+		window.nostr = { getPublicKey: async () => pk, signEvent: vi.fn() };
+		h.query.mockResolvedValue([kind0(pk, 1, { name: 'Nip07 User' })]);
 
 		const result = await store.loginWithNip07();
-		expect(result).toBeTruthy();
-		expect(store.currentUser).toBeTruthy();
+
+		expect(result.pubkey).toBe(pk);
+		expect(await currentSigner()!.getPublicKey()).toBe(pk);
 		expect(store.getUserName()).toBe('Nip07 User');
+		expect(h.syncQueue).toHaveBeenCalledTimes(1);
+		// @ts-ignore
+		delete window.nostr;
+	});
+
+	it('login still succeeds when the SyncManager is not initialised', async () => {
+		h.syncQueue.mockImplementationOnce(() => {
+			throw new Error('SyncManager not initialized!');
+		});
+		const result = await store.loginWithNsec(nip19.nsecEncode(generateSecretKey()));
+		expect(result.pubkey).toBeTruthy();
+	});
+
+	it('restoreSession nsec from sessionStorage sets signer', async () => {
+		const sk = generateSecretKey();
+		const pk = getPublicKey(sk);
+		await store.loginWithNsec(nip19.nsecEncode(sk));
+		setSigner(null);
+		h.syncQueue.mockClear();
+
+		const restored = new AuthStore();
+		await restored.restoreSession();
+
+		expect(await currentSigner()!.getPublicKey()).toBe(pk);
+		expect(restored.getPubkey()).toBe(pk);
+		expect(h.syncQueue).toHaveBeenCalledTimes(1);
+	});
+
+	it('restoreSession drops an nsec session whose nsec is gone from sessionStorage', async () => {
+		await store.loginWithNsec(nip19.nsecEncode(generateSecretKey()));
+		sessionStorage.clear();
+		setSigner(null);
+
+		const restored = new AuthStore();
+		await restored.restoreSession();
+
+		expect(restored.currentUser).toBeNull();
+		expect(currentSigner()).toBeNull();
+	});
+
+	it('logout clears the signer and the nsec', async () => {
+		await store.loginWithNsec(nip19.nsecEncode(generateSecretKey()));
+		await store.logout();
+		expect(currentSigner()).toBeNull();
+		expect(sessionStorage.getItem('nostr-nsec-temp')).toBeNull();
+	});
+
+	it('bunker login uses NostrConnectSigner.fromBunkerURI with pool', async () => {
+		const pk = getPublicKey(generateSecretKey());
+		const fake = { getPublicKey: vi.fn(async () => pk), signEvent: vi.fn() };
+		const spy = vi.spyOn(NostrConnectSigner, 'fromBunkerURI').mockResolvedValue(fake as any);
+		const uri = `bunker://${pk}?relay=wss://bunker.example&secret=s3`;
+
+		const result = await store.loginWithNip46(uri);
+
+		expect(spy).toHaveBeenCalledWith(uri, expect.objectContaining({ pool: h.pool }));
+		expect(await currentSigner()!.getPublicKey()).toBe(pk);
+		expect(result.pubkey).toBe(pk);
+		expect(store.getSessionInfo().session.signerType).toBe('nip46');
+		expect(h.syncQueue).toHaveBeenCalledTimes(1);
+	});
+
+	it('nostrconnect URI carries client pubkey, relays and metadata', async () => {
+		const { url } = await store.generateNip46QRCode();
+		const parsed = Helpers.parseNostrConnectURI(url);
+
+		expect(parsed.client).toMatch(/^[0-9a-f]{64}$/);
+		expect(parsed.relays).toEqual(['wss://relay.one', 'wss://relay.two']);
+		expect(parsed.metadata?.name).toBe('Kanban Board');
+		expect(parsed.metadata?.url).toBe(window.location.origin);
+		expect(parsed.metadata?.permissions).toContain('sign_event:30302');
+		// the signer listens on the NIP-46 relays through the shared pool
+		expect(h.pool.subscription).toHaveBeenCalledWith(['wss://relay.one', 'wss://relay.two'], expect.anything());
+		expect(currentSigner()).toBeNull();
+	});
+
+	it('nostrconnect approval sets the signer and the session', async () => {
+		const pk = getPublicKey(generateSecretKey());
+		vi.spyOn(NostrConnectSigner.prototype, 'waitForSigner').mockResolvedValue();
+		vi.spyOn(NostrConnectSigner.prototype, 'getPublicKey').mockResolvedValue(pk);
+
+		const { waitForApproval } = await store.generateNip46QRCode();
+		const user = await waitForApproval();
+
+		expect(user.pubkey).toBe(pk);
+		expect(currentSigner()).toBeInstanceOf(NostrConnectSigner);
+		expect(store.getSessionInfo().session.signerType).toBe('nip46');
+		expect(h.syncQueue).toHaveBeenCalledTimes(1);
+	});
+
+	it('updateProfile publishes kind 0 for a signed-in user', async () => {
+		await store.loginWithNsec(nip19.nsecEncode(generateSecretKey()));
+		await store.updateProfile({ name: 'Renamed' });
+		expect(h.publish).toHaveBeenCalledWith(
+			expect.objectContaining({ kind: 0, tags: [], content: JSON.stringify({ name: 'Renamed' }) })
+		);
 	});
 
 	it('isDemoSessionAllowed respects config in localStorage', () => {

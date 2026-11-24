@@ -9,7 +9,6 @@
 | `store.ts` | `eventStore` (applesauce `EventStore`): prueft Signaturen (`verifyEvent`), dedupliziert, behaelt nur die neueste Version ersetzbarer Events, wendet NIP-09 an. |
 | `signer.svelte.ts` | `currentSigner()` / `setSigner()` (reaktiver `$state`) und `sign(template)`; wirft `Nicht angemeldet` ohne Signer. |
 | `pool.ts` | `pool` (`RelayPool`), `defaultRelays()` / `setDefaultRelays()`, `authOpts()`, `query()`, `publish()`. |
-| `ndkSignerBridge.ts` | **Temporaer**: spiegelt einen NDK-Signer als `ISigner`; `authStore` ruft `setSigner(ndkSignerBridge(...))` bei jedem Login, `setSigner(null)` beim Logout. Entfaellt mit NDK. |
 
 ## Regel: `authOpts()`
 
@@ -47,3 +46,11 @@ AUTH bekommen nur konfigurierte Relays (`defaultRelays()`, URL-normalisiert); je
 - Praesenz (Kind 20000) und Soft-Locks (Kind 20001) abonnieren ueber `liveEvents` und publizieren ueber `publish()`; `stopTracking()` bzw. `SoftLockManager.destroy()` beenden die Subscription. Profilnamen: neuestes Kind 0 per `query`.
 - `RelayStatusInfo` listet `defaultRelays()`; Verbindungsstatus aus `pool.status$`, Fehler nur aus `relay.error$`. Ein Relay ohne Socket ist inaktiv (OK). "Reconnect" sendet je nicht verbundenem Relay `query({kinds:[0], limit:1}, {relays:[url]})`, da der Pool lazy verbindet.
 - Relay-Hinweise aus Links (`/cardsboard/[naddr]`) gehen nur per `hintRelays(hints)` in die jeweilige Abfrage, nie in die Standard-Relays (kein NIP-42 AUTH an Hint-Relays).
+
+## AuthStore (Signer)
+
+- Logins setzen applesauce-Signer direkt per `setSigner(...)`: NIP-07 `ExtensionSigner`, nsec `PrivateKeySigner.fromKey(nsec)` (nsec nur in sessionStorage `nostr-nsec-temp`), Bunker `NostrConnectSigner.fromBunkerURI(uri, { pool, permissions })`, QR `new NostrConnectSigner({ relays, pool })` + `getNostrConnectURI({ name, url, permissions })` + `waitForSigner(signal)`. `logout()` setzt `setSigner(null)`.
+- NIP-46-Relays (Bunker-URI) sind keine Default-Relays, bekommen also kein AUTH. NIP-46 wird beim Reload weiterhin nicht wiederhergestellt.
+- Profile: neuestes Kind 0 per `query` + `JSON.parse`; Profil-Edit per `publish({ kind: 0, ... })`. Login-Methoden liefern `SessionUser` `{ pubkey, npub, profile? }` statt `NDKUser`.
+- Nach Login/Restore mit Signer: `getSyncManager().syncQueue()` (Offline-Queue sofort senden).
+- `initializeAuth()` hat keinen `ndk`-Parameter mehr; `ndkSignerBridge.ts` ist entfernt. Details: `docs/ARCHITECTURE/STORES/AUTHSTORE.md`.

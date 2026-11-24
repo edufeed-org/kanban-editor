@@ -55,7 +55,7 @@
   // 🔧 SINGLETON: Nutze module-level Cache (überlebt Re-Renders)
   setDefaultRelays(allRelays);
   const ndk = getOrCreateNdk(allRelays);
-  const authStore = initializeAuth(ndk);
+  const authStore = initializeAuth();
 
   onMount(async () => {
     // Apply theme (system/light/dark) on initial load
