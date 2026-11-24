@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { BoardStore } from './kanbanStore.svelte';
-import { tombstoneBoard } from './boardstore/deletedBoards';
+import { tombstoneBoard, isBoardTombstoned } from './boardstore/deletedBoards';
+import { query } from '$lib/nostr/pool';
+
+vi.mock('$lib/nostr/pool', async (orig) => ({ ...(await orig<any>()), query: vi.fn(async () => []) }));
 
 describe('BoardStore.upsertBoardFromNostr() tombstone guard', () => {
 	let store: BoardStore;
@@ -34,5 +37,34 @@ describe('BoardStore.upsertBoardFromNostr() tombstone guard', () => {
 
 		expect(localStorage.getItem(`kanban-${resurrectId}`)).toBeNull();
 		expect((store as any).boardIds.includes(resurrectId)).toBe(true);
+	});
+
+	describe('revalidateSharedBoardTombstone()', () => {
+		const author = 'a'.repeat(64);
+		const boardEvent = { kind: 30301, pubkey: author, created_at: 100, tags: [['d', 'board-x']], content: '' };
+		const mockRelay = (deletionAt?: number) =>
+			vi.mocked(query).mockImplementation(async (f: any) => {
+				if (f.kinds[0] === 30301) return [boardEvent] as any;
+				if (f.kinds[0] === 5 && deletionAt)
+					return [{ kind: 5, pubkey: author, created_at: deletionAt, tags: [['a', `30301:${author}:board-x`]], content: '' }] as any;
+				return [];
+			});
+
+		beforeEach(() => {
+			(store as any).nostrIntegration = { ready: true };
+			tombstoneBoard('board-x');
+		});
+
+		it('deleted board stays deleted after revalidation (kind 5 newer than board)', async () => {
+			mockRelay(200);
+			await expect((store as any).revalidateSharedBoardTombstone('board-x', author)).resolves.toBe('still-deleted');
+			expect(isBoardTombstoned('board-x')).toBe(true);
+		});
+
+		it('stale tombstone is cleared when the board is newer than any deletion', async () => {
+			mockRelay();
+			await expect((store as any).revalidateSharedBoardTombstone('board-x', author)).resolves.toBe('recovered');
+			expect(isBoardTombstoned('board-x')).toBe(false);
+		});
 	});
 });

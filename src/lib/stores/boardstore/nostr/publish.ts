@@ -1,4 +1,3 @@
-import type NDK from '@nostr-dev-kit/ndk';
 import type { EventTemplate } from 'nostr-tools';
 import type { Board, Card, Comment } from '$lib/classes/BoardModel.js';
 import { toast } from 'svelte-sonner';
@@ -16,11 +15,10 @@ import {
 	createDeletionEvent
 } from '$lib/utils/nostrEvents.js';
 import { getTargetRelays } from '$lib/utils/relaySelection.js';
+import { query } from '$lib/nostr/pool';
 import { buildCardRef } from './comments.js';
 
-export async function publishBoard(ndk: NDK | undefined, board: Board): Promise<string | null> {
-	if (!ndk) return null;
-
+export async function publishBoard(board: Board): Promise<string | null> {
 	try {
 		const event = boardToNostrEvent(board);
 		const publishState = board.publishState || 'private';
@@ -91,9 +89,7 @@ export async function publishBoard(ndk: NDK | undefined, board: Board): Promise<
  * - col_label-Tag: Column-Name (SECONDARY)
  * - rank: Position in der Spalte
  */
-export async function publishCard(ndk: NDK | undefined, board: Board, cardId: string): Promise<void> {
-	if (!ndk) return;
-
+export async function publishCard(board: Board, cardId: string): Promise<void> {
 	try {
 		const result = board.findCardAndColumn(cardId);
 		if (!result) {
@@ -156,13 +152,10 @@ export async function publishCard(ndk: NDK | undefined, board: Board, cardId: st
  * Publiziert Comment zu Nostr
  */
 export async function publishComment(
-	ndk: NDK | undefined,
 	board: Board,
 	cardId: string,
 	commentId: string
 ): Promise<void> {
-	if (!ndk) return;
-
 	try {
 		const result = board.findCardAndColumn(cardId);
 		if (!result) {
@@ -231,12 +224,7 @@ export async function publishComment(
  * ⚡ NEU: Löscht einen Comment auf Nostr (Kind 5 Deletion Event)
  * Wird bei kaskadierender Card-Löschung aufgerufen
  */
-export async function deleteComment(ndk: NDK | undefined, comment: Comment, card: Card): Promise<void> {
-	if (!ndk) {
-		console.warn('[NostrIntegration] deleteComment: NDK nicht initialisiert');
-		return;
-	}
-
+export async function deleteComment(comment: Comment, card: Card): Promise<void> {
 	// Nur published comments (mit eventId) können auf Nostr gelöscht werden
 	if (!comment.eventId) {
 		console.log(`[NostrIntegration] ⏭️ Comment ${comment.id} ist lokal, keine Nostr-Löschung nötig`);
@@ -283,12 +271,7 @@ export async function deleteComment(ndk: NDK | undefined, comment: Comment, card
  * Löscht ein Board auf Nostr durch Senden eines NIP-09 Deletion Events
  * @param board - Board das gelöscht werden soll
  */
-export async function deleteBoard(ndk: NDK | undefined, board: Board): Promise<void> {
-	if (!ndk) {
-		console.warn('[NostrIntegration] deleteBoard: NDK nicht initialisiert');
-		return;
-	}
-
+export async function deleteBoard(board: Board): Promise<void> {
 	try {
 		const currentPubkey = authStore.getPubkey();
 		if (board.author && currentPubkey && board.author !== currentPubkey) {
@@ -314,7 +297,7 @@ export async function deleteBoard(ndk: NDK | undefined, board: Board): Promise<v
 				continue;
 			}
 
-			await deleteCard(ndk, card);
+			await deleteCard(card);
 			console.log(`  ✓ Deleted card: ${card.heading}`);
 		}
 
@@ -373,12 +356,7 @@ export async function deleteBoard(ndk: NDK | undefined, board: Board): Promise<v
  * Löscht eine Card auf Nostr durch Senden eines NIP-09 Deletion Events
  * @param card - Card die gelöscht werden soll
  */
-export async function deleteCard(ndk: NDK | undefined, card: Card): Promise<void> {
-	if (!ndk) {
-		console.warn('[NostrIntegration] deleteCard: NDK nicht initialisiert');
-		return;
-	}
-
+export async function deleteCard(card: Card): Promise<void> {
 	try {
 		const currentPubkey = authStore.getPubkey();
 		if (card.author && currentPubkey && card.author !== currentPubkey) {
@@ -395,7 +373,7 @@ export async function deleteCard(ndk: NDK | undefined, card: Card): Promise<void
 			);
 
 			for (const comment of card.comments) {
-				await deleteComment(ndk, comment, card);
+				await deleteComment(comment, card);
 				console.log(`  ✓ Deleted comment: ${comment.text.substring(0, 50)}...`);
 			}
 
@@ -411,11 +389,9 @@ export async function deleteCard(ndk: NDK | undefined, card: Card): Promise<void
 		// 2. WICHTIG: Versuche zuerst, das Event vom Relay zu fetchen, um die echte Event-ID zu bekommen
 		let actualEventId: string | undefined = undefined;
 		try {
-			const existingEvent = await ndk.fetchEvent({
-				kinds: [30302] as number[],
-				authors: [card.author || ''],
-				'#d': [card.id]
-			});
+			const [existingEvent] = (
+				await query({ kinds: [30302], authors: [card.author || ''], '#d': [card.id] })
+			).sort((a, b) => b.created_at - a.created_at);
 
 			if (existingEvent?.id) {
 				actualEventId = existingEvent.id;
@@ -472,16 +448,10 @@ export async function deleteCard(ndk: NDK | undefined, card: Card): Promise<void
  * 🔖 Creates and publishes a manual snapshot of the current board state
  */
 export async function publishSnapshot(
-	ndk: NDK | undefined,
 	board: Board,
 	label: string,
 	reason: 'manual' | 'auto_save' | 'before_import' | 'before_restore' = 'manual'
 ): Promise<string | null> {
-	if (!ndk) {
-		console.error('[NostrIntegration] ❌ NDK not initialized for snapshot');
-		return null;
-	}
-
 	try {
 		// Get board author (canonical owner)
 		const boardAuthor = board.author || authStore.getPubkey() || '';

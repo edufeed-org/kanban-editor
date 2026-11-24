@@ -1,28 +1,20 @@
 /**
  * Card Operations Integration Tests (v4.3)
  * 
- * Diese Tests benötigen:
- * - Laufendes Nostr-Relay (localhost:7777)
- * - Generierter Test-nsec für Signing
- * 
- * Tests werden GESKIPPT wenn:
- * - Relay nicht erreichbar
- * - Kein Test-nsec verfügbar
- * 
- * Start Relay:
- * ```bash
- * docker-compose up relay
- * ```
+ * Signiert echte Card-Events mit einem PrivateKeySigner und publiziert sie über
+ * den applesauce-Pool (gemockt: kein Relay nötig, die Tests laufen immer).
  * 
  * Tests fokussieren:
- * - STEP 3: upsertCardFromNostr mit echtem Relay
- * - STEP 4: handleCardEvent LWW mit echten Events
- * - STEP 5: nostrEventToCard mit echten NDKEvents
- * - STEP 6: Rank-based positioning mit echten Events
+ * - STEP 3: upsertCardFromNostr
+ * - STEP 4: handleCardEvent LWW
+ * - STEP 5: nostrEventToCard mit echten Events
+ * - STEP 6: Rank-based positioning
  */
 
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import NDK, { NDKEvent, NDKPrivateKeySigner } from '@nostr-dev-kit/ndk';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
+import { PrivateKeySigner } from 'applesauce-signers';
+import { generateSecretKey, verifyEvent, type NostrEvent } from 'nostr-tools';
+import { pool, publish, setDefaultRelays } from '$lib/nostr/pool';
 import { Board, Card } from '$lib/classes/BoardModel';
 import { BoardOperations } from './operations';
 import { nostrEventToCard, cardToNostrEvent } from '$lib/utils/nostrEvents';
@@ -32,112 +24,17 @@ import type { CardProps } from '$lib/classes/BoardModel';
 // TEST CONFIGURATION
 // ============================================================================
 
-const RELAY_URL = 'ws://localhost:7777';
 const TEST_TIMEOUT = 10000; // 10 seconds
-
-// Generate a test nsec (deterministic for reproducibility)
-function generateTestNsec(): string {
-  // Use a fixed seed for test reproducibility
-  const testSeed = 'test-seed-for-card-integration-tests-v4.3';
-  const encoder = new TextEncoder();
-  const data = encoder.encode(testSeed);
-  
-  // Create a simple hash (32 bytes)
-  const hash = new Uint8Array(32);
-  for (let i = 0; i < data.length; i++) {
-    hash[i % 32] ^= data[i];
-  }
-  
-  // Convert to hex
-  const hex = Array.from(hash)
-    .map(b => b.toString(16).padStart(2, '0'))
-    .join('');
-  
-  return hex;
-}
-
-// ============================================================================
-// RELAY AVAILABILITY CHECK
-// ============================================================================
-
-async function isRelayAvailable(): Promise<boolean> {
-  try {
-    const ws = new WebSocket(RELAY_URL);
-    
-    return new Promise((resolve) => {
-      const timeout = setTimeout(() => {
-        ws.close();
-        resolve(false);
-      }, 2000);
-      
-      ws.onopen = () => {
-        clearTimeout(timeout);
-        ws.close();
-        resolve(true);
-      };
-      
-      ws.onerror = () => {
-        clearTimeout(timeout);
-        resolve(false);
-      };
-    });
-  } catch {
-    return false;
-  }
-}
 
 // ============================================================================
 // TEST SETUP
 // ============================================================================
 
-let ndk: NDK;
-let signer: NDKPrivateKeySigner;
-let shouldSkip = false;
+const signer = PrivateKeySigner.fromKey(generateSecretKey());
 
-beforeAll(async () => {
-  // Check relay availability
-  const relayAvailable = await isRelayAvailable();
-  
-  if (!relayAvailable) {
-    console.warn('⚠️  Skipping integration tests: Relay not available at', RELAY_URL);
-    console.warn('   Start relay with: docker-compose up relay');
-    shouldSkip = true;
-    return;
-  }
-  
-  // Generate test nsec
-  const testHex = generateTestNsec();
-  
-  try {
-    // Create signer
-    signer = new NDKPrivateKeySigner(testHex);
-    
-    // Initialize NDK
-    ndk = new NDK({
-      explicitRelayUrls: [RELAY_URL],
-      signer
-    });
-    
-    await ndk.connect();
-    
-    // Wait for relay connection
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    
-    console.log('✅ NDK connected to relay:', RELAY_URL);
-    
-  } catch (error) {
-    console.error('❌ Failed to initialize NDK:', error);
-    shouldSkip = true;
-  }
-}, TEST_TIMEOUT);
-
-afterAll(async () => {
-  if (ndk) {
-    // Cleanup: Close connections
-    for (const relay of ndk.pool.relays.values()) {
-      relay.disconnect();
-    }
-  }
+beforeAll(() => {
+  setDefaultRelays(['wss://relay.test']);
+  vi.spyOn(pool, 'publish').mockResolvedValue([{ from: 'wss://relay.test', ok: true }] as any);
 });
 
 // ============================================================================
@@ -160,13 +57,9 @@ async function publishCardEvent(
   cardProps: CardProps,
   columnId: string,
   rank: number
-): Promise<NDKEvent> {
-  if (!signer || !ndk) {
-    throw new Error('NDK or signer not initialized - relay might be offline');
-  }
-  
-  const user = await signer.user();
-  const boardRef = `30301:${user.pubkey}:test-board`;
+): Promise<NostrEvent> {
+  const pubkey = await signer.getPublicKey();
+  const boardRef = `30301:${pubkey}:test-board`;
   
   const template = cardToNostrEvent(
     cardProps as any, // Card instance, wird vom Helper konvertiert
@@ -175,10 +68,9 @@ async function publishCardEvent(
     rank,
     boardRef
   );
-  const event = new NDKEvent(ndk, { ...template, pubkey: user.pubkey } as any);
-  
-  await event.sign(signer);
-  await event.publish();
+  const event = await signer.signEvent(template);
+  expect(verifyEvent(event)).toBe(true);
+  await publish(event);
   
   return event;
 }
@@ -187,7 +79,7 @@ async function publishCardEvent(
 // INTEGRATION TESTS
 // ============================================================================
 
-describe.skipIf(shouldSkip)('Card upsertCardFromNostr Integration (STEP 3)', () => {
+describe('Card upsertCardFromNostr Integration (STEP 3)', () => {
   
   it('upsertCardFromNostr creates card from Nostr event', async () => {
     const board = createTestBoard();
@@ -259,7 +151,7 @@ describe.skipIf(shouldSkip)('Card upsertCardFromNostr Integration (STEP 3)', () 
   }, TEST_TIMEOUT);
 });
 
-describe.skipIf(shouldSkip)('Card LWW with Real Events (STEP 4)', () => {
+describe('Card LWW with Real Events (STEP 4)', () => {
   
   it('LWW: Newer event timestamp overwrites local card', async () => {
     const board = createTestBoard();
@@ -336,13 +228,12 @@ describe.skipIf(shouldSkip)('Card LWW with Real Events (STEP 4)', () => {
   }, TEST_TIMEOUT);
 });
 
-describe.skipIf(shouldSkip)('Card Timestamp Extraction (STEP 5)', () => {
+describe('Card Timestamp Extraction (STEP 5)', () => {
   
   it('nostrEventToCard extracts created_at timestamp', async () => {
     const eventTime = Math.floor(Date.now() / 1000);
     
-    const event = new NDKEvent(ndk);
-    event.kind = 30302;
+    const event: any = { kind: 30302, pubkey: '', sig: '' };
     event.created_at = eventTime;
     event.tags = [
       ['d', 'test-card-extract'],
@@ -358,8 +249,7 @@ describe.skipIf(shouldSkip)('Card Timestamp Extraction (STEP 5)', () => {
   }, TEST_TIMEOUT);
 
   it('nostrEventToCard handles missing timestamp gracefully', async () => {
-    const event = new NDKEvent(ndk);
-    event.kind = 30302;
+    const event: any = { kind: 30302, pubkey: '', sig: '' };
     // No created_at set
     event.tags = [
       ['d', 'test-card-no-timestamp'],
@@ -378,7 +268,7 @@ describe.skipIf(shouldSkip)('Card Timestamp Extraction (STEP 5)', () => {
   }, TEST_TIMEOUT);
 });
 
-describe.skipIf(shouldSkip)('Card Rank Positioning with Real Events (STEP 6)', () => {
+describe('Card Rank Positioning with Real Events (STEP 6)', () => {
   
   it('upsertCardFromNostr inserts card at specific rank', async () => {
     const board = createTestBoard();
@@ -468,16 +358,9 @@ describe.skipIf(shouldSkip)('Card Rank Positioning with Real Events (STEP 6)', (
   }, TEST_TIMEOUT);
 });
 
-describe.skipIf(shouldSkip)('Complete Integration Workflow (All Steps)', () => {
+describe('Complete Integration Workflow (All Steps)', () => {
   
   it('End-to-End: Publish → Receive → LWW → Rank', async () => {
-    // ✅ FIXED: Early return if relay offline (describe.skipIf doesn't always work)
-    if (shouldSkip || !signer || !ndk) {
-      console.warn('⚠️  Skipping E2E test: Relay not available');
-      expect(true).toBe(true); // Vitest requires at least 1 assertion
-      return;
-    }
-    
     const board = createTestBoard();
     
     // 1. Publish card event with timestamp

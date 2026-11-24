@@ -36,7 +36,7 @@ async function handlePaste(event: ClipboardEvent) {
   - `UrlPasteHandler.ts`
   - `ImagePasteHandler.ts`
   - `TextPasteHandler.ts`
-    - `NostrEventHandler.ts` (NDK Fetch + AMB Konvertierung)
+    - `NostrEventHandler.ts` (naddr-Fetch über applesauce `query` + AMB Konvertierung)
 
 ## Dokumentation
 

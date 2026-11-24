@@ -1,5 +1,7 @@
 # 💬 Comment-Merge-Strategie für Nostr-Synchronisation
 
+> **Hinweis (2026-11, NDK → applesauce):** Die NDK-Snippets hier (`ndk.subscribe`, `ndk.fetchEvents`, `initializeNostr(ndk)`) sind historisch. Aktuelle Muster: `query()` / `liveEvents()` / `initializeNostr()` ohne Parameter, siehe [`NOSTR-APPLESAUCE.md`](../NOSTR-APPLESAUCE.md).
+
 **Version:** 1.0  
 **Datum:** 11. November 2025  
 **Status:** 🎯 PROPOSAL - Implementation Required  

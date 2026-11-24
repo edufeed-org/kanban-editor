@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import type NDK from '@nostr-dev-kit/ndk';
+import { query } from '$lib/nostr/pool';
 import { BoardSharingOperations } from './sharing';
+
+vi.mock('$lib/nostr/pool', async (orig) => ({ ...(await orig<any>()), query: vi.fn(async () => []) }));
 
 const HIDDEN_KEY = 'nostr-kanban-hidden-boards-v1';
 
@@ -58,22 +60,20 @@ describe('BoardSharingOperations.leaveBoard', () => {
 
         localStorage.setItem(`kanban-${boardId}`, JSON.stringify({ id: boardId, name: 'Cached' }));
 
-        const ndk = {
-            fetchEvent: vi.fn(async () => ({
+        vi.mocked(query).mockImplementation(async () => [{
                 pubkey: boardAuthor,
                 tags: [
                     ['d', boardId],
                     ['title', 'Shared Board'],
                     ['p', currentUserPubkey]
                 ]
-            }))
-        } as any as NDK;
+            }] as any);
 
         const unfollowSpy = vi
             .spyOn(BoardSharingOperations, 'unfollowBoard')
             .mockResolvedValue(undefined);
 
-        await BoardSharingOperations.leaveBoard(boardId, currentUserPubkey, ndk, boardAuthor);
+        await BoardSharingOperations.leaveBoard(boardId, currentUserPubkey, boardAuthor);
 
         expect(localStorage.getItem(`kanban-${boardId}`)).toBeNull();
 
@@ -94,25 +94,23 @@ describe('BoardSharingOperations.leaveBoard', () => {
 
         localStorage.setItem(`kanban-${boardId}`, JSON.stringify({ id: boardId, name: 'Cached' }));
 
-        const ndk = {
-            fetchEvent: vi.fn(async () => ({
+        vi.mocked(query).mockImplementation(async () => [{
                 pubkey: boardAuthor,
                 tags: [
                     ['d', boardId],
                     ['title', 'Followed Board']
                     // kein p-tag für currentUser => viewer
                 ]
-            }))
-        } as any as NDK;
+            }] as any);
 
         const unfollowSpy = vi
             .spyOn(BoardSharingOperations, 'unfollowBoard')
             .mockResolvedValue(undefined);
 
-        await BoardSharingOperations.leaveBoard(boardId, currentUserPubkey, ndk, boardAuthor);
+        await BoardSharingOperations.leaveBoard(boardId, currentUserPubkey, boardAuthor);
 
         expect(localStorage.getItem(`kanban-${boardId}`)).toBeNull();
-        expect(unfollowSpy).toHaveBeenCalledWith(boardId, boardAuthor, ndk);
+        expect(unfollowSpy).toHaveBeenCalledWith(boardId, boardAuthor);
 
         const hiddenRaw = localStorage.getItem(HIDDEN_KEY);
         expect(hiddenRaw).not.toBeNull();
@@ -139,12 +137,10 @@ describe('BoardSharingOperations.leaveBoard', () => {
             ]
         };
 
-        const ndk = {
-            fetchEvents: vi.fn(async () => new Set([boardEvent])),
-            fetchEvent: vi.fn(async () => null)
-        } as any as NDK;
+        // 30301 (#p) → das Board; Follow-Set-Abfragen → nichts
+        vi.mocked(query).mockImplementation(async (f: any) => (f.kinds[0] === 30301 ? [boardEvent] : []) as any);
 
-        const result = await BoardSharingOperations.loadSharedBoardsFromNostr(currentUserPubkey, ndk);
+        const result = await BoardSharingOperations.loadSharedBoardsFromNostr(currentUserPubkey);
         expect(result).toEqual([]);
     });
 });

@@ -1,5 +1,7 @@
 # SyncManager: Offline-First Nostr Events
 
+> **Hinweis (2026-11, NDK → applesauce):** Die NDK-Snippets hier (`ndk.subscribe`, `ndk.fetchEvents`, `initializeNostr(ndk)`) sind historisch. Aktuelle Muster: `query()` / `liveEvents()` / `initializeNostr()` ohne Parameter, siehe [`NOSTR-APPLESAUCE.md`](../NOSTR-APPLESAUCE.md).
+
 **Datei:** `src/lib/stores/syncManager.svelte.ts`  
 **Technologie:** Svelte 5 Runes + TypeScript  
 **Pattern:** Manuelles `localStorage` (für die Event-Queue)  

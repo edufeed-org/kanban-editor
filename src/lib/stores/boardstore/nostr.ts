@@ -29,17 +29,18 @@ import {
     publishSnapshot as publishSnapshotImpl
 } from './nostr/publish.js';
 import { subscribeToUpdates as subscribeToUpdatesImpl } from './nostr/subscriptions.js';
-import type NDK from '@nostr-dev-kit/ndk';
 import type { NostrEvent } from 'nostr-tools';
-import { NDKRelaySet } from '@nostr-dev-kit/ndk';
+import type { Subscription } from 'rxjs';
+import { query } from '$lib/nostr/pool';
 import { toast } from 'svelte-sonner';
 import { isBoardTombstoned } from './deletedBoards.js';
 
 export class NostrIntegration {
-    private ndk?: NDK;
-    private boardSubscription: any | null = null;
+    /** Set by initialize(); the guards below keep their pre-init behaviour */
+    public ready = false;
+    private boardSubscription: Subscription | null = null;
     private activeBoardSubscriptionKey: string | null = null;
-    private commentSubscriptions = new Map<string, any>(); // cardId -> subscription
+    private commentSubscriptions = new Map<string, any>(); // cardId -> { sub: Subscription, ... }
 
     // ⚡ NEU (v2.0): Event-Deduplication für Event-Driven Architecture
     private processedEvents = new Set<string>();
@@ -51,14 +52,14 @@ export class NostrIntegration {
     private processedDeletionEvents = new Set<string>();
 
     private stopAllCommentSubscriptions(): void {
-        stopAllCommentSubscriptionsImpl(this.commentSubscriptions as any);
+        stopAllCommentSubscriptionsImpl(this.commentSubscriptions);
     }
 
     /**
      * Initialisiert Nostr Integration
      */
-    public async initialize(ndk: NDK, onBoardLoad?: () => Promise<void>): Promise<void> {
-        this.ndk = ndk;
+    public async initialize(onBoardLoad?: () => Promise<void>): Promise<void> {
+        this.ready = true;
 
         this.processedDeletionEvents = loadProcessedDeletions();
 
@@ -73,20 +74,13 @@ export class NostrIntegration {
     }
 
     /**
-     * Gibt die NDK-Instanz zurück
-     */
-    public getNDK(): NDK | undefined {
-        return this.ndk;
-    }
-
-    /**
      * Lädt Boards des aktuellen Users aus Nostr
      */
     public async loadBoardsFromNostr(
         currentBoard: Board,
         onBoardsLoaded: (boardIds: string[], shouldSwitchBoard: boolean, newBoard?: Board) => void
     ): Promise<void> {
-        if (!this.ndk) {
+        if (!this.ready) {
             console.log('[NostrIntegration] ℹ️ Nostr not initialized, skip loadBoardsFromNostr');
             return;
         }
@@ -110,9 +104,9 @@ export class NostrIntegration {
                 since: ninetyDaysAgo // Nur Boards der letzten 90 Tage
             };
 
-            const boardEvents = await this.ndk.fetchEvents(boardFilter as any);
+            const boardEvents = await query(boardFilter);
             
-            if (!boardEvents || boardEvents.size === 0) {
+            if (boardEvents.length === 0) {
                 console.log('[NostrIntegration] ℹ️ No boards found on Nostr for current user');
                 return;
             }
@@ -124,7 +118,7 @@ export class NostrIntegration {
             const { nostrEventToBoard } = await import('../../utils/nostrEvents.js');
             const { Board: BoardClass } = await import('../../classes/BoardModel.js');
             
-            const boardProcessingPromises = Array.from(boardEvents).map(async (event) => {
+            const boardProcessingPromises = boardEvents.map(async (event) => {
                 if (event.kind !== 30301) return null;
 
                 try {
@@ -133,7 +127,7 @@ export class NostrIntegration {
                         return null;
                     }
 
-                    const boardProps = nostrEventToBoard(event as unknown as NostrEvent); // NDK read path, Task 3
+                    const boardProps = nostrEventToBoard(event);
                     const board = new BoardClass(boardProps);
 
                     if (isBoardTombstoned(board.id)) {
@@ -314,7 +308,7 @@ export class NostrIntegration {
         board: Board,
         onCardLoaded: (cardProps: any) => void
     ): Promise<void> {
-        if (!this.ndk) {
+        if (!this.ready) {
             console.log('[NostrIntegration] ℹ️ Nostr not initialized, skip loadCardsForBoard');
             return;
         }
@@ -348,21 +342,21 @@ export class NostrIntegration {
 				'#a': boardRefs
             };
 
-            const cardEvents = await this.ndk.fetchEvents(cardFilter as any);
+            const cardEvents = await query(cardFilter);
 
-            if (!cardEvents || cardEvents.size === 0) {
+            if (cardEvents.length === 0) {
                 console.log('[NostrIntegration] ℹ️ No cards found on Nostr for board:', board.id);
                 return;
             }
 
-            console.log('[NostrIntegration] 🃏 Found', cardEvents.size, 'card(s) on relay for board:', board.name);
+            console.log('[NostrIntegration] 🃏 Found', cardEvents.length, 'card(s) on relay for board:', board.name);
 
             // ⚡ RELAY FILTERT GELÖSCHTE CARDS: Keine lokale Deletion-Tracking mehr nötig!
             const { nostrEventToCard } = await import('../../utils/nostrEvents.js');
             
-            const cardProcessingPromises = Array.from(cardEvents).map(async (cardEvent) => {
+            const cardProcessingPromises = cardEvents.map(async (cardEvent) => {
                 try {
-                    const cardProps = nostrEventToCard(cardEvent as unknown as NostrEvent); // NDK read path, Task 3
+                    const cardProps = nostrEventToCard(cardEvent);
                     
                     // Validiere dass Card zum Board gehört (akzeptiere beide möglichen boardRefs)
                     if (!cardProps.boardRef || !boardRefs.includes(cardProps.boardRef)) {
@@ -379,7 +373,7 @@ export class NostrIntegration {
             const processedCards = await Promise.all(cardProcessingPromises);
             
             // ⚡ CRITICAL: Sortiere Cards nach rank VOR dem Einfügen!
-            // ndk.fetchEvents() liefert ein Set ohne garantierte Reihenfolge.
+            // query() liefert Events ohne garantierte Reihenfolge.
             // Ohne Sortierung hängt die Card-Reihenfolge davon ab, welcher Relay
             // zuerst antwortet → unterschiedliche Reihenfolge auf verschiedenen Browsern.
             const validCards = processedCards.filter((c): c is NonNullable<typeof c> => c !== null);
@@ -415,7 +409,7 @@ export class NostrIntegration {
         currentBoard: Board,
         boardStore: any
     ): void {
-        if (!this.ndk) {
+        if (!this.ready) {
             console.log('[NostrIntegration] ℹ️ Nostr not initialized, skip subscribe');
             return;
         }
@@ -440,7 +434,6 @@ export class NostrIntegration {
         this.dispose();
 
         this.boardSubscription = subscribeToUpdatesImpl({
-            ndk: this.ndk,
             pubkey,
             currentBoard,
             boardStore,
@@ -458,7 +451,8 @@ export class NostrIntegration {
      * @returns Event-ID des publizierten Events oder null bei Fehler
      */
     public async publishBoard(board: Board): Promise<string | null> {
-        return publishBoardImpl(this.ndk, board);
+        if (!this.ready) return null;
+        return publishBoardImpl(board);
     }
 
     /**
@@ -470,7 +464,7 @@ export class NostrIntegration {
      * - rank: Position in der Spalte
      */
     public async publishCard(board: Board, cardId: string): Promise<void> {
-        if (!this.ndk) return;
+        if (!this.ready) return;
 
         try {
             const result = board.findCardAndColumn(cardId);
@@ -547,8 +541,8 @@ export class NostrIntegration {
         board: Board, 
         targetRelays?: string[]
     ): Promise<number> {
-        if (!this.ndk) {
-            console.warn('[NostrIntegration] ⚠️ NDK not initialized - cannot publish cards');
+        if (!this.ready) {
+            console.warn('[NostrIntegration] ⚠️ Nostr not initialized - cannot publish cards');
             return 0;
         }
 
@@ -632,7 +626,7 @@ export class NostrIntegration {
             deletedCardIds?: string[];
         }
     ): Promise<void> {
-        if (!this.ndk) return;
+        if (!this.ready) return;
 
         const hasOrder = Array.isArray(args.columnOrder) && args.columnOrder.length > 0;
         const hasColumns = Array.isArray(args.columns) && args.columns.length > 0;
@@ -696,7 +690,7 @@ export class NostrIntegration {
      * Publiziert Comment zu Nostr
      */
     public async publishComment(board: Board, cardId: string, commentId: string): Promise<void> {
-        if (!this.ndk) return;
+        if (!this.ready) return;
 
         try {
             const result = board.findCardAndColumn(cardId);
@@ -773,8 +767,8 @@ export class NostrIntegration {
      * Wird bei kaskadierender Card-Löschung aufgerufen
      */
     public async deleteComment(comment: Comment, card: Card): Promise<void> {
-        if (!this.ndk) {
-            console.warn('[NostrIntegration] deleteComment: NDK nicht initialisiert');
+        if (!this.ready) {
+            console.warn('[NostrIntegration] deleteComment: Nostr nicht initialisiert');
             return;
         }
 
@@ -842,7 +836,11 @@ export class NostrIntegration {
      * ```
      */
     public async loadComments(board: Board, cardId: string, retryCount = 0): Promise<void> {
-        return loadCommentsImpl(this.ndk, board, cardId, retryCount);
+        if (!this.ready) {
+            console.debug('[NostrIntegration] loadComments: Nostr not initialized (will retry when ready)');
+            return;
+        }
+        return loadCommentsImpl(board, cardId, retryCount);
     }
 
     /**
@@ -873,10 +871,13 @@ export class NostrIntegration {
      * ```
      */
     public subscribeToComments(board: Board, cardId: string, onUpdate?: () => void, retryCount = 0): () => void {
+        if (!this.ready) {
+            console.debug('[NostrIntegration] subscribeToComments: Nostr not initialized (normal during app startup)');
+            return () => {};
+        }
         return subscribeToCommentsImpl(
-            this.ndk,
             this.processedEvents,
-            this.commentSubscriptions as any,
+            this.commentSubscriptions,
             board,
             cardId,
             onUpdate,
@@ -889,7 +890,11 @@ export class NostrIntegration {
      * @param board - Board das gelöscht werden soll
      */
     public async deleteBoard(board: Board): Promise<void> {
-        return deleteBoardImpl(this.ndk, board);
+        if (!this.ready) {
+            console.warn('[NostrIntegration] deleteBoard: Nostr nicht initialisiert');
+            return;
+        }
+        return deleteBoardImpl(board);
     }
 
     /**
@@ -897,7 +902,11 @@ export class NostrIntegration {
      * @param card - Card die gelöscht werden soll
      */
     public async deleteCard(card: Card): Promise<void> {
-        return deleteCardImpl(this.ndk, card);
+        if (!this.ready) {
+            console.warn('[NostrIntegration] deleteCard: Nostr nicht initialisiert');
+            return;
+        }
+        return deleteCardImpl(card);
     }
 
     // ============================================================================
@@ -934,7 +943,11 @@ export class NostrIntegration {
         label: string,
         reason: 'manual' | 'auto_save' | 'before_import' | 'before_restore' = 'manual'
     ): Promise<string | null> {
-        return publishSnapshotImpl(this.ndk, board, label, reason);
+        if (!this.ready) {
+            console.error('[NostrIntegration] ❌ Nostr not initialized for snapshot');
+            return null;
+        }
+        return publishSnapshotImpl(board, label, reason);
     }
 
     /**
@@ -957,8 +970,8 @@ export class NostrIntegration {
         createdBy: string;
         boardData: any;
     }>> {
-        if (!this.ndk) {
-            console.error('[NostrIntegration] ❌ NDK not initialized for loading snapshots');
+        if (!this.ready) {
+            console.error('[NostrIntegration] ❌ Nostr not initialized for loading snapshots');
             return [];
         }
 
@@ -974,49 +987,10 @@ export class NostrIntegration {
             console.log(`🔍 [NostrIntegration] Loading snapshots for board ${boardId}...`);
             console.log(`🔍 [NostrIntegration] Filter:`, filter);
             
-            // Get private relays to query - snapshots are stored on private relays
-            const privateRelays = settingsStore.settings.relaysPrivate || [];
-            const targetRelays = privateRelays.length > 0 
-                ? privateRelays 
-                : ['ws://localhost:7000'];
+            // Default relays include the private ones (the pool connects lazily, no connected-only filtering)
+            const events = await query(filter);
             
-            console.log(`🔍 [NostrIntegration] Querying relays:`, targetRelays);
-            
-            // Build relay set from connected relays
-            // Note: Private relays should already be in the NDK pool (added in +layout.svelte)
-            const connectedRelays = new Set<import('@nostr-dev-kit/ndk').NDKRelay>();
-            for (const url of targetRelays) {
-                try {
-                    const relay = this.ndk.pool.getRelay(url);
-                    if (relay) {
-                        // Wait for connection if not connected
-                        if (relay.status !== 1) { // 1 = CONNECTED
-                            console.log(`🔍 [NostrIntegration] Waiting for relay connection: ${url}`);
-                            await relay.connect();
-                        }
-                        connectedRelays.add(relay);
-                    } else {
-                        console.warn(`🔍 [NostrIntegration] Relay not in pool: ${url} - was it added in +layout.svelte?`);
-                    }
-                } catch (relayError) {
-                    console.warn(`🔍 [NostrIntegration] Failed to connect relay ${url}:`, relayError);
-                }
-            }
-            
-            if (connectedRelays.size === 0) {
-                console.warn('🔍 [NostrIntegration] No relays connected, trying default fetch');
-                const events = await this.ndk.fetchEvents(filter as any);
-                console.log(`🔍 [NostrIntegration] Found ${events.size} snapshot event(s) from default relays`);
-                return this.parseSnapshotEvents(events);
-            }
-            
-            console.log(`🔍 [NostrIntegration] ${connectedRelays.size}/${targetRelays.length} relays connected`);
-            const relaySet = new NDKRelaySet(connectedRelays, this.ndk);
-            
-            // Fetch events from private relays specifically
-            const events = await this.ndk.fetchEvents(filter as any, { relaySet });
-            
-            console.log(`🔍 [NostrIntegration] Found ${events.size} snapshot event(s)`);
+            console.log(`🔍 [NostrIntegration] Found ${events.length} snapshot event(s)`);
             
             return this.parseSnapshotEvents(events);
             
@@ -1029,7 +1003,7 @@ export class NostrIntegration {
     /**
      * Helper to parse snapshot events into structured data
      */
-    private parseSnapshotEvents(events: Set<import('@nostr-dev-kit/ndk').NDKEvent>): Array<{
+    private parseSnapshotEvents(events: NostrEvent[]): Array<{
         id: string;
         label: string;
         timestamp: number;
@@ -1139,13 +1113,13 @@ export class NostrIntegration {
         reason: string;
         boardData: any;
     } | null> {
-        if (!this.ndk) {
-            console.error('[NostrIntegration] ❌ NDK not initialized');
+        if (!this.ready) {
+            console.error('[NostrIntegration] ❌ Nostr not initialized');
             return null;
         }
 
         try {
-            const event = await this.ndk.fetchEvent({ ids: [snapshotId] });
+            const [event] = await query({ ids: [snapshotId] });
             
             if (!event) {
                 console.warn(`[NostrIntegration] ⚠️ Snapshot ${snapshotId} not found`);
@@ -1183,14 +1157,7 @@ export class NostrIntegration {
      * Cleanup
      */
     public dispose(): void {
-        if (this.boardSubscription && typeof this.boardSubscription.stop === 'function') {
-            try {
-                this.boardSubscription.stop();
-            } catch {
-                // ignore
-            }
-        }
-
+        this.boardSubscription?.unsubscribe();
         this.boardSubscription = null;
         this.activeBoardSubscriptionKey = null;
 

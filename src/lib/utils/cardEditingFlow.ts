@@ -1,7 +1,7 @@
 /**
  * Card Editing Flow mit Conflict Detection
  * 
- * KRITISCH: Nutzt BoardStore & SyncManager (nicht direkt NDK)
+ * KRITISCH: Nutzt BoardStore & SyncManager (Relay-Abfrage über den applesauce-Pool)
  * 
  * Integriert in CardDialog.svelte oder CardEditModal.svelte
  * 
@@ -13,7 +13,7 @@
  * 5. User resolved Konflikt → speichern via BoardStore.editCard()
  */
 
-import type NDK from '@nostr-dev-kit/ndk';
+import { query } from '$lib/nostr/pool';
 import {
   detectConflict,
   threeWayMerge,
@@ -26,11 +26,9 @@ import { generateDTag } from '$lib/utils/idGenerator.js';
 
 export class CardEditingFlow {
   private currentSession: EditingSession | null = null;
-  private ndk: NDK;
   private boardStore: any; // Type: BoardStore (aus kanbanStore.svelte.ts)
 
-  constructor(ndk: NDK, boardStore?: any) {
-    this.ndk = ndk;
+  constructor(boardStore?: any) {
     this.boardStore = boardStore;
   }
 
@@ -67,11 +65,9 @@ export class CardEditingFlow {
     }
 
     // Hole die aktuellste Version vom Relay
-    const latestEvent = await this.ndk.fetchEvent({
-      kinds: [30302 as any],
-      '#d': [this.currentSession.cardId],
-      limit: 1
-    } as any);
+    const [latestEvent] = (
+      await query({ kinds: [30302], '#d': [this.currentSession.cardId], limit: 1 })
+    ).sort((a, b) => b.created_at - a.created_at);
 
     if (!latestEvent) {
       return { hasConflict: false, latestVersion: null };
@@ -146,7 +142,7 @@ export class CardEditingFlow {
 
   /**
    * Schritt 5: Speichern (mit oder ohne Konflikt)
-   * CRITICAL: Nutzt BoardStore.editCard() - NICHT direkt NDK!
+   * CRITICAL: Nutzt BoardStore.editCard() - NICHT direkt den Relay-Pool!
    */
   async saveCard(finalVersion: CardContent): Promise<void> {
     if (!this.boardStore) {
@@ -155,7 +151,7 @@ export class CardEditingFlow {
       );
     }
 
-    // Rufe BoardStore auf (nicht direkt NDK)
+    // Rufe BoardStore auf (nicht direkt den Relay-Pool)
     // BoardStore kümmert sich um:
     // - triggerUpdate() für localStorage
     // - SyncManager für Nostr Publishing
@@ -202,7 +198,6 @@ export class CardEditingFlow {
 export const cardEditingFlowExample = `
 <script lang="ts">
   import { boardStore } from '$lib/stores/kanbanStore.svelte';
-  import { ndk } from '$lib/stores/ndk';
   import MergeConflictDialog from './MergeConflictDialog.svelte';
   import { CardEditingFlow } from '$lib/utils/cardEditingFlow';
   
@@ -214,7 +209,7 @@ export const cardEditingFlowExample = `
   let draftChanges = $state({ ...card }); // User edits here
   
   async function handleSave() {
-    editingFlow = new CardEditingFlow(ndk);
+    editingFlow = new CardEditingFlow(boardStore);
     
     // 1. Start session
     const session = await editingFlow.startEditing(card);

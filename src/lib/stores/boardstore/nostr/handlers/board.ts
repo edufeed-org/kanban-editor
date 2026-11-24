@@ -44,7 +44,7 @@ export async function handleBoardEvent(
 	try {
 		// Deserialisiere Board-Event
 		const { nostrEventToBoard } = await import('../../../../utils/nostrEvents.js');
-		const boardProps = nostrEventToBoard(boardEvent as unknown as import('nostr-tools').NostrEvent); // NDK read path, Task 3
+		const boardProps = nostrEventToBoard(boardEvent);
 
 		// Validierung: Board muss eine ID haben
 		if (!boardProps.id) {

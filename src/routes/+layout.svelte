@@ -89,11 +89,11 @@
       console.warn('⚠️ SyncManager init failed:', error);
     }
 
-    // ✅ THIRD: Initialize BoardStore with NDK for Nostr publishing
-    // MUST be BEFORE restoreSession() because onAuthChanged() needs NDK!
+    // ✅ THIRD: Initialize BoardStore Nostr (applesauce pool, default relays set above)
+    // MUST be BEFORE restoreSession() because onAuthChanged() needs it!
     try {
-      boardStore.initializeNostr(ndk);
-      console.log('✅ BoardStore initialized with NDK - publishing ready');
+      boardStore.initializeNostr();
+      console.log('✅ BoardStore Nostr initialized - publishing ready');
     } catch (error) {
       console.error('⚠️ Failed to initialize BoardStore:', error);
     }

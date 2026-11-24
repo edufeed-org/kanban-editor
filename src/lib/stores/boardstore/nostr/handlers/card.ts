@@ -47,7 +47,7 @@ export async function handleCardEvent(
 	try {
 		// Deserialisiere Card-Event
 		const { nostrEventToCard } = await import('../../../../utils/nostrEvents.js');
-		const cardProps = nostrEventToCard(cardEvent as unknown as import('nostr-tools').NostrEvent); // NDK read path, Task 3
+		const cardProps = nostrEventToCard(cardEvent);
 
 		// Prefer ms timestamp from custom tag (ts) for deterministic LWW.
 		// Fallback to created_at (seconds) when not present.

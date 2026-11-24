@@ -6,7 +6,6 @@
  */
 
 import type { CardProps } from '../classes/BoardModel.js';
-import type NDK from '@nostr-dev-kit/ndk';
 
 /**
  * Kontext für Paste-Operation
@@ -23,9 +22,6 @@ export interface PasteContext {
     
     /** Optional: User-Kontext für author-Zuordnung */
     author?: string;
-
-    /** Optional: NDK Instanz für Nostr Event Fetching */
-    ndk?: NDK;
 }
 
 /**

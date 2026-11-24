@@ -1,5 +1,7 @@
 # Nostr Board Loading & Subscription Implementation Guide
 
+> **Hinweis (2026-11, NDK → applesauce):** Die NDK-Snippets hier (`ndk.subscribe`, `ndk.fetchEvents`, `initializeNostr(ndk)`) sind historisch. Aktuelle Muster: `query()` / `liveEvents()` / `initializeNostr()` ohne Parameter, siehe [`NOSTR-APPLESAUCE.md`](../NOSTR-APPLESAUCE.md).
+
 Status: Phase 1 - Board-Metadaten wird geladen. Karten-Persistierung noch nicht implementiert. (🐛 Bug Fixed 07.11.2025 - siehe BUG-FIX-CARD-DELETION-ON-SUBSCRIPTION.md)  
 Scope: Automatisches Laden und Live-Aktualisieren von Board-Metadaten (Kind 30301) des angemeldeten Users aus Nostr, integriert mit BoardStore, AuthStore, NDK und SyncManager. **Wichtig:** Karten (Kind 30302) sind architektonisch separate Events - diese Phase behandelt nur Board-Struktur.
 

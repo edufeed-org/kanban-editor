@@ -8,14 +8,14 @@
  * - nprofile1... → Profile Preview
  * - naddr1... → Addressable Event Preview
  * 
- * TODO: Integration mit NDK für Event-Fetching
+ * naddr-Events werden über den applesauce-Pool geladen (Default-Relays + Relay-Hints).
  */
 
 import type { IPasteHandler, PasteContext, PasteResult, ClipboardData } from '../types.js';
-import type NDK from '@nostr-dev-kit/ndk';
 import { nip19 } from 'nostr-tools';
 import { nostrToAmb, type AmbLearningResource, type NostrEvent } from '@edufeed-org/amb-nostr-converter';
 import { settingsStore } from '$lib/stores/settingsStore.svelte.js';
+import { defaultRelays, query } from '$lib/nostr/pool';
 
 export class NostrEventHandler implements IPasteHandler {
     readonly name = 'Nostr Event Handler';
@@ -77,7 +77,7 @@ export class NostrEventHandler implements IPasteHandler {
         return match ? match[1].toLowerCase() : null;
     }
 
-    private async fetchEventFromNaddr(identifier: string, ndk: NDK): Promise<NostrEvent | null> {
+    private async fetchEventFromNaddr(identifier: string): Promise<NostrEvent | null> {
         try {
             const decoded = nip19.decode(identifier);
             if (decoded.type !== 'naddr') return null;
@@ -91,48 +91,13 @@ export class NostrEventHandler implements IPasteHandler {
 
             console.log('🔍 naddr decoded:', { kind: data.kind, pubkey: data.pubkey.substring(0, 16), identifier: data.identifier, relays: data.relays });
 
-            // Versuche zuerst mit den Relay-Hints aus dem naddr
-            if (data.relays && data.relays.length > 0) {
-                console.log('🔍 Trying relay hints:', data.relays);
-                for (const relayUrl of data.relays) {
-                    try {
-                        // Prüfe ob Relay bereits verbunden ist
-                        const existingRelay = ndk.pool.relays.get(relayUrl);
-                        if (!existingRelay) {
-                            // Relay nicht im Pool, verbinden und warten
-                            console.log('🔍 Connecting to relay:', relayUrl);
-                            const relay = await ndk.addExplicitRelay(relayUrl);
-                            // Warte auf Verbindung mit Timeout
-                            await new Promise<void>((resolve) => {
-                                const timeout = setTimeout(() => {
-                                    console.log('🔍 Relay connection timeout, continuing...');
-                                    resolve();
-                                }, 3000);
-                                
-                                relay.on('connect', () => {
-                                    console.log('🔍 Relay connected:', relayUrl);
-                                    clearTimeout(timeout);
-                                    resolve();
-                                });
-                                
-                                // Falls bereits verbunden
-                                if (relay.status === 1) { // WebSocket.OPEN
-                                    clearTimeout(timeout);
-                                    resolve();
-                                }
-                            });
-                        }
-                    } catch (e) {
-                        console.warn('⚠️ Relay hinzufügen fehlgeschlagen:', relayUrl, e);
-                    }
-                }
-            }
-
-            const event = await ndk.fetchEvent(filter as any);
+            // Relay-Hints aus der naddr zusätzlich abfragen (der Pool verbindet lazy)
+            const relays = [...new Set([...defaultRelays(), ...(data.relays ?? [])])];
+            const [event] = (await query(filter, { relays })).sort((a, b) => b.created_at - a.created_at);
             console.log('🔍 fetchEvent result:', event ? `kind=${event.kind}` : 'null');
             if (!event) return null;
 
-            return event.rawEvent() as NostrEvent;
+            return event as NostrEvent;
         } catch (error) {
             console.warn('⚠️ Nostr naddr fetch fehlgeschlagen:', error);
             return null;
@@ -141,13 +106,11 @@ export class NostrEventHandler implements IPasteHandler {
 
     private async createCardUpdates(identifier: string, type: string, context: PasteContext, originalUrl?: string) {
         const nostrWebUrl = this.getNostrWebUrl(identifier);
-        const ndk = context.ndk;
+        console.log('🔍 createCardUpdates:', { identifier: identifier.substring(0, 20), type, originalUrl });
 
-        console.log('🔍 createCardUpdates:', { identifier: identifier.substring(0, 20), type, hasNdk: !!ndk, originalUrl });
-
-        if (type === 'Addressable Event' && ndk) {
+        if (type === 'Addressable Event') {
             console.log('🔍 Fetching naddr event...');
-            const event = await this.fetchEventFromNaddr(identifier, ndk);
+            const event = await this.fetchEventFromNaddr(identifier);
             console.log('🔍 Fetched event:', event ? 'found' : 'null');
             if (event) {
                 console.log('🔍 Event details:', { 

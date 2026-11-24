@@ -1,19 +1,16 @@
-import type NDK from '@nostr-dev-kit/ndk';
+import type { Subscription } from 'rxjs';
 import type { Board, Comment } from '$lib/classes/BoardModel.js';
+import { query } from '$lib/nostr/pool';
 
 import { generateDTag } from '$lib/utils/idGenerator.js';
 
 import { BoardStorage } from '../storage.js';
 import { loadCommentsFromStorage, saveCommentsToStorage } from './commentCache.js';
 import { unixSecondsToMs, unknownTimestampToMs } from './time.js';
-
-type NDKSubscriptionLike = {
-	stop?: () => void;
-	on?: (event: string, cb: (event: any) => void) => void;
-};
+import { liveEvents } from './subscriptions.js';
 
 type CommentSubscriptionEntry = {
-	sub: NDKSubscriptionLike;
+	sub: Subscription;
 	refCount: number;
 	cardRef: string;
 	callbacks: Set<() => void>;
@@ -112,18 +109,9 @@ export function mergeComments(localComments: Comment[], remoteComments: Comment[
 	return deduped;
 }
 
-export function stopAllCommentSubscriptions(commentSubscriptions: Map<string, CommentSubscriptionEntry | NDKSubscriptionLike>): void {
+export function stopAllCommentSubscriptions(commentSubscriptions: Map<string, CommentSubscriptionEntry>): void {
 	for (const [cardId, entry] of commentSubscriptions.entries()) {
-		const sub: NDKSubscriptionLike | undefined =
-			(entry as CommentSubscriptionEntry)?.sub ?? (entry as NDKSubscriptionLike);
-
-		if (sub && typeof sub.stop === 'function') {
-			try {
-				sub.stop();
-			} catch {
-				// ignore
-			}
-		}
+		entry?.sub?.unsubscribe();
 		commentSubscriptions.delete(cardId);
 	}
 }
@@ -146,16 +134,10 @@ export function buildCardRef(board: Board, cardId: string, cardAuthor?: string):
  * the operation retries up to 5 times with a 500ms delay.
  */
 export async function loadComments(
-	ndk: NDK | undefined,
 	board: Board,
 	cardId: string,
 	retryCount = 0
 ): Promise<void> {
-	if (!ndk) {
-		console.debug('[NostrIntegration] loadComments: NDK not initialized (will retry when ready)');
-		return;
-	}
-
 	try {
 		// 1. Find the card in the board
 		const result = board.findCardAndColumn(cardId);
@@ -167,7 +149,7 @@ export async function loadComments(
 				);
 
 				await new Promise(resolve => setTimeout(resolve, 500));
-				return loadComments(ndk, board, cardId, retryCount + 1);
+				return loadComments(board, cardId, retryCount + 1);
 			}
 
 			console.warn(`[NostrIntegration] Card ${cardId} not found in board after ${retryCount} retries`);
@@ -190,21 +172,21 @@ export async function loadComments(
 		console.debug(`[NostrIntegration] 📥 Loading comments for: ${card.heading}`);
 
 		// 4. Fetch Kind 1 (text note) events with #a tag referencing this card
-		const events = await ndk.fetchEvents({
-			kinds: [1] as number[],
+		const events = await query({
+			kinds: [1],
 			'#a': [cardRef]
 		});
 
-		if (!events || events.size === 0) {
+		if (events.length === 0) {
 			console.debug('[NostrIntegration] 📭 No remote comments found');
 			saveCommentsToStorage(cardId, card.comments || []);
 			return;
 		}
 
-		console.log(`[NostrIntegration] 📬 Found ${events.size} remote comment(s) for ${card.heading}`);
+		console.log(`[NostrIntegration] 📬 Found ${events.length} remote comment(s) for ${card.heading}`);
 
 		// 5. Convert Nostr events to Comment objects
-		const remoteComments: Comment[] = Array.from(events).map(event => {
+		const remoteComments: Comment[] = events.map(event => {
 			return {
 				id: generateDTag(),
 				eventId: event.id!,
@@ -253,20 +235,13 @@ export async function loadComments(
  * - Persists merged comments to BoardStorage and comment cache
  */
 export function subscribeToComments(
-	ndk: NDK | undefined,
 	processedEvents: Set<string>,
-	commentSubscriptions: Map<string, CommentSubscriptionEntry | NDKSubscriptionLike>,
+	commentSubscriptions: Map<string, CommentSubscriptionEntry>,
 	board: Board,
 	cardId: string,
 	onUpdate?: () => void,
 	retryCount = 0
 ): () => void {
-	// 1. Guard: NDK verfügbar?
-	if (!ndk) {
-		console.debug('[NostrIntegration] subscribeToComments: NDK not initialized (normal during app startup)');
-		return () => {};
-	}
-
 	// 2. Guard: Ignore DnD placeholder cards
 	if (cardId.includes('dnd-shadow-placeholder')) {
 		console.debug(`[NostrIntegration] Skipping DnD placeholder: ${cardId}`);
@@ -284,7 +259,6 @@ export function subscribeToComments(
 			let retryCleanup: (() => void) | null = null;
 			const retryTimer = setTimeout(() => {
 				retryCleanup = subscribeToComments(
-					ndk,
 					processedEvents,
 					commentSubscriptions,
 					board,
@@ -316,7 +290,7 @@ export function subscribeToComments(
 	console.debug(`[NostrIntegration] 📡 Subscribing to comments for: ${cardId.substring(5, 12)}...`);
 
 	// 5. Reuse existing subscription if possible (supports multiple consumers)
-	const existingEntry = commentSubscriptions.get(cardId) as CommentSubscriptionEntry | undefined;
+	const existingEntry = commentSubscriptions.get(cardId);
 	if (existingEntry?.sub && existingEntry.cardRef === cardRef) {
 		existingEntry.refCount++;
 		if (onUpdate) {
@@ -330,11 +304,7 @@ export function subscribeToComments(
 
 			existingEntry.refCount = Math.max(0, existingEntry.refCount - 1);
 			if (existingEntry.refCount === 0) {
-				try {
-					existingEntry.sub.stop?.();
-				} catch (err) {
-					console.error('[NostrIntegration] Error stopping comment subscription:', err);
-				}
+				existingEntry.sub.unsubscribe();
 				commentSubscriptions.delete(cardId);
 				console.log(`[NostrIntegration] 🛑 Comment subscription stopped for card ${cardId}`);
 			}
@@ -343,24 +313,12 @@ export function subscribeToComments(
 
 	// 6. If cardRef changed, stop stale subscription before re-creating
 	if (existingEntry?.sub && existingEntry.cardRef !== cardRef) {
-		try {
-			existingEntry.sub.stop?.();
-		} catch {
-			// ignore
-		}
+		existingEntry.sub.unsubscribe();
 		commentSubscriptions.delete(cardId);
 	}
 
-	// 7. Create NDK subscription für Kind 1 events mit #a tag filter
-	const sub = ndk.subscribe(
-		{
-			kinds: [1],
-			'#a': [cardRef]
-		},
-		{ closeOnEose: false }
-	) as unknown as NDKSubscriptionLike;
-
-	sub.on?.('event', async (event: any) => {
+	// 7. Live-Subscription für Kind 1 events mit #a tag filter
+	const sub = liveEvents({ kinds: [1], '#a': [cardRef] }, async (event) => {
 		try {
 			if (processedEvents.has(event.id)) {
 				return;
@@ -396,7 +354,7 @@ export function subscribeToComments(
 			BoardStorage.saveBoard(board);
 			saveCommentsToStorage(cardId, merged);
 
-			const currentEntry = commentSubscriptions.get(cardId) as CommentSubscriptionEntry | undefined;
+			const currentEntry = commentSubscriptions.get(cardId);
 			if (currentEntry) {
 				for (const cb of currentEntry.callbacks) {
 					try {
@@ -432,7 +390,7 @@ export function subscribeToComments(
 
 	// 9. Return cleanup function
 	return () => {
-		const current = commentSubscriptions.get(cardId) as CommentSubscriptionEntry | undefined;
+		const current = commentSubscriptions.get(cardId);
 		if (!current) return;
 
 		if (onUpdate) {
@@ -441,15 +399,9 @@ export function subscribeToComments(
 
 		current.refCount = Math.max(0, current.refCount - 1);
 		if (current.refCount === 0) {
-			if (current.sub && typeof current.sub.stop === 'function') {
-				try {
-					current.sub.stop();
-					commentSubscriptions.delete(cardId);
-					console.log(`[NostrIntegration] 🛑 Comment subscription stopped for card ${cardId}`);
-				} catch (err) {
-					console.error('[NostrIntegration] Error stopping comment subscription:', err);
-				}
-			}
+			current.sub.unsubscribe();
+			commentSubscriptions.delete(cardId);
+			console.log(`[NostrIntegration] 🛑 Comment subscription stopped for card ${cardId}`);
 		}
 	};
 }

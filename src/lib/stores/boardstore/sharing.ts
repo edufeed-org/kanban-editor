@@ -4,8 +4,21 @@
 import { Board, type BoardProps } from '../../classes/BoardModel.js';
 import { BoardRole, type BoardShare } from '../../types/sharing.js';
 import { authStore } from '../authStore.svelte.js';
-import type NDK from '@nostr-dev-kit/ndk';
-import { NDKEvent, nip19 } from '@nostr-dev-kit/ndk';
+import type { EventTemplate, Filter, NostrEvent } from 'nostr-tools';
+import * as nip19 from 'nostr-tools/nip19';
+import { publish, query } from '$lib/nostr/pool';
+import { currentSigner } from '$lib/nostr/signer.svelte';
+
+/** Newest event matching the filter, or null (stands in for NDK's fetchEvent). */
+const fetchLatest = async (filter: Filter): Promise<NostrEvent | null> =>
+    (await query(filter)).sort((a, b) => b.created_at - a.created_at)[0] ?? null;
+
+const template = (kind: number, tags: string[][], content = ''): EventTemplate => ({
+    kind,
+    tags,
+    content,
+    created_at: Math.floor(Date.now() / 1000),
+});
 
 type HiddenBoardEntry = {
     hiddenAt: string;
@@ -175,15 +188,15 @@ export class BoardSharingOperations {
      *
      * Wichtig: Read-only. Funktioniert auch ohne Signer.
      */
-    public static async syncLeftBoardsFromNostr(currentUserPubkey: string, ndk: NDK): Promise<void> {
-        if (!ndk || !currentUserPubkey) return;
+    public static async syncLeftBoardsFromNostr(currentUserPubkey: string): Promise<void> {
+        if (!currentUserPubkey) return;
 
         try {
-            const leftSetEvent: any = await ndk.fetchEvent({
+            const leftSetEvent: any = await fetchLatest({
                 kinds: [30000],
                 authors: [currentUserPubkey],
                 '#d': [LEFT_BOARDS_D_TAG],
-            } as any);
+            });
 
             if (!leftSetEvent) return;
 
@@ -206,9 +219,9 @@ export class BoardSharingOperations {
         }
     }
 
-    private static async upsertLeftBoardsList(boardRef: string, op: 'add' | 'remove', ndk: NDK): Promise<void> {
+    private static async upsertLeftBoardsList(boardRef: string, op: 'add' | 'remove'): Promise<void> {
         // Ohne Signer können wir nicht publizieren. Lokale Hide-Registry ist dann Source-of-Truth.
-        if (!ndk?.signer) {
+        if (!currentSigner()) {
             console.log('ℹ️ NIP-51 Left-Boards: Kein Signer – publish übersprungen (nur lokales Hide)', {
                 op,
                 boardRef,
@@ -225,11 +238,11 @@ export class BoardSharingOperations {
             return;
         }
 
-        const existing: any = await ndk.fetchEvent({
+        const existing: any = await fetchLatest({
             kinds: [30000],
             authors: [currentUser],
             '#d': [LEFT_BOARDS_D_TAG],
-        } as any);
+        });
 
         const existingRefs = new Set<string>(
             (existing?.tags || [])
@@ -241,27 +254,21 @@ export class BoardSharingOperations {
         if (op === 'add') existingRefs.add(boardRef);
         if (op === 'remove') existingRefs.delete(boardRef);
 
-        const ev = new NDKEvent(ndk);
-        ev.kind = 30000;
-        ev.tags = [['d', LEFT_BOARDS_D_TAG]];
-
-        for (const ref of Array.from(existingRefs)) {
-            ev.tags.push(['a', ref]);
-        }
-
-        const relays = await ev.publish();
+        const { event: ev, acceptedBy } = await publish(
+            template(30000, [['d', LEFT_BOARDS_D_TAG], ...Array.from(existingRefs, (ref) => ['a', ref])])
+        );
         console.log('✅ NIP-51 Left-Boards publiziert', {
             op,
             d: LEFT_BOARDS_D_TAG,
             boardRef,
             eventId: ev.id,
-            relays: relays?.size ?? 0,
+            relays: acceptedBy.length,
         });
     }
 
-    private static async publishLeaveRequest(boardRef: string, ownerPubkey: string, ndk: NDK): Promise<void> {
+    private static async publishLeaveRequest(boardRef: string, ownerPubkey: string): Promise<void> {
         // Ohne Signer können wir nicht publizieren.
-        if (!ndk?.signer) {
+        if (!currentSigner()) {
             console.log('ℹ️ Leave-Request: Kein Signer – publish übersprungen', {
                 boardRef,
                 owner: `${ownerPubkey.slice(0, 12)}…`,
@@ -269,32 +276,32 @@ export class BoardSharingOperations {
             return;
         }
 
-        const ev = new NDKEvent(ndk);
-        ev.kind = 30000;
-        ev.tags = [
-            ['d', `${LEAVE_REQUEST_D_TAG_PREFIX}${boardRef}`],
-            ['a', boardRef],
-            ['p', ownerPubkey],
-        ];
-        ev.content = 'leave';
-
-        const relays = await ev.publish();
+        const { event: ev, acceptedBy } = await publish(
+            template(
+                30000,
+                [
+                    ['d', `${LEAVE_REQUEST_D_TAG_PREFIX}${boardRef}`],
+                    ['a', boardRef],
+                    ['p', ownerPubkey],
+                ],
+                'leave'
+            )
+        );
         console.log('✅ Leave-Request publiziert', {
             boardRef,
             owner: `${ownerPubkey.slice(0, 12)}…`,
             eventId: ev.id,
-            relays: relays?.size ?? 0,
+            relays: acceptedBy.length,
         });
     }
 
     private static async publishEditorRoleRequest(
         boardRef: string,
         ownerPubkey: string,
-        ndk: NDK,
         reason?: string,
         role: string = 'editor'
     ): Promise<void> {
-        if (!ndk?.signer) {
+        if (!currentSigner()) {
             console.log('ℹ️ Editor-Request: Kein Signer – publish übersprungen', {
                 boardRef,
                 owner: `${ownerPubkey.slice(0, 12)}…`,
@@ -302,9 +309,7 @@ export class BoardSharingOperations {
             return;
         }
 
-        const ev = new NDKEvent(ndk);
-        ev.kind = 30000;
-        ev.tags = [
+        const tags = [
             ['d', `${EDITOR_REQUEST_D_TAG_PREFIX}${boardRef}`],
             ['a', boardRef],
             ['p', ownerPubkey],
@@ -312,17 +317,15 @@ export class BoardSharingOperations {
         ];
 
         if (reason) {
-            ev.tags.push(['reason', reason]);
+            tags.push(['reason', reason]);
         }
 
-        ev.content = 'editor-request';
-
-        const relays = await ev.publish();
+        const { event: ev, acceptedBy } = await publish(template(30000, tags, 'editor-request'));
         console.log('✅ Editor-Request publiziert', {
             boardRef,
             owner: `${ownerPubkey.slice(0, 12)}…`,
             eventId: ev.id,
-            relays: relays?.size ?? 0,
+            relays: acceptedBy.length,
         });
     }
 
@@ -331,7 +334,6 @@ export class BoardSharingOperations {
      */
     public static async requestEditorRole(
         board: Board,
-        ndk: NDK,
         reason?: string
     ): Promise<void> {
         if (!board?.id || !board?.author) {
@@ -339,7 +341,7 @@ export class BoardSharingOperations {
         }
 
         const boardRef = this.makeBoardAddress(board.id, board.author);
-        await this.publishEditorRoleRequest(boardRef, board.author, ndk, reason);
+        await this.publishEditorRoleRequest(boardRef, board.author, reason);
     }
 
     /**
@@ -353,29 +355,21 @@ export class BoardSharingOperations {
      * Rückgabe: Map requesterPubkey -> { eventId, createdAt }
      */
     public static async loadLeaveRequestsForBoard(
-        boardRef: string,
-        ndk: NDK
+        boardRef: string
     ): Promise<Record<string, LeaveRequestInfo>> {
-        if (!ndk || !boardRef) return {};
+        if (!boardRef) return {};
 
         const dTag = `${LEAVE_REQUEST_D_TAG_PREFIX}${boardRef}`;
-        const filter: any = {
+        const filter: Filter = {
             kinds: [30000],
             '#d': [dTag],
         };
 
         try {
-            let events: Set<any> = new Set();
-
-            if (typeof (ndk as any).fetchEvents === 'function') {
-                events = await (ndk as any).fetchEvents(filter);
-            } else if (typeof (ndk as any).fetchEvent === 'function') {
-                const single = await (ndk as any).fetchEvent(filter);
-                if (single) events = new Set([single]);
-            }
+            const events = await query(filter);
 
             const result: Record<string, LeaveRequestInfo> = {};
-            for (const ev of Array.from(events || [])) {
+            for (const ev of events) {
                 const requester = ev?.pubkey;
                 const eventId = ev?.id;
                 if (!requester || !eventId) continue;
@@ -408,39 +402,22 @@ export class BoardSharingOperations {
      * - reason = optional
      */
     public static async loadEditorRequestsForBoard(
-        boardRef: string,
-        ndk: NDK
+        boardRef: string
     ): Promise<Record<string, EditorRequestInfo>> {
-        if (!ndk || !boardRef) return {};
+        if (!boardRef) return {};
 
         const dTag = `${EDITOR_REQUEST_D_TAG_PREFIX}${boardRef}`;
-        const filter: any = {
+        const filter: Filter = {
             kinds: [30000],
             '#d': [dTag],
         };
 
-        const timeoutMs = 1500;
-        const withTimeout = async <T>(promise: Promise<T>): Promise<T> => {
-            return await Promise.race([
-                promise,
-                new Promise<T>((_, reject) =>
-                    setTimeout(() => reject(new Error('timeout')), timeoutMs)
-                )
-            ]);
-        };
-
         try {
-            let events: Set<any> = new Set();
-
-            if (typeof (ndk as any).fetchEvents === 'function') {
-                events = await withTimeout((ndk as any).fetchEvents(filter));
-            } else if (typeof (ndk as any).fetchEvent === 'function') {
-                const single = await withTimeout((ndk as any).fetchEvent(filter));
-                if (single) events = new Set([single]);
-            }
+            // query never rejects: on timeout it keeps what arrived so far
+            const events = await query(filter, { timeoutMs: 1500 });
 
             const result: Record<string, EditorRequestInfo> = {};
-            for (const ev of Array.from(events || [])) {
+            for (const ev of events) {
                 const requester = ev?.pubkey;
                 const eventId = ev?.id;
                 if (!requester || !eventId) continue;
@@ -461,10 +438,8 @@ export class BoardSharingOperations {
             }
 
             return result;
-        } catch (error: any) {
-            if (error?.message !== 'timeout') {
-                console.warn('⚠️ loadEditorRequestsForBoard fehlgeschlagen (best-effort):', error);
-            }
+        } catch (error) {
+            console.warn('⚠️ loadEditorRequestsForBoard fehlgeschlagen (best-effort):', error);
             return {};
         }
     }
@@ -497,17 +472,12 @@ export class BoardSharingOperations {
      * @param board - Das aktuelle Board
      * @param pubkey - Nostr Public Key (Hex) des neuen Editors
      * @param authStore - AuthStore für Permission-Check
-     * @param ndk - NDK instance für Event-Publishing
      * @throws Error wenn kein Board aktiv oder Nutzer keine Berechtigung
      */
     public static async addEditor(
         board: Board,
-        pubkey: string,
-        ndk: NDK
+        pubkey: string
     ): Promise<void> {
-        if (!ndk) {
-            throw new Error('NDK Instanz erforderlich für addEditor (kein Publish ohne NDK)');
-        }
         // Normalisiere npub → hex falls nötig
         let normalizedPubkey = pubkey;
         if (pubkey.startsWith('npub')) {
@@ -547,7 +517,7 @@ export class BoardSharingOperations {
         
         // 3. Nostr Event publizieren (Board Update)
         try {
-            await this.publishBoardUpdate(board, ndk);
+            await this.publishBoardUpdate(board);
             console.log(`🛰️ Board Event mit neuem Editor publiziert (p-tags=${board.maintainers?.length || 0} maintainers, followers=${board.followers?.length || 0})`);
         } catch (error) {
             console.error('❌ Fehler beim Publizieren des Board-Events:', error);
@@ -564,12 +534,8 @@ export class BoardSharingOperations {
      */
     public static async removeEditor(
         board: Board,
-        pubkey: string,
-        ndk: NDK
+        pubkey: string
     ): Promise<void> {
-        if (!ndk) {
-            throw new Error('NDK Instanz erforderlich für removeEditor');
-        }
         // 1. Validierung
         if (!board) {
             throw new Error('Kein aktives Board');
@@ -593,7 +559,7 @@ export class BoardSharingOperations {
         
         // 3. Nostr Event publizieren (Board Update)
         try {
-            await this.publishBoardUpdate(board, ndk);
+            await this.publishBoardUpdate(board);
             console.log(`🛰️ Board Event ohne Editor publiziert (maintainers=${board.maintainers.length}, followers=${board.followers?.length || 0})`);
         } catch (error) {
             console.error('❌ Fehler beim Publizieren des Board-Events:', error);
@@ -623,8 +589,7 @@ export class BoardSharingOperations {
      */
     public static async addViewer(
         board: Board,
-        pubkey: string,
-        ndk: NDK
+        pubkey: string
     ): Promise<void> {
         console.warn('⚠️ DEPRECATED: addViewer() sollte nicht mehr verwendet werden! Nutze Share-Link System stattdessen.');
         throw new Error('addViewer() ist deprecated. Verwende Share-Link System für Viewer-Management.');
@@ -668,7 +633,7 @@ export class BoardSharingOperations {
         
         // 3. NIP-51 Follow Set Event erstellen/aktualisieren
         try {
-            await this.updateBoardFollowers(board, ndk);
+            await this.updateBoardFollowers(board);
             console.log(`🛰️ NIP-51 Follow Set Event aktualisiert`);
         } catch (error) {
             console.error('❌ Fehler beim Publizieren des Follow Set Events:', error);
@@ -678,7 +643,7 @@ export class BoardSharingOperations {
 
         // 4. Board Event publizieren damit Viewer das Board via #p Subscription sieht
         try {
-            await this.publishBoardUpdate(board, ndk);
+            await this.publishBoardUpdate(board);
             console.log(`🛰️ Board Event mit neuem Viewer publiziert (maintainers=${board.maintainers?.length || 0}, followers=${board.followers.length})`);
         } catch (error) {
             console.error('❌ Fehler beim Publizieren des Board Events für Viewer:', error);
@@ -696,12 +661,8 @@ export class BoardSharingOperations {
      */
     public static async removeViewer(
         board: Board,
-        pubkey: string,
-        ndk: NDK
+        pubkey: string
     ): Promise<void> {
-        if (!ndk) {
-            throw new Error('NDK Instanz erforderlich für removeViewer');
-        }
         // 1. Validierung
         if (!board) {
             throw new Error('Kein aktives Board');
@@ -724,7 +685,7 @@ export class BoardSharingOperations {
         
         // 3. NIP-51 Event aktualisieren
         try {
-            await this.updateBoardFollowers(board, ndk);
+            await this.updateBoardFollowers(board);
             console.log(`🛰️ NIP-51 Follow Set Event aktualisiert`);
         } catch (error) {
             console.error('❌ Fehler beim Publizieren des Follow Set Events:', error);
@@ -737,7 +698,7 @@ export class BoardSharingOperations {
 
         // 4. Board Event publizieren damit Viewer das Board nicht mehr via #p sieht
         try {
-            await this.publishBoardUpdate(board, ndk);
+            await this.publishBoardUpdate(board);
             console.log(`🛰️ Board Event nach Viewer-Entfernung publiziert (maintainers=${board.maintainers?.length || 0}, followers=${board.followers?.length || 0})`);
         } catch (error) {
             console.error('❌ Fehler beim Publizieren des Board Events nach Viewer-Entfernung:', error);
@@ -754,16 +715,14 @@ export class BoardSharingOperations {
     /**
      * Erstellt/Aktualisiert NIP-51 Follow Set Event für Viewer
      */
-    private static async updateBoardFollowers(board: Board, ndk: NDK): Promise<void> {
+    private static async updateBoardFollowers(board: Board): Promise<void> {
         if (!board) return;
         
-        const followEvent = new NDKEvent(ndk);
-        followEvent.kind = 30000; // Follow Sets
-        followEvent.tags = [
+        const followEvent = template(30000, [ // Follow Sets
             ['d', `board-followers-${board.id}`],
             ['title', `Board Followers: ${board.name}`],
             ['description', 'Users following this Kanban board']
-        ];
+        ]);
         
         // Alle Viewer hinzufügen (inklusive Editoren)
         const allViewers = new Set([
@@ -780,15 +739,12 @@ export class BoardSharingOperations {
             followEvent.tags.push(['p', pubkey]);
         });
         
-        followEvent.content = '';
-        const relays = await followEvent.publish();
-        
-        // Prüfe ob mindestens ein Relay geantwortet hat
-        if (!relays || relays.size === 0) {
+        // publish() wirft, wenn kein Relay annimmt
+        const { acceptedBy } = await publish(followEvent).catch(() => {
             throw new Error('⚠️ Keine Relays haben geantwortet. Bitte überprüfen Sie Ihre Relay-Verbindungen in den Einstellungen.');
-        }
+        });
         
-        console.log(`📤 NIP-51 Follow Set Event aktualisiert (${relays.size} Relay(s))`);
+        console.log(`📤 NIP-51 Follow Set Event aktualisiert (${acceptedBy.length} Relay(s))`);
     }
 
     /**
@@ -838,8 +794,7 @@ export class BoardSharingOperations {
      * Lädt Board Follower aus NIP-51 Follow Set Events
      */
     public static async loadBoardFollowers(
-        board: Board,
-        ndk: NDK
+        board: Board
     ): Promise<string[]> {
         try {
             const followSetFilter = {
@@ -848,7 +803,7 @@ export class BoardSharingOperations {
                 '#d': [`board-followers-${board.id}`]
             };
             
-            const followEvent = await ndk.fetchEvent(followSetFilter);
+            const followEvent = await fetchLatest(followSetFilter);
             
             if (followEvent) {
                 const followers = followEvent.tags
@@ -870,14 +825,12 @@ export class BoardSharingOperations {
     /**
      * Publiziert Board-Update mit maintainers als p-tags
      */
-    private static async publishBoardUpdate(board: Board, ndk: NDK): Promise<void> {
-        const event = new NDKEvent(ndk);
-        event.kind = 30301; // Board Event (Kind)
-        event.tags = [
+    private static async publishBoardUpdate(board: Board): Promise<void> {
+        const event = template(30301, [ // Board Event (Kind)
             ['d', board.id],
             ['title', board.name],
             ['description', board.description || '']
-        ];
+        ]);
         
         // Author als p-tag (NIP-51 compliant: publisher)
         if (board.author) {
@@ -912,19 +865,15 @@ export class BoardSharingOperations {
             }
         }
         
-        event.content = '';
-        
         try {
             const tagSummary = event.tags.filter(t => t[0] === 'p').map(t => t[1].substring(0, 12));
             console.log(`🔑 Publish Board Update: id=${board.id} p-tags(count=${tagSummary.length})=${JSON.stringify(tagSummary)}`);
-            const relays = await event.publish();
-            
-            // Prüfe ob mindestens ein Relay geantwortet hat
-            if (!relays || relays.size === 0) {
+            // publish() wirft, wenn kein Relay annimmt
+            const { acceptedBy } = await publish(event).catch(() => {
                 throw new Error('⚠️ Keine Relays haben geantwortet. Bitte überprüfen Sie Ihre Relay-Verbindungen in den Einstellungen.');
-            }
+            });
             
-            console.log(`✅ Board Event publiziert (${relays.size} Relay(s), including maintainers + followers)`);
+            console.log(`✅ Board Event publiziert (${acceptedBy.length} Relay(s), including maintainers + followers)`);
         } catch (error) {
             console.error('❌ Fehler beim Publizieren des Board Events:', error);
             throw error;
@@ -935,14 +884,12 @@ export class BoardSharingOperations {
      * Lädt alle Boards aus Nostr Events, bei denen der aktuelle Nutzer als Maintainer gelistet ist
      * 
      * @param currentUserPubkey - Aktueller Nutzer Pubkey
-     * @param ndk - NDK instance für Event-Loading
      * @returns Array von geteilten Board-Metadaten
      */
     public static async loadSharedBoardsFromNostr(
-        currentUserPubkey: string,
-        ndk: NDK
+        currentUserPubkey: string
     ): Promise<Array<{id: string; name: string; description?: string; createdAt: number; updatedAt?: number; lastAccessed?: number; hasUnseenChanges?: boolean; isShared: boolean; userRole: string; author?: string}>> {
-        if (!ndk || !currentUserPubkey) {
+        if (!currentUserPubkey) {
             return [];
         }
         
@@ -950,8 +897,8 @@ export class BoardSharingOperations {
             console.log('🔍 Lade geteilte Boards für Nutzer:', currentUserPubkey);
             
             // Suche nach Board Events (Kind 30301) wo currentUserPubkey als p-tag gelistet ist (Viewer/Editor)
-            const boardEvents = await ndk.fetchEvents({
-                kinds: [30301 as any], // Board Events
+            const boardEvents = await query({
+                kinds: [30301], // Board Events
                 '#p': [currentUserPubkey], // Nutzer muss als p-tag gelistet sein
                 limit: 50 // Limit für Performance
             });
@@ -1029,7 +976,7 @@ export class BoardSharingOperations {
                         '#d': [`board-followers-${sharedBoard.id}`]
                     };
                     
-                    const followEvent = await ndk.fetchEvent(followSetFilter);
+                    const followEvent = await fetchLatest(followSetFilter);
                     if (followEvent) {
                         const followers = followEvent.tags
                             .filter(tag => tag[0] === 'p')
@@ -1051,7 +998,7 @@ export class BoardSharingOperations {
             }
             
             const filtered = sharedBoards.filter(b => !this.isBoardHidden(b.id, b.author));
-            console.log(`📥 ${filtered.length} geteilte Boards geladen aus ${boardEvents.size} Events (hidden filtered: ${sharedBoards.length - filtered.length})`);
+            console.log(`📥 ${filtered.length} geteilte Boards geladen aus ${boardEvents.length} Events (hidden filtered: ${sharedBoards.length - filtered.length})`);
             return filtered;
             
         } catch (error) {
@@ -1067,17 +1014,11 @@ export class BoardSharingOperations {
      * 
      * @param boardId - Board d-tag
      * @param boardAuthor - Board author pubkey (hex)
-     * @param ndk - NDK instance
      */
     public static async followBoard(
         boardId: string,
-        boardAuthor: string,
-        ndk: NDK
+        boardAuthor: string
     ): Promise<void> {
-        if (!ndk) {
-            throw new Error('NDK erforderlich');
-        }
-        
         const currentUser = authStore.getPubkey();
         if (!currentUser) {
             throw new Error('Nutzer nicht eingeloggt');
@@ -1096,24 +1037,22 @@ export class BoardSharingOperations {
                 '#d': [FOLLOW_SET_D_TAG]
             };
             
-            const existingFollowSet = await ndk.fetchEvent(followSetFilter);
+            const existingFollowSet = await fetchLatest(followSetFilter);
             
             // 2. Board-Referenz erstellen (NIP-01 a-tag Format)
             const boardRef = `30301:${boardAuthor}:${boardId}`;
 
             // Cross-Device: falls Board zuvor per Left-List versteckt wurde, entfernen wir den Eintrag (best-effort)
             try {
-                await this.upsertLeftBoardsList(boardRef, 'remove', ndk);
+                await this.upsertLeftBoardsList(boardRef, 'remove');
             } catch (error) {
                 console.warn('⚠️ followBoard: Entfernen aus Left-List fehlgeschlagen (best-effort):', error);
             }
             
             // 3. Neues Follow-Set Event erstellen
-            const followSetEvent = new NDKEvent(ndk);
-            followSetEvent.kind = 30000;
-            followSetEvent.tags = [
+            const followSetEvent = template(30000, [
                 ['d', FOLLOW_SET_D_TAG] // Follow-Set identifier
-            ];
+            ]);
             
             // Bestehende a-tags übernehmen (wenn vorhanden)
             if (existingFollowSet) {
@@ -1137,7 +1076,7 @@ export class BoardSharingOperations {
             }
             
             // 4. Event signieren und publizieren
-            await followSetEvent.publish();
+            await publish(followSetEvent);
             console.log(`✅ Board zu Follow-Set hinzugefügt: ${boardRef}`);
             
         } catch (error) {
@@ -1152,17 +1091,11 @@ export class BoardSharingOperations {
      * 
      * @param boardId - Board d-tag
      * @param boardAuthor - Board author pubkey (hex)
-     * @param ndk - NDK instance
      */
     public static async unfollowBoard(
         boardId: string,
-        boardAuthor: string,
-        ndk: NDK
+        boardAuthor: string
     ): Promise<void> {
-        if (!ndk) {
-            throw new Error('NDK erforderlich');
-        }
-        
         const currentUser = authStore.getPubkey();
         if (!currentUser) {
             throw new Error('Nutzer nicht eingeloggt');
@@ -1178,7 +1111,7 @@ export class BoardSharingOperations {
                 '#d': [FOLLOW_SET_D_TAG]
             };
             
-            const existingFollowSet = await ndk.fetchEvent(followSetFilter);
+            const existingFollowSet = await fetchLatest(followSetFilter);
             
             if (!existingFollowSet) {
                 console.log('ℹ️ Kein Follow-Set vorhanden');
@@ -1189,11 +1122,9 @@ export class BoardSharingOperations {
             const boardRef = `30301:${boardAuthor}:${boardId}`;
             
             // 3. Neues Follow-Set ohne das Board erstellen
-            const followSetEvent = new NDKEvent(ndk);
-            followSetEvent.kind = 30000;
-            followSetEvent.tags = [
+            const followSetEvent = template(30000, [
                 ['d', FOLLOW_SET_D_TAG]
-            ];
+            ]);
             
             // Alle a-tags AUSSER das zu entfernende Board
             const remainingATags = existingFollowSet.tags
@@ -1205,7 +1136,7 @@ export class BoardSharingOperations {
             });
             
             // 4. Event signieren und publizieren
-            await followSetEvent.publish();
+            await publish(followSetEvent);
             console.log(`✅ Board aus Follow-Set entfernt: ${boardRef}`);
             
         } catch (error) {
@@ -1219,12 +1150,10 @@ export class BoardSharingOperations {
      * 
      * @param boardId - Board ID
      * @param currentUserPubkey - Aktueller Nutzer Pubkey
-     * @param ndk - NDK instance für Event-Publishing
      */
     public static async leaveBoard(
         boardId: string,
         currentUserPubkey: string,
-        ndk?: NDK,
         boardAuthor?: string
     ): Promise<void> {
         try {
@@ -1251,30 +1180,25 @@ export class BoardSharingOperations {
                 });
             }
 
-            // 2) Wenn NDK verfügbar: best-effort Rolle erkennen + unfollow (Viewer-Fall)
-            if (!ndk) {
-                console.log('ℹ️ leaveBoard: Kein NDK – nur lokal versteckt');
-                return;
-            }
-
+            // 2) Best-effort Rolle erkennen + unfollow (Viewer-Fall)
             let resolvedAuthor = boardAuthor;
 
             // Falls kein Author bekannt: best-effort über Board Event auflösen
             if (!resolvedAuthor) {
-                const eventAny = await ndk.fetchEvent({
-                    kinds: [30301 as any],
+                const eventAny = await fetchLatest({
+                    kinds: [30301],
                     '#d': [boardId]
-                } as any);
+                });
                 if (eventAny?.pubkey) {
                     resolvedAuthor = eventAny.pubkey;
                 }
             }
 
-            const filter: any = resolvedAuthor
-                ? { kinds: [30301 as any], authors: [resolvedAuthor], '#d': [boardId] }
-                : { kinds: [30301 as any], '#d': [boardId] };
+            const filter: Filter = resolvedAuthor
+                ? { kinds: [30301], authors: [resolvedAuthor], '#d': [boardId] }
+                : { kinds: [30301], '#d': [boardId] };
 
-            const boardEvent: any = await ndk.fetchEvent(filter);
+            const boardEvent: any = await fetchLatest(filter);
             const pTags: string[] = boardEvent?.tags
                 ? boardEvent.tags.filter((t: any) => t[0] === 'p').map((t: any) => t[1])
                 : [];
@@ -1287,7 +1211,7 @@ export class BoardSharingOperations {
             if (resolvedAuthor) {
                 const boardRef = `30301:${resolvedAuthor}:${boardId}`;
                 try {
-                    await this.upsertLeftBoardsList(boardRef, 'add', ndk);
+                    await this.upsertLeftBoardsList(boardRef, 'add');
                 } catch (error) {
                     console.warn('⚠️ leaveBoard: Left-List Update fehlgeschlagen (best-effort):', error);
                 }
@@ -1295,7 +1219,7 @@ export class BoardSharingOperations {
                 // 2.6) Leave Request: Editor kann Owner nicht selbst aus p-tags entfernen → Request an Owner
                 if (isEditor && canonicalOwner) {
                     try {
-                        await this.publishLeaveRequest(boardRef, canonicalOwner, ndk);
+                        await this.publishLeaveRequest(boardRef, canonicalOwner);
                     } catch (error) {
                         console.warn('⚠️ leaveBoard: Leave-Request Publish fehlgeschlagen (best-effort):', error);
                     }
@@ -1306,7 +1230,7 @@ export class BoardSharingOperations {
             //    Editor-Fall: kann nicht aus p-tags entfernt werden → lokale Hide-Registry ist Source of Truth.
             if (!isEditor && resolvedAuthor) {
                 try {
-                    await this.unfollowBoard(boardId, resolvedAuthor, ndk);
+                    await this.unfollowBoard(boardId, resolvedAuthor);
                 } catch (error) {
                     console.warn('⚠️ leaveBoard: Unfollow fehlgeschlagen (Board bleibt lokal versteckt):', error);
                 }
@@ -1324,17 +1248,15 @@ export class BoardSharingOperations {
      * Dies sind Boards, denen der User via "Folgen" folgt (Viewer-Rolle)
      * 
      * @param currentUserPubkey - Aktueller Nutzer Pubkey
-     * @param ndk - NDK instance
      * @returns Array von Board-Metadaten
      */
     public static async loadFollowedBoardsFromNostr(
-        currentUserPubkey: string,
-        ndk: NDK
+        currentUserPubkey: string
     ): Promise<Array<{id: string; name: string; description?: string; createdAt: number; updatedAt?: number; isShared: boolean; userRole: string; author?: string}>> {
         console.log(`🔍 loadFollowedBoardsFromNostr called with pubkey: ${currentUserPubkey.slice(0, 8)}...`);
         
-        if (!ndk || !currentUserPubkey) {
-            console.log('⚠️ NDK oder currentUserPubkey nicht verfügbar für Follow-Set Loading');
+        if (!currentUserPubkey) {
+            console.log('⚠️ currentUserPubkey nicht verfügbar für Follow-Set Loading');
             return [];
         }
         
@@ -1348,7 +1270,7 @@ export class BoardSharingOperations {
                 '#d': ['kanban-boards']
             };
             
-            const followSetEvent = await ndk.fetchEvent(followSetFilter);
+            const followSetEvent = await fetchLatest(followSetFilter);
             
             if (!followSetEvent) {
                 console.log('ℹ️ Kein Follow-Set Event gefunden (NIP-51 Kind 30000)');
@@ -1380,8 +1302,8 @@ export class BoardSharingOperations {
                     console.log(`🔄 Lade Board ${boardId.slice(0, 8)}... von Author ${boardAuthor.slice(0, 8)}...`);
                     
                     // Board Event laden
-                    const boardEvent = await ndk.fetchEvent({
-                        kinds: [30301 as any],
+                    const boardEvent = await fetchLatest({
+                        kinds: [30301],
                         authors: [boardAuthor],
                         '#d': [boardId]
                     });
@@ -1436,16 +1358,14 @@ export class BoardSharingOperations {
      * 
      * @param boardId - Board D-Tag
      * @param boardAuthor - Board-Ersteller Pubkey
-     * @param ndk - NDK instance
      * @returns Board-Props Objekt oder null wenn nicht gefunden
      */
     public static async fetchBoardFromNostr(
         boardId: string,
-        boardAuthor: string,
-        ndk: NDK
+        boardAuthor: string
     ): Promise<BoardProps | null> {
-        if (!ndk || !boardId || !boardAuthor) {
-            throw new Error('NDK, Board-ID und Autor erforderlich');
+        if (!boardId || !boardAuthor) {
+            throw new Error('Board-ID und Autor erforderlich');
         }
         
         console.log(`🔍 Lade Board-Vorschau: ${boardId} von ${boardAuthor}`);
@@ -1458,7 +1378,7 @@ export class BoardSharingOperations {
                 '#d': [boardId]
             };
             
-            const event = await ndk.fetchEvent(filter);
+            const event = await fetchLatest(filter);
             
             if (!event) {
                 console.warn(`⚠️ Board nicht gefunden: ${boardId}`);
@@ -1469,7 +1389,7 @@ export class BoardSharingOperations {
             
             // Event zu Board Props konvertieren
             const { nostrEventToBoard } = await import('$lib/utils/nostrEvents.js');
-            const boardProps = nostrEventToBoard(event as unknown as import('nostr-tools').NostrEvent); // NDK read path, Task 3
+            const boardProps = nostrEventToBoard(event);
             
             console.log(`✅ Board-Vorschau erstellt:`, boardProps);
             return boardProps;

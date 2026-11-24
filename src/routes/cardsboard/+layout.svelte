@@ -4,7 +4,8 @@
  * Enthält: Topbar, Left Sidebar (BoardsList), Right Sidebar (AI), Board-Rendering
  * Child-Pages liefern nur Overlays/Dialogs via {@render children()}
  */
-import { onMount, onDestroy } from 'svelte';
+import { onMount, onDestroy, getContext } from 'svelte';
+import type NDK from '@nostr-dev-kit/ndk';
 import { base } from '$app/paths';
 import Board from "./Board.svelte";
 import BoardsList from "./BoardsList.svelte";
@@ -25,6 +26,8 @@ import { toast } from "svelte-sonner";
 import MenuIcon from '@lucide/svelte/icons/menu';
 
 let { children } = $props();
+// presence still runs on NDK until Task 6
+const ndk = getContext<NDK>('ndk');
 
 // Hamburger Menu State für Board-Einstellungen
 let hamburgerMenuOpen = $state(false);
@@ -161,7 +164,6 @@ $effect(() => {
 	
 	// Async initialization and tracking
 	(async () => {
-		const ndk = boardStore.nostrIntegration?.getNDK();
 		if (ndk && boardStore.ndkReady) {
 			// Initialize on first use
 			if (!presenceStore['ndk']) {

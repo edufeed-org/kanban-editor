@@ -5,43 +5,27 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { Subject } from 'rxjs';
 import { NostrIntegration } from './nostr';
 import { Board, Card, Column, type Comment } from '$lib/classes/BoardModel';
-import type NDK from '@nostr-dev-kit/ndk';
+import { pool, setDefaultRelays } from '$lib/nostr/pool';
+import { eventStore } from '$lib/nostr/store';
 
-// Mock NDK
-const createMockNDK = () => {
-    const subscribers: Array<{
-        filter: any;
-        options: any;
-        eventHandlers: Array<(event: any) => void>;
-        stop: () => void;
-    }> = [];
+// Store: accept unsigned test events (signature checks are covered in pool.spec.ts)
+vi.mock('$lib/nostr/store', () => ({ eventStore: { add: vi.fn((e: any) => e) } }));
 
+// Mock pool.subscription: each call gets its own Subject
+const createMockPool = () => {
+    const subjects: Subject<any>[] = [];
+    vi.spyOn(pool, 'subscription').mockImplementation(() => {
+        const s = new Subject<any>();
+        subjects.push(s);
+        return s as any;
+    });
     return {
-        subscribe: vi.fn((filter: any, options: any) => {
-            const handlers: Array<(event: any) => void> = [];
-            const subscription = {
-                filter,
-                options,
-                eventHandlers: handlers,
-                on: vi.fn((eventType: string, handler: (event: any) => void) => {
-                    if (eventType === 'event') {
-                        handlers.push(handler);
-                    }
-                }),
-                stop: vi.fn()
-            };
-            subscribers.push(subscription);
-            return subscription;
-        }),
-        _getSubscribers: () => subscribers,
-        _triggerEvent: (event: any) => {
-            subscribers.forEach(sub => {
-                sub.eventHandlers.forEach(handler => handler(event));
-            });
-        }
-    } as unknown as NDK;
+        _getSubscribers: () => subjects,
+        _triggerEvent: (event: any) => subjects.forEach(s => s.next(event))
+    };
 };
 
 // Mock Event Factory
@@ -56,7 +40,7 @@ const createMockEvent = (content: string, pubkey: string, timestamp: number = 17
 
 describe('NostrIntegration.subscribeToComments()', () => {
     let nostrIntegration: NostrIntegration;
-    let mockNDK: ReturnType<typeof createMockNDK>;
+    let mockPool: ReturnType<typeof createMockPool>;
     let mockBoard: Board;
     let mockCard: Card;
 
@@ -91,10 +75,12 @@ describe('NostrIntegration.subscribeToComments()', () => {
         column.addCard(mockCard);
         mockBoard.addColumn(column);
 
-        // Initialize NostrIntegration with mock NDK
-        mockNDK = createMockNDK();
+        // Initialize NostrIntegration with mocked pool
+        vi.restoreAllMocks();
+        setDefaultRelays(['wss://r']);
+        mockPool = createMockPool();
         nostrIntegration = new NostrIntegration();
-        (nostrIntegration as any).ndk = mockNDK;
+        (nostrIntegration as any).ready = true;
         (nostrIntegration as any).processedEvents = new Set<string>();
     });
 
@@ -103,12 +89,13 @@ describe('NostrIntegration.subscribeToComments()', () => {
         const cleanup = nostrIntegration.subscribeToComments(mockBoard, 'card-1');
 
         // Assert
-        expect(mockNDK.subscribe).toHaveBeenCalledWith(
+        expect(pool.subscription).toHaveBeenCalledWith(
+            ['wss://r'],
             {
                 kinds: [1],
                 '#a': ['30302:npub1cardauthor:card-1']
             },
-            { closeOnEose: false }
+            expect.anything()
         );
 
         cleanup();
@@ -124,7 +111,7 @@ describe('NostrIntegration.subscribeToComments()', () => {
         const cleanup = nostrIntegration.subscribeToComments(mockBoard, 'card-1', onUpdate);
 
         // Trigger event
-        (mockNDK as any)._triggerEvent(mockEvent);
+        (mockPool as any)._triggerEvent(mockEvent);
 
         // Wait for async processing
         await new Promise(resolve => setTimeout(resolve, 10));
@@ -153,10 +140,10 @@ describe('NostrIntegration.subscribeToComments()', () => {
         const cleanup = nostrIntegration.subscribeToComments(mockBoard, 'card-1', onUpdate);
 
         // Trigger same event twice
-        (mockNDK as any)._triggerEvent(mockEvent);
+        (mockPool as any)._triggerEvent(mockEvent);
         await new Promise(resolve => setTimeout(resolve, 10));
         
-        (mockNDK as any)._triggerEvent(mockEvent);
+        (mockPool as any)._triggerEvent(mockEvent);
         await new Promise(resolve => setTimeout(resolve, 10));
 
         // Assert - Comment sollte nur einmal gemerged werden
@@ -175,7 +162,7 @@ describe('NostrIntegration.subscribeToComments()', () => {
 
         // Act
         const cleanup = nostrIntegration.subscribeToComments(mockBoard, 'card-1');
-        (mockNDK as any)._triggerEvent(mockEvent);
+        (mockPool as any)._triggerEvent(mockEvent);
         await new Promise(resolve => setTimeout(resolve, 10));
 
         // Assert
@@ -192,7 +179,7 @@ describe('NostrIntegration.subscribeToComments()', () => {
 
         // Act
         const cleanup = nostrIntegration.subscribeToComments(mockBoard, 'card-1', onUpdate);
-        (mockNDK as any)._triggerEvent(mockEvent);
+        (mockPool as any)._triggerEvent(mockEvent);
         await new Promise(resolve => setTimeout(resolve, 10));
 
         // Assert
@@ -206,23 +193,23 @@ describe('NostrIntegration.subscribeToComments()', () => {
         const cleanup = nostrIntegration.subscribeToComments(mockBoard, 'card-1');
 
         // Assert - Subscription wurde erstellt
-        const subscribers = (mockNDK as any)._getSubscribers();
+        const subscribers = (mockPool as any)._getSubscribers();
         expect(subscribers.length).toBe(1);
 
         // Act - Cleanup ausführen
         cleanup();
 
-        // Assert - Subscription.stop() wurde aufgerufen
-        expect(subscribers[0].stop).toHaveBeenCalled();
+        // Assert - Subscription wurde beendet (unsubscribe)
+        expect(subscribers[0].observed).toBe(false);
     });
 
-    it('should handle NDK not initialized gracefully', () => {
+    it('should handle Nostr not initialized gracefully', () => {
         // Arrange
-        const nostrIntegrationNoNDK = new NostrIntegration();
-        // NDK bleibt undefined
+        const nostrIntegrationNotReady = new NostrIntegration();
+        // initialize() wurde nicht aufgerufen
 
         // Act
-        const cleanup = nostrIntegrationNoNDK.subscribeToComments(mockBoard, 'card-1');
+        const cleanup = nostrIntegrationNotReady.subscribeToComments(mockBoard, 'card-1');
 
         // Assert - Return no-op cleanup function
         expect(cleanup).toBeTypeOf('function');
@@ -246,16 +233,16 @@ describe('NostrIntegration.subscribeToComments()', () => {
         const cleanup2 = nostrIntegration.subscribeToComments(mockBoard, 'card-1');
 
         // Assert - Only one underlying subscription should exist
-        const subscribers = (mockNDK as any)._getSubscribers();
+        const subscribers = (mockPool as any)._getSubscribers();
         expect(subscribers.length).toBe(1);
 
         // First cleanup should NOT stop the subscription yet
         cleanup1();
-        expect(subscribers[0].stop).not.toHaveBeenCalled();
+        expect(subscribers[0].observed).toBe(true);
 
         // Second cleanup should stop it
         cleanup2();
-        expect(subscribers[0].stop).toHaveBeenCalledTimes(1);
+        expect(subscribers[0].observed).toBe(false);
     });
 
     it('should call multiple onUpdate callbacks for the same card subscription', async () => {
@@ -268,7 +255,7 @@ describe('NostrIntegration.subscribeToComments()', () => {
         const event = createMockEvent('New comment', 'npub1user', 1736942400);
         event.tags = [['a', '30302:npub1cardauthor:card-1', '']];
 
-        (mockNDK as any)._triggerEvent(event);
+        (mockPool as any)._triggerEvent(event);
         await new Promise(resolve => setTimeout(resolve, 10));
 
         expect(onUpdate1).toHaveBeenCalledTimes(1);
@@ -300,16 +287,28 @@ describe('NostrIntegration.subscribeToComments()', () => {
         // Manually set #a tag to match card-1
         event1.tags = [['a', '30302:npub1cardauthor:card-1']];
         
-        (mockNDK as any)._triggerEvent(event1);
+        (mockPool as any)._triggerEvent(event1);
         await new Promise(resolve => setTimeout(resolve, 10));
 
         // Assert - Only card-1 callback was invoked
         expect(onUpdate1).toHaveBeenCalled();
         // Both cards receive the event because mock doesn't filter by #a tag
-        // This is expected in mock - real NDK would filter properly
+        // This is expected in mock - real relays would filter properly
 
         cleanup1();
         cleanup2();
+    });
+
+    it('should ignore events the event store rejects (bad signature / deleted)', async () => {
+        const onUpdate = vi.fn();
+        const cleanup = nostrIntegration.subscribeToComments(mockBoard, 'card-1', onUpdate);
+        vi.mocked(eventStore.add).mockReturnValueOnce(null as any);
+        (mockPool as any)._triggerEvent(createMockEvent('Forged', 'npub1evil', 1736942400));
+        await new Promise(resolve => setTimeout(resolve, 10));
+
+        expect(mockBoard.findCardAndColumn('card-1')!.card.comments?.some(c => c.text === 'Forged')).toBe(false);
+        expect(onUpdate).not.toHaveBeenCalled();
+        cleanup();
     });
 
     it('should persist comments to localStorage after merge', async () => {
@@ -321,7 +320,7 @@ describe('NostrIntegration.subscribeToComments()', () => {
 
         // Act
         const cleanup = nostrIntegration.subscribeToComments(mockBoard, 'card-1');
-        (mockNDK as any)._triggerEvent(mockEvent);
+        (mockPool as any)._triggerEvent(mockEvent);
         await new Promise(resolve => setTimeout(resolve, 10));
 
         // Assert - BoardStorage.saveBoard() was called

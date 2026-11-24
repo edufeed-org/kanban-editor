@@ -16,9 +16,7 @@ describe('BoardStore.forceReloadCurrentBoardFromNostr()', () => {
 
 		// Für diese Tests simulieren wir, dass Nostr initialisiert ist
 		(store as any).ndkReady = true;
-		(store as any).nostrIntegration = {
-			getNDK: () => ({})
-		};
+		(store as any).nostrIntegration = { ready: true };
 	});
 
 	afterEach(() => {

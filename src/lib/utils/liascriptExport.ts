@@ -2,7 +2,9 @@
 
 import type { Board, Column, Card, Comment } from '$lib/classes/BoardModel';
 import { settingsStore } from '$lib/stores/settingsStore.svelte';
-import { nip19 } from '@nostr-dev-kit/ndk';
+import * as nip19 from 'nostr-tools/nip19';
+import type { EventTemplate } from 'nostr-tools';
+import { publish } from '$lib/nostr/pool';
 
 /**
  * Konvertiert ein Board zu LiaScript Markdown
@@ -217,13 +219,6 @@ export async function publishBoardAsLiaScriptToNostr(
 	boardStore: any
 ): Promise<string | null> {
 	try {
-		// 1. NDK instanz holen
-		const ndk = boardStore.nostrIntegration?.getNDK();
-		if (!ndk) {
-			console.error('❌ NDK nicht verfügbar');
-			return null;
-		}
-
 		// 2. Optional: Normales Board-Event publizieren (falls noch nicht geschehen)
 		if (!board.eventId && board.publishState !== 'published') {
 			console.log('📤 Publiziere zuerst normales Board-Event...');
@@ -237,20 +232,18 @@ export async function publishBoardAsLiaScriptToNostr(
 
 		// 4. LiaScript-Event erstellen (Kind 30023: Long-form Content)
 		console.log('📤 Erstelle LiaScript-Event...');
-		const { NDKEvent } = await import('@nostr-dev-kit/ndk');
-		const event = new NDKEvent(ndk);
-		
-		event.kind = 30023; // Long-form Content (NIP-23)
-		event.content = markdown; // LiaScript-Markdown als Content
-		
-
-		// Tags für LiaScript-Event
-		event.tags = [
-			['d', `liascript-${board.id}`], // Eindeutige ID für replaceability
-			['title', board.name || 'Kanban Board'],
-			['published_at', Math.floor(Date.now() / 1000).toString()],
-			['t', 'liascript'], // Tag für LiaScript-Content
-		];
+		const event: EventTemplate = {
+			kind: 30023, // Long-form Content (NIP-23)
+			content: markdown, // LiaScript-Markdown als Content
+			created_at: Math.floor(Date.now() / 1000),
+			// Tags für LiaScript-Event
+			tags: [
+				['d', `liascript-${board.id}`], // Eindeutige ID für replaceability
+				['title', board.name || 'Kanban Board'],
+				['published_at', Math.floor(Date.now() / 1000).toString()],
+				['t', 'liascript'], // Tag für LiaScript-Content
+			],
+		};
 
 		// Optional: Board-Tags hinzufügen
 		if (board.tags && board.tags.length > 0) {
@@ -278,19 +271,20 @@ export async function publishBoardAsLiaScriptToNostr(
 			return null;
 		}
 
-		// Event signieren und publizieren
-		const publishedRelays = await event.publish();
-		
-		if (!publishedRelays || publishedRelays.size === 0) {
-			console.error('❌ Event konnte nicht publiziert werden');
+		// Event signieren und publizieren (publish() wirft, wenn kein Relay annimmt)
+		let published: Awaited<ReturnType<typeof publish>>;
+		try {
+			published = await publish(event, relays);
+		} catch (error) {
+			console.error('❌ Event konnte nicht publiziert werden', error);
 			return null;
 		}
 
-		console.log(`✅ LiaScript-Event publiziert zu ${publishedRelays.size} Relay(s)`);
-		console.log('📝 Event-ID:', event.id);
+		console.log(`✅ LiaScript-Event publiziert zu ${published.acceptedBy.length} Relay(s)`);
+		console.log('📝 Event-ID:', published.event.id);
 
 		// 6. LiaScript Viewer Link generieren
-		const link = generateLiaScriptViewerLink(event.id!);
+		const link = generateLiaScriptViewerLink(published.event.id);
 		return link;
 
 	} catch (error) {

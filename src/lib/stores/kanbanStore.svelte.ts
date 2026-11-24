@@ -2,11 +2,10 @@ import { Board, Card, Chat, type CardProps, type ColumnProps, type BoardProps } 
 import { BoardRole, type BoardShare } from '../types/sharing.js';
 import { authStore } from './authStore.svelte.js';
 import { settingsStore } from './settingsStore.svelte.js';
-import { defaultRelays } from '$lib/nostr/pool';
+import { defaultRelays, query } from '$lib/nostr/pool';
 import { initializeSyncManager } from './syncManager.svelte.js';
 import { generateDTag } from '../utils/idGenerator.js';
-import type NDK from '@nostr-dev-kit/ndk';
-import type { NDKKind } from '@nostr-dev-kit/ndk';
+import type { Filter, NostrEvent } from 'nostr-tools';
 import {
     BoardStorage,
     NostrIntegration,
@@ -31,6 +30,10 @@ export type { CardItem, UIColumn };
 // ============================================================================
 // BOARD STORE (SVELTE 5 RUNES) - REFACTORED
 // ============================================================================
+
+/** Newest event matching the filter, or null (stands in for NDK's fetchEvent). */
+const fetchLatest = async (filter: Filter, relays?: string[]): Promise<NostrEvent | null> =>
+    (await query(filter, { relays })).sort((a, b) => b.created_at - a.created_at)[0] ?? null;
 
 export class BoardStore {
     private static BOARDS_LIST_KEY = 'kanban-boards-list';
@@ -117,7 +120,7 @@ export class BoardStore {
         // 📋 KRITISCH: Geteilte Boards neu laden nach Auth-Änderung
         // Ohne dies verliert der User nach Refresh alle gefolgten Boards!
         const currentUser = authStore.getPubkey();
-        if (currentUser && this.nostrIntegration?.getNDK()) {
+        if (currentUser && this.nostrIntegration?.ready) {
             try {
                 console.log('📥 Loading shared boards after auth change...');
                 await this.loadSharedBoardsAsync(currentUser);
@@ -699,24 +702,23 @@ export class BoardStore {
         const sharedMeta = this.cachedSharedBoards.find(b => b.id === boardId);
         if (!sharedMeta) return false;
 
-        const ndk = this.nostrIntegration?.getNDK();
-        if (!ndk) {
-            console.warn(`⚠️ NDK nicht initialisiert – Rekonstruktion von ${boardId} verschoben`);
+        if (!this.nostrIntegration?.ready) {
+            console.warn(`⚠️ Nostr nicht initialisiert – Rekonstruktion von ${boardId} verschoben`);
             return false;
         }
 
         const author = sharedMeta.author;
-        const filter: any = author
+        const filter: Filter = author
             ? { kinds: [30301], authors: [author], '#d': [boardId] }
             : { kinds: [30301], '#d': [boardId] };
         try {
-            const event = await ndk.fetchEvent(filter);
+            const event = await fetchLatest(filter);
             if (!event) {
                 console.warn(`⚠️ Kein Remote-Event für Shared Board ${boardId} gefunden`);
                 return false;
             }
             const { nostrEventToBoard } = await import('../utils/nostrEvents.js');
-            const boardProps = nostrEventToBoard(event as unknown as import('nostr-tools').NostrEvent); // NDK read path, Task 3
+            const boardProps = nostrEventToBoard(event);
             if (!boardProps.id) return false;
             const reconstructed = new Board(boardProps);
             BoardStorage.saveBoard(reconstructed);
@@ -751,8 +753,7 @@ export class BoardStore {
     ): Promise<'recovered' | 'still-deleted' | 'unknown'> {
         if (!isBoardTombstoned(boardId)) return 'recovered';
 
-        const ndk = this.nostrIntegration?.getNDK();
-        if (!ndk) return 'unknown';
+        if (!this.nostrIntegration?.ready) return 'unknown';
 
         const sharedMeta = this.cachedSharedBoards.find(b => b.id === boardId);
         const author = explicitAuthor || sharedMeta?.author;
@@ -760,8 +761,8 @@ export class BoardStore {
 
         try {
             // 1) Latest board event (acts as "board is still alive" signal)
-            const boardEvent = await ndk.fetchEvent({
-                kinds: [30301 as unknown as NDKKind],
+            const boardEvent = await fetchLatest({
+                kinds: [30301],
                 authors: [author],
                 '#d': [boardId]
             });
@@ -771,8 +772,8 @@ export class BoardStore {
 
             // 2) Latest deletion event for this board address
             // We scope by authors:[author] to avoid unrelated/malicious deletion events.
-            const deletionEvent = await ndk.fetchEvent({
-                kinds: [5 as unknown as NDKKind],
+            const deletionEvent = await fetchLatest({
+                kinds: [5],
                 authors: [author],
                 '#a': [`30301:${author}:${boardId}`]
             });
@@ -923,10 +924,10 @@ export class BoardStore {
     // NOSTR INTEGRATION (delegiert zu NostrIntegration)
     // ============================================================================
     
-    public async initializeNostr(ndk: NDK): Promise<void> {
+    public async initializeNostr(): Promise<void> {
         initializeSyncManager();
         
-        await this.nostrIntegration.initialize(ndk, async () => {
+        await this.nostrIntegration.initialize(async () => {
             await this.loadBoardsFromNostr();
         });
         
@@ -937,7 +938,7 @@ export class BoardStore {
         
         // 🚀 Signal that NDK is ready - components can now safely use Nostr methods
         this.ndkReady = true;
-        console.log('[BoardStore] ✅ NDK ready signal set - components can now use Nostr');
+        console.log('[BoardStore] ✅ Nostr ready signal set - components can now use Nostr');
     }
 
     public async loadBoardsFromNostr(): Promise<void> {
@@ -1133,9 +1134,9 @@ export class BoardStore {
         const boardId = this.board.id;
         const clearLocalCache = options?.clearLocalCache ?? true;
 
-        // Guard: NostrIntegration muss NDK haben
-        if (!this.nostrIntegration?.getNDK()) {
-            throw new Error('NDK ist nicht verfügbar');
+        // Guard: NostrIntegration muss initialisiert sein
+        if (!this.nostrIntegration?.ready) {
+            throw new Error('Nostr ist nicht verfügbar');
         }
 
         // Guard: Relays konfiguriert (der applesauce-Pool verbindet lazy, daher kein Verbindungszaehler)
@@ -1362,9 +1363,8 @@ export class BoardStore {
         try {
             console.log(`🔍 loadSharedBoardsAsync called with pubkey: ${currentUserPubkey.slice(0, 8)}...`);
             
-            const ndk = this.nostrIntegration.getNDK();
-            if (!ndk) {
-                console.warn('⚠️ NDK nicht verfügbar für Shared Boards Loading');
+            if (!this.nostrIntegration.ready) {
+                console.warn('⚠️ Nostr nicht verfügbar für Shared Boards Loading');
                 return;
             }
 
@@ -1379,20 +1379,14 @@ export class BoardStore {
 
             // 0️⃣ Cross-Device Leave: Sync Left-Boards Liste (NIP-51) → Hide Registry
             // Damit werden verlassene Boards schon beim Discovery/Load konsequent gefiltert.
-            await BoardSharingOperations.syncLeftBoardsFromNostr(currentUserPubkey, ndk);
+            await BoardSharingOperations.syncLeftBoardsFromNostr(currentUserPubkey);
             
             // 1️⃣ Lade Boards wo User in p-tags ist (OWNER/EDITOR)
-            const sharedBoards = await BoardSharingOperations.loadSharedBoardsFromNostr(
-                currentUserPubkey,
-                ndk
-            );
+            const sharedBoards = await BoardSharingOperations.loadSharedBoardsFromNostr(currentUserPubkey);
             console.log(`✅ p-tags Boards: ${sharedBoards.length}`);
             
             // 2️⃣ Lade Boards aus User's eigenem Follow-Set (VIEWER)
-            const followedBoards = await BoardSharingOperations.loadFollowedBoardsFromNostr(
-                currentUserPubkey,
-                ndk
-            );
+            const followedBoards = await BoardSharingOperations.loadFollowedBoardsFromNostr(currentUserPubkey);
             console.log(`✅ Follow-Set Boards: ${followedBoards.length}`);
 
             // ⚠️ KRITISCH: Merge mit existierendem Cache, nicht ersetzen!
@@ -1437,9 +1431,8 @@ export class BoardStore {
         }
         
         try {
-            const ndk = this.nostrIntegration.getNDK();
             const cached = this.cachedSharedBoards.find(b => b.id === boardId);
-            await BoardSharingOperations.leaveBoard(boardId, currentUserPubkey, ndk, cached?.author);
+            await BoardSharingOperations.leaveBoard(boardId, currentUserPubkey, cached?.author);
             
             // Entferne Board aus dem Cache der geteilten Boards
             this.cachedSharedBoards = this.cachedSharedBoards.filter(b => b.id !== boardId);
@@ -2655,9 +2648,8 @@ export class BoardStore {
      * @returns true wenn erfolgreich publiziert
      */
     public async publishShortlink(slug: string): Promise<boolean> {
-        const ndk = this.nostrIntegration?.getNDK();
-        if (!ndk) {
-            console.error('[BoardStore] ❌ NDK nicht verfügbar für Shortlink-Publish');
+        if (!this.nostrIntegration?.ready) {
+            console.error('[BoardStore] ❌ Nostr nicht verfügbar für Shortlink-Publish');
             return false;
         }
 
@@ -2753,12 +2745,10 @@ export class BoardStore {
         clipboardData: DataTransfer | ClipboardEvent['clipboardData']
     ): Promise<{ success: boolean; type?: string; debug?: any; error?: string }> {
         const author = this.getSafeAuthor();
-        const ndk = this.nostrIntegration?.getNDK();
         const result = await pasteHandler.handlePaste(clipboardData, {
             target: 'card',
             cardId,
-            author,
-            ndk
+            author
         });
 
         if (!result.success || !result.cardUpdates) {
@@ -2787,12 +2777,10 @@ export class BoardStore {
         clipboardData: DataTransfer | ClipboardEvent['clipboardData']
     ): Promise<{ success: boolean; type?: string; debug?: any; cardId?: string; error?: string }> {
         const { author, authorName } = this.getAuthorFields();
-        const ndk = this.nostrIntegration?.getNDK();
         const result = await pasteHandler.handlePaste(clipboardData, {
             target: 'column',
             columnId,
-            author,
-            ndk
+            author
         });
 
         if (!result.success || !result.cardUpdates) {
@@ -2856,15 +2844,13 @@ export class BoardStore {
             throw new Error('Berechtigung verweigert: Benutzer einladen');
         }
         
-        const ndk = this.nostrIntegration?.getNDK();
-        if (!ndk) {
-            console.error('❌ NDK Instanz nicht verfügbar – addEditor abgebrochen');
-            throw new Error('NDK nicht verfügbar für addEditor');
+        if (!this.nostrIntegration?.ready) {
+            console.error('❌ Nostr nicht initialisiert – addEditor abgebrochen');
+            throw new Error('Nostr nicht verfügbar für addEditor');
         }
         await BoardSharingOperations.addEditor(
             this.board,
-            pubkey,
-            ndk
+            pubkey
         );
         this.triggerUpdate({publish: true});
     }
@@ -2882,15 +2868,13 @@ export class BoardStore {
             throw new Error('Berechtigung verweigert: Benutzer-Zugriff entfernen');
         }
         
-        const ndk = this.nostrIntegration?.getNDK();
-        if (!ndk) {
-            console.error('❌ NDK Instanz nicht verfügbar – removeEditor abgebrochen');
-            throw new Error('NDK nicht verfügbar für removeEditor');
+        if (!this.nostrIntegration?.ready) {
+            console.error('❌ Nostr nicht initialisiert – removeEditor abgebrochen');
+            throw new Error('Nostr nicht verfügbar für removeEditor');
         }
         await BoardSharingOperations.removeEditor(
             this.board,
-            pubkey,
-            ndk
+            pubkey
         );
         this.triggerUpdate({publish: true});
     }
@@ -2908,15 +2892,13 @@ export class BoardStore {
             throw new Error('Berechtigung verweigert: Benutzer einladen');
         }
         
-        const ndk = this.nostrIntegration?.getNDK();
-        if (!ndk) {
-            throw new Error('NDK nicht verfügbar');
+        if (!this.nostrIntegration?.ready) {
+            throw new Error('Nostr nicht verfügbar');
         }
         
         await BoardSharingOperations.addViewer(
             this.board,
-            pubkey,
-            ndk
+            pubkey
         );
         this.triggerUpdate({publish: true});
     }
@@ -2934,15 +2916,13 @@ export class BoardStore {
             throw new Error('Berechtigung verweigert: Benutzer-Zugriff entfernen');
         }
         
-        const ndk = this.nostrIntegration?.getNDK();
-        if (!ndk) {
-            throw new Error('NDK nicht verfügbar');
+        if (!this.nostrIntegration?.ready) {
+            throw new Error('Nostr nicht verfügbar');
         }
         
         await BoardSharingOperations.removeViewer(
             this.board,
-            pubkey,
-            ndk
+            pubkey
         );
         this.triggerUpdate({publish: true});
     }
@@ -2956,9 +2936,8 @@ export class BoardStore {
             throw new Error('Du musst angemeldet sein, um Editorrechte anzufragen.');
         }
 
-        const ndk = this.nostrIntegration?.getNDK();
-        if (!ndk) {
-            throw new Error('NDK nicht verfügbar');
+        if (!this.nostrIntegration?.ready) {
+            throw new Error('Nostr nicht verfügbar');
         }
 
         const board = this.board;
@@ -2966,7 +2945,7 @@ export class BoardStore {
             throw new Error('Board-Daten unvollständig');
         }
 
-        await BoardSharingOperations.requestEditorRole(board, ndk, reason);
+        await BoardSharingOperations.requestEditorRole(board, reason);
     }
 
     /**
@@ -2983,29 +2962,27 @@ export class BoardStore {
      * Wird im ShareDialog genutzt, um "Leave requested" zu markieren.
      */
     public async getLeaveRequestsForCurrentBoard(): Promise<Record<string, { eventId: string; createdAt?: number }>> {
-        const ndk = this.nostrIntegration?.getNDK();
-        if (!ndk) return {};
+        if (!this.nostrIntegration?.ready) return {};
 
         const boardId = this.board?.id;
         const boardAuthor = this.board?.author;
         if (!boardId || !boardAuthor) return {};
 
         const boardRef = `30301:${boardAuthor}:${boardId}`;
-        return await BoardSharingOperations.loadLeaveRequestsForBoard(boardRef, ndk);
+        return await BoardSharingOperations.loadLeaveRequestsForBoard(boardRef);
     }
 
     /**
      * Owner UX: Editor-Requests (Kind 30000) für das aktuelle Board laden.
      */
     public async getEditorRequestsForCurrentBoard(): Promise<Record<string, { eventId: string; createdAt?: number; reason?: string; role?: string }>> {
-        const ndk = this.nostrIntegration?.getNDK();
-        if (!ndk) return {};
+        if (!this.nostrIntegration?.ready) return {};
 
         const board = this.board;
         if (!board?.id || !board?.author) return {};
 
         const boardRef = BoardSharingOperations.makeBoardAddress(board.id, board.author);
-        const requests = await BoardSharingOperations.loadEditorRequestsForBoard(boardRef, ndk);
+        const requests = await BoardSharingOperations.loadEditorRequestsForBoard(boardRef);
 
         // Hide requests from users who are already Owner/Editor
         const blocked = new Set<string>([
@@ -3029,8 +3006,7 @@ export class BoardStore {
      * Lädt Board Followers aus NIP-51 Follow Set Events
      */
     public async loadBoardFollowers(): Promise<void> {
-        const ndk = this.nostrIntegration?.getNDK();
-        if (!ndk || !this.board.author) return;
+        if (!this.nostrIntegration?.ready || !this.board.author) return;
         
         // Skip for demo boards with invalid pubkeys
         const isDemoBoard = this.board.id === 'demo-board' || this.board.author === 'demo' || this.board.author === '0000000000000000000000000000000000000000000000000000000000000000';
@@ -3039,10 +3015,7 @@ export class BoardStore {
             return;
         }
         
-        const followers = await BoardSharingOperations.loadBoardFollowers(
-            this.board,
-            ndk
-        );
+        const followers = await BoardSharingOperations.loadBoardFollowers(this.board);
         
         this.board.followers = followers;
         // ⚡ Secondary data load: persist locally, but never publish or bump lastAccessed
@@ -3063,13 +3036,12 @@ export class BoardStore {
             throw new Error('Nicht eingeloggt - Login erforderlich um Board zu folgen');
         }
         
-        const ndk = this.nostrIntegration?.getNDK();
-        if (!ndk) {
-            throw new Error('NDK nicht verfügbar');
+        if (!this.nostrIntegration?.ready) {
+            throw new Error('Nostr nicht verfügbar');
         }
         
         // NIP-51 Follow-Set Event erstellen (signiert vom User selbst!)
-        await BoardSharingOperations.followBoard(boardId, boardAuthor, ndk);
+        await BoardSharingOperations.followBoard(boardId, boardAuthor);
         
         console.log(`✅ Board gefolgt: ${boardId}`);
         toast.success('Board gefolgt!', {
@@ -3096,14 +3068,13 @@ export class BoardStore {
             throw new Error('Nicht eingeloggt - Login erforderlich um Board zu folgen');
         }
         
-        const ndk = this.nostrIntegration?.getNDK();
-        if (!ndk) {
-            throw new Error('NDK nicht verfügbar');
+        if (!this.nostrIntegration?.ready) {
+            throw new Error('Nostr nicht verfügbar');
         }
         
         try {
             // 1. Board zu Follow-Set hinzufügen
-            await BoardSharingOperations.followBoard(boardId, boardAuthor, ndk);
+            await BoardSharingOperations.followBoard(boardId, boardAuthor);
             console.log(`✅ Board gefolgt: ${boardId}`);
             
             // 1.5. 🔴 KRITISCH: Board-Metadaten SOFORT zu cachedSharedBoards hinzufügen
@@ -3192,13 +3163,12 @@ export class BoardStore {
             throw new Error('Nicht eingeloggt');
         }
         
-        const ndk = this.nostrIntegration?.getNDK();
-        if (!ndk) {
-            throw new Error('NDK nicht verfügbar');
+        if (!this.nostrIntegration?.ready) {
+            throw new Error('Nostr nicht verfügbar');
         }
         
         // NIP-51 Follow-Set Event aktualisieren (signiert vom User selbst!)
-        await BoardSharingOperations.unfollowBoard(boardId, boardAuthor, ndk);
+        await BoardSharingOperations.unfollowBoard(boardId, boardAuthor);
         
         console.log(`✅ Board entfolgt: ${boardId}`);
         toast.success('Board entfolgt', {
@@ -3413,30 +3383,13 @@ export class BoardStore {
             return null;
         }
         
-        // NDK initialisieren falls noch nicht geschehen
-        const ndk = this.nostrIntegration?.getNDK();
-        if (!ndk) {
-            console.error('❌ NDK nicht initialisiert');
+        if (!this.nostrIntegration?.ready) {
+            console.error('❌ Nostr nicht initialisiert');
             return null;
         }
         
-        // Zu Relays verbinden falls angegeben
-        if (relays && relays.length > 0) {
-            for (const relayUrl of relays) {
-                try {
-                    const relay = ndk.pool.getRelay(relayUrl);
-                    if (relay && !relay.connectivity.status) {
-                        await relay.connect();
-                        console.log(`🔌 Relay verbunden: ${relayUrl}`);
-                    }
-                } catch (error) {
-                    console.warn(`⚠️ Konnte nicht zu Relay verbinden: ${relayUrl}`, error);
-                }
-            }
-            
-            // Kurz warten damit Relays verbinden können
-            await new Promise(resolve => setTimeout(resolve, 1000));
-        }
+        // Relay-Hints aus der naddr zusätzlich abfragen (der Pool verbindet lazy)
+        const hintRelays = [...new Set([...defaultRelays(), ...(relays ?? [])])];
         
         // Board Event laden
         const filter = {
@@ -3446,7 +3399,7 @@ export class BoardStore {
         };
         
         console.log('🔍 Lade Board Event:', filter);
-        const boardEvent = await ndk.fetchEvent(filter);
+        const boardEvent = await fetchLatest(filter, hintRelays);
         
         if (!boardEvent) {
             console.error('❌ Board Event nicht gefunden');
@@ -3456,7 +3409,7 @@ export class BoardStore {
         console.log('✅ Board Event gefunden:', boardEvent.id);
         
         // Board aus Event konvertieren
-        const boardProps = nostrEventToBoard(boardEvent as unknown as import('nostr-tools').NostrEvent); // NDK read path, Task 3
+        const boardProps = nostrEventToBoard(boardEvent);
         
         console.log(`📋 Board hat ${boardProps.columns?.length || 0} Spalten:`, 
             boardProps.columns?.map(c => `${c.name} (${c.id})`) || []);
@@ -3479,8 +3432,7 @@ export class BoardStore {
         };
         
         console.log('🔍 Lade Card Events für:', aTagValue);
-        const cardEvents = await ndk.fetchEvents(cardFilter);
-        const cardEventArray = Array.from(cardEvents);
+        const cardEventArray = await query(cardFilter, { relays: hintRelays });
         
         console.log(`✅ ${cardEventArray.length} Card Events gefunden`);
         
@@ -3491,7 +3443,7 @@ export class BoardStore {
         // Instead: Create Card instance and push directly to column.cards array
         for (const cardEvent of cardEventArray) {
             try {
-                const cardProps = nostrEventToCard(cardEvent as unknown as import('nostr-tools').NostrEvent) as CardProps & { columnName?: string };
+                const cardProps = nostrEventToCard(cardEvent) as CardProps & { columnName?: string };
                 if (!cardProps.id) continue;
 
                 // Finde oder erstelle Spalte (columnName kommt via @ts-ignore aus nostrEventToCard)
@@ -3530,7 +3482,7 @@ export class BoardStore {
         }
 
         // ⚡ CRITICAL: Sortiere Cards nach Rank pro Spalte!
-        // ndk.fetchEvents() liefert ein Set ohne garantierte Reihenfolge.
+        // query() liefert Events ohne garantierte Reihenfolge.
         // Ohne Sortierung hängt die Card-Reihenfolge davon ab, welcher Relay
         // zuerst antwortet → unterschiedliche Reihenfolge auf verschiedenen Browsern.
         for (const column of board.columns) {

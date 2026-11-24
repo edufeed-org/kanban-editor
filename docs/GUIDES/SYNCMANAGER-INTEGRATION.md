@@ -1,4 +1,7 @@
 // SYNCMANAGER INTEGRATION GUIDE
+
+> **Hinweis (2026-11, NDK → applesauce):** Die NDK-Snippets hier (`ndk.subscribe`, `ndk.fetchEvents`, `initializeNostr(ndk)`) sind historisch. Aktuelle Muster: `query()` / `liveEvents()` / `initializeNostr()` ohne Parameter, siehe [`NOSTR-APPLESAUCE.md`](../ARCHITECTURE/NOSTR-APPLESAUCE.md).
+
 //
 // Wie man den SyncManager in BoardStore integriert
 // Status: Phase 1.2 (Offline-First Synchronisation)

@@ -14,7 +14,7 @@
      */
     import { page } from '$app/stores';
     import { base } from '$app/paths';
-    import { onMount, onDestroy } from 'svelte';
+    import { onMount, onDestroy, getContext } from 'svelte';
     import { boardStore } from '$lib/stores/kanbanStore.svelte.js';
     import { authStore } from '$lib/stores/authStore.svelte.js';
     import { followBoardState } from '$lib/stores/followBoardState.svelte.js';
@@ -24,6 +24,9 @@
     import { NDKEvent, NDKRelay, nip19 } from '@nostr-dev-kit/ndk';
     import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
     import AlertCircleIcon from '@lucide/svelte/icons/alert-circle';
+
+    // board loading here still runs on NDK until Task 6
+    const ndk = getContext<NDK>('ndk');
 
     // State
     let status = $state<'loading' | 'error' | 'success'>('loading');
@@ -322,7 +325,6 @@
                 throw new Error('NDK konnte nicht initialisiert werden');
             }
 
-            const ndk = boardStore.nostrIntegration?.getNDK();
             if (!ndk) {
                 throw new Error('NDK nicht verfügbar');
             }

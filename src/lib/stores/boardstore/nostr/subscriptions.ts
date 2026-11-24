@@ -1,5 +1,8 @@
 import type { Board } from '../../../classes/BoardModel.js';
-import type NDK from '@nostr-dev-kit/ndk';
+import type { Filter, NostrEvent } from 'nostr-tools';
+import { Subscription, catchError, merge } from 'rxjs';
+import { pool, defaultRelays, authOpts, query } from '$lib/nostr/pool';
+import { eventStore } from '$lib/nostr/store';
 import { unixSecondsToMs, unknownTimestampToMs } from './time.js';
 import { EVENT_KINDS } from '$lib/utils/nostrEvents.js';
 import { handleBoardEvent } from './handlers/board.js';
@@ -9,29 +12,30 @@ import { handleDeletionEvent } from './handlers/deletion.js';
 import { BoardSharingOperations } from '../sharing.js';
 import { isBoardTombstoned } from '../deletedBoards.js';
 
-export type SubscriptionLike = {
-	stop: () => void;
-};
+// marks a failed per-relay stream so the column-order catch-up never waits on a dead relay
+const EVENT_STREAM_END = Symbol('stream-end');
 
-export function disposeSubscriptions(subscriptions: SubscriptionLike[]): SubscriptionLike {
-	let stopped = false;
-	return {
-		stop: () => {
-			if (stopped) return;
-			stopped = true;
-			for (const subscription of subscriptions) {
-				try {
-					subscription.stop();
-				} catch {
-					// ignore
-				}
-			}
+/**
+ * Live subscription on the default relays. Every event goes through the event store first:
+ * a null from `eventStore.add` means a bad signature or an expired event, so the handler never sees it.
+ */
+export function liveEvents(
+	filters: Filter | Filter[],
+	onEvent: (event: NostrEvent) => unknown,
+	relays: string[] = defaultRelays()
+): Subscription {
+	return pool.subscription(relays, filters, authOpts()).subscribe({
+		next: (event) => {
+			if (!eventStore.add(event)) return;
+			Promise.resolve()
+				.then(() => onEvent(event))
+				.catch((error) => console.warn('[nostr/live] handler failed:', error));
 		},
-	};
+		error: (error) => console.warn('[nostr/live] subscription failed:', error),
+	});
 }
 
 export type SubscribeToUpdatesArgs = {
-	ndk: NDK;
 	pubkey: string;
 	currentBoard: Board;
 	boardStore: any;
@@ -74,9 +78,8 @@ export function shouldToastNewSharedBoard(args: {
  *
  * Wichtig: Kommentar-Subscriptions werden separat via `nostr/comments.ts` gehandhabt.
  */
-export function subscribeToUpdates(args: SubscribeToUpdatesArgs): SubscriptionLike {
+export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 	const {
-		ndk,
 		pubkey,
 		currentBoard,
 		boardStore,
@@ -92,16 +95,9 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): SubscriptionLi
 	const sevenDaysAgo = Math.floor((Date.now() - 7 * 24 * 60 * 60 * 1000) / 1000);
 
 	// 1️⃣ Subscription für eigene Board-Events (Kind 30301)
-	const ownBoardsSub = ndk.subscribe(
-		{
-			kinds: [30301] as number[],
-			authors: [pubkey],
-			since: sevenDaysAgo,
-		} as any,
-		{ closeOnEose: false }
-	);
+	const subscriptions = new Subscription();
 
-	ownBoardsSub.on('event', async (event: any) => {
+	subscriptions.add(liveEvents({ kinds: [30301], authors: [pubkey], since: sevenDaysAgo }, async (event: any) => {
 		if (event.kind === 30301) {
 			await handleBoardEvent(
 				{ processedEvents, boardDeletionTimestamps },
@@ -110,7 +106,7 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): SubscriptionLi
 				boardStore
 			);
 		}
-	});
+	}));
 
 	// 2️⃣ Subscription für Card-Events des AKTUELLEN Boards (Kind 30302)
 	// Cards referenzieren Boards via `a`-Tag: `30301:<author>:<d>`.
@@ -121,16 +117,7 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): SubscriptionLi
 		new Set([currentBoard.author, pubkey].filter((v): v is string => typeof v === 'string' && v.length > 0))
 	);
 	const boardRefs = boardRefAuthors.map((author) => `30301:${author}:${currentBoard.id}`);
-	const cardsSub = ndk.subscribe(
-		{
-			kinds: [30302] as number[],
-			'#a': boardRefs,
-			since: sevenDaysAgo,
-		} as any,
-		{ closeOnEose: false }
-	);
-
-	cardsSub.on('event', async (event: any) => {
+	subscriptions.add(liveEvents({ kinds: [30302], '#a': boardRefs, since: sevenDaysAgo }, async (event: any) => {
 		if (event.kind === 30302) {
 			await handleCardEvent(
 				{ processedEvents, cardDeletionTimestamps },
@@ -139,7 +126,7 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): SubscriptionLi
 				boardStore
 			);
 		}
-	});
+	}));
 
 	// 2b️⃣ Subscription für Column-Order Patches (Kind 8571)
 	// Wird von Editoren verwendet, um Column-Order zu synchronisieren, ohne 30301 zu publizieren.
@@ -153,21 +140,18 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): SubscriptionLi
 		boardRefs,
 		sevenDaysAgo,
 	});
-	const columnOrderPatchSub = ndk.subscribe(
-		[
-			{
-				kinds: [EVENT_KINDS.COLUMN_ORDER_PATCH],
-				'#a': boardRefs,
-				since: sevenDaysAgo,
-			},
-			{
-				kinds: [EVENT_KINDS.COLUMN_ORDER_PATCH],
-				'#d': [currentBoard.id],
-				since: sevenDaysAgo,
-			},
-		] as any,
-		{ closeOnEose: false }
-	);
+	const columnOrderPatchFilters: Filter[] = [
+		{
+			kinds: [EVENT_KINDS.COLUMN_ORDER_PATCH],
+			'#a': boardRefs,
+			since: sevenDaysAgo,
+		},
+		{
+			kinds: [EVENT_KINDS.COLUMN_ORDER_PATCH],
+			'#d': [currentBoard.id],
+			since: sevenDaysAgo,
+		},
+	];
 
 	// ⚠️ UX/Perf: Relays können beim Subscribe viele historische Patch-Events replayen.
 	// Wenn wir die alle nacheinander anwenden, "springt" die UI durch alte Orders.
@@ -183,8 +167,10 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): SubscriptionLi
 		return unixSecondsToMs(event?.created_at);
 	};
 
-	// EOSE: Ende des initialen Replays. Danach live anwenden.
-	(columnOrderPatchSub as any).on?.('eose', async () => {
+	// EOSE: Ende des initialen Replays (erstes Relay mit EOSE oder Fehler). Danach live anwenden.
+	// Nachzügler-Relays sind unkritisch: der Patch-Handler wendet nur neuere Orders an (LWW).
+	const onColumnOrderPatchEose = async () => {
+		if (!columnOrderPatchCatchUpActive) return;
 		columnOrderPatchCatchUpActive = false;
 		if (bufferedLatestPatch?.event) {
 			const applied = await handleColumnOrderPatchEvent(
@@ -209,9 +195,9 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): SubscriptionLi
 		}
 		bufferedLatestPatch = null;
 		columnOrderPatchCatchUpReceived = 0;
-	});
+	};
 
-	columnOrderPatchSub.on('event', async (event: any) => {
+	const onColumnOrderPatchEvent = async (event: any) => {
 		if (event.kind === EVENT_KINDS.COLUMN_ORDER_PATCH) {
 			// Catch-up: nur das neueste Event puffern, nicht alles anwenden.
 			if (columnOrderPatchCatchUpActive) {
@@ -238,7 +224,33 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): SubscriptionLi
 				});
 			}
 		}
-	});
+	};
+
+	// The pool's group subscription drops EOSE, so subscribe per relay to see it.
+	subscriptions.add(
+		merge(
+			...defaultRelays().map((url) =>
+				pool
+					.relay(url)
+					.subscription(columnOrderPatchFilters, authOpts())
+					.pipe(
+						catchError((error) => {
+							console.warn('[nostr/live] column-order patch subscription failed:', url, error);
+							return [EVENT_STREAM_END] as const;
+						})
+					)
+			)
+		).subscribe((message) => {
+			if (message === 'EOSE' || message === EVENT_STREAM_END) {
+				void onColumnOrderPatchEose();
+				return;
+			}
+			if (!eventStore.add(message)) return;
+			onColumnOrderPatchEvent(message).catch((error) =>
+				console.warn('[nostr/live] handler failed:', error)
+			);
+		})
+	);
 
 	// 3️⃣ Subscription für Deletion-Events (Kind 5)
 	// ⚡ OPTIMIZATION: Wir subscriben NICHT global auf alle Kind-5 Events.
@@ -253,16 +265,11 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): SubscriptionLi
 			].filter((v): v is string => typeof v === 'string' && v.length > 0)
 		)
 	);
-	const deletionsSub = ndk.subscribe(
-		{
-			kinds: [5] as number[],
-			since: sevenDaysAgo,
-			...(deletionAuthors.length > 0 ? { authors: deletionAuthors } : {}),
-		} as any,
-		{ closeOnEose: false }
-	);
-
-	deletionsSub.on('event', async (event: any) => {
+	subscriptions.add(liveEvents({
+		kinds: [5],
+		since: sevenDaysAgo,
+		...(deletionAuthors.length > 0 ? { authors: deletionAuthors } : {}),
+	}, async (event: any) => {
 		if (event.kind === 5) {
 			await handleDeletionEvent(
 				{ processedEvents, processedDeletionEvents, cardDeletionTimestamps, boardDeletionTimestamps },
@@ -270,25 +277,18 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): SubscriptionLi
 				boardStore
 			);
 		}
-	});
-
-	const subscriptions: SubscriptionLike[] = [ownBoardsSub, cardsSub, columnOrderPatchSub, deletionsSub];
+	}));
 
 	// 4️⃣ Shared Board Updates vom Owner
 	if (currentBoard.author && currentBoard.author !== pubkey) {
 		console.log('[BoardStore] 🤝 Subscribing to shared board updates from owner:', currentBoard.author);
 
-		const sharedBoardSub = ndk.subscribe(
-			{
-				kinds: [30301] as number[],
-				authors: [currentBoard.author],
-				'#d': [currentBoard.id],
-				since: sevenDaysAgo,
-			} as any,
-			{ closeOnEose: false }
-		);
-
-		sharedBoardSub.on('event', async (event: any) => {
+		subscriptions.add(liveEvents({
+			kinds: [30301],
+			authors: [currentBoard.author],
+			'#d': [currentBoard.id],
+			since: sevenDaysAgo,
+		}, async (event: any) => {
 			if (event.kind === 30301) {
 				await handleBoardEvent(
 					{ processedEvents, boardDeletionTimestamps },
@@ -297,24 +297,11 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): SubscriptionLi
 					boardStore
 				);
 			}
-		});
-
-		subscriptions.push(sharedBoardSub);
+		}));
 	}
 
 	// 5️⃣ Geteilte Boards Discovery (Kind 30301 mit #p)
-	const sharedSub = ndk.subscribe(
-		{
-			kinds: [30301] as number[],
-			'#p': [pubkey],
-			since: sevenDaysAgo,
-		} as any,
-		{ closeOnEose: false }
-	);
-
-	subscriptions.push(sharedSub);
-
-	sharedSub.on('event', async (event: any) => {
+	subscriptions.add(liveEvents({ kinds: [30301], '#p': [pubkey], since: sevenDaysAgo }, async (event: any) => {
 		try {
 			if (event.kind !== 30301) return;
 			if (event.pubkey === pubkey) return;
@@ -400,22 +387,11 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): SubscriptionLi
 		} catch (error) {
 			console.warn('⚠️ Fehler beim Verarbeiten eines Shared Board Events:', error);
 		}
-	});
+	}));
 
 	// 6️⃣ Follow Set Events (Kind 30000)
 	const oneDayAgo = Math.floor((Date.now() - 24 * 60 * 60 * 1000) / 1000);
-	const followerSub = ndk.subscribe(
-		{
-			kinds: [30000] as number[],
-			'#p': [pubkey],
-			since: oneDayAgo,
-		} as any,
-		{ closeOnEose: false }
-	);
-
-	subscriptions.push(followerSub);
-
-	followerSub.on('event', async (event: any) => {
+	subscriptions.add(liveEvents({ kinds: [30000], '#p': [pubkey], since: oneDayAgo }, async (event: any) => {
 		try {
 			if (event.kind !== 30000) return;
 			if (processedEvents.has(event.id)) return;
@@ -440,11 +416,9 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): SubscriptionLi
 				let boardEvent = null;
 				try {
 					boardEvent = (await Promise.race([
-						ndk.fetchEvent({
-							kinds: [30301],
-							authors: [boardAuthor],
-							'#d': [boardId],
-						} as any),
+						query({ kinds: [30301], authors: [boardAuthor], '#d': [boardId] }).then(
+							(events) => events.sort((a, b) => b.created_at - a.created_at)[0] ?? null
+						),
 						new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), 1000)),
 					])) as any;
 
@@ -538,7 +512,7 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): SubscriptionLi
 		} catch (error) {
 			console.warn('⚠️ Unerwarteter Fehler beim Verarbeiten eines Follow Set Events:', error);
 		}
-	});
+	}));
 
-	return disposeSubscriptions(subscriptions);
+	return subscriptions;
 }

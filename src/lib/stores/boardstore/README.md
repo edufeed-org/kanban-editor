@@ -81,7 +81,7 @@ boardStore.exportBoardAsJson();
 **Zweck:** Nostr Protocol Integration
 - **Klasse:** `NostrIntegration` (instance class)
 - **Methoden:**
-  - `initialize(ndk, onBoardLoad)` - Initialisiert NDK
+  - `initialize(onBoardLoad)` - setzt `ready`, lädt Boards (applesauce-Pool, siehe docs/ARCHITECTURE/NOSTR-APPLESAUCE.md)
   - `loadBoardsFromNostr(boardIds, currentBoard, callback)` - Lädt Boards via Nostr
   - `subscribeToUpdates(onBoardEvent, onCardEvent)` - Live Subscriptions
   - `publishBoard(board)` - Publiziert Board Event

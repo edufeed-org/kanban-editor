@@ -237,16 +237,13 @@ Wenn ein Owner einen Editor (Maintainer) hinzufügt, soll das Board beim eingela
 Ergänzende Subscription auf alle Board Events (Kind 30301), die den aktuellen Nutzer als `p`-Tag enthalten – unabhängig vom `author`.
 
 ```ts
-// In nostr subscribeToUpdates
-const sharedSub = ndk.subscribe(
+// In nostr/subscriptions.ts subscribeToUpdates (applesauce: liveEvents = pool.subscription + eventStore.add)
+subscriptions.add(liveEvents(
     {
         kinds: [30301],
         '#p': [currentUserPubkey] // Nutzer als Editor/Viewer gelistet
     },
-    { closeOnEose: false }
-);
-
-sharedSub.on('event', (event) => {
+    (event) => {
     if (event.pubkey === currentUserPubkey) return; // eigenes Event ignorieren
 
     const dTag = event.tags.find(t => t[0] === 'd')?.[1];
@@ -262,7 +259,7 @@ sharedSub.on('event', (event) => {
         author: event.pubkey,
         userRole
     });
-});
+}));
 ```
 
 ### Store-Erweiterung

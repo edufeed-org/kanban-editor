@@ -27,6 +27,15 @@ Jeder `pool.request` / `pool.subscription` / `pool.publish`-Aufruf bekommt `...a
 - Die localStorage-Queue (`nostr-event-queue`) kann signierte oder unsignierte Alt-Events (NDK `rawEvent()`) enthalten; beide werden publiziert.
 - Relay-Zaehler (`lastConnectedCount`/`lastTotalCount`) kommen aus `pool.status$`. Die handgeschriebene NIP-42-Logik und `reconnectAuthRelays` entfallen.
 
+## Lesen & Live-Subscriptions (Board-Store)
+
+- Einmal-Abfragen: `await query(f)` (Array). Fuer "neuestes Event" sortieren die Aufrufer lokal nach `created_at` (`fetchLatest` in `kanbanStore.svelte.ts` / `sharing.ts`). Kind-5-Events kommen durch, daher funktioniert die Tombstone-Revalidierung (`revalidateSharedBoardTombstone`).
+- Live: `liveEvents(filters, handler, relays = defaultRelays())` in `boardstore/nostr/subscriptions.ts` = `pool.subscription(relays, filters, authOpts())`. Jedes Event geht zuerst durch `eventStore.add`; `null` (falsche Signatur, abgelaufen) wird verworfen. Rueckgabe ist eine rxjs `Subscription`; Aufraeumen per `.unsubscribe()`.
+- `subscribeToUpdates()` sammelt alle Board-Subscriptions in einer `Subscription`; `NostrIntegration.dispose()` (auch beim Board-Wechsel) ruft `.unsubscribe()`. Kommentar-Subscriptions (`nostr/comments.ts`) sind ref-counted pro Karte.
+- `pool.subscription` liefert kein EOSE. Die Column-Order-Patches brauchen es (Catch-up puffert nur das neueste Patch bis EOSE) und abonnieren daher pro Relay (`pool.relay(url).subscription`), Ende des Catch-ups = erstes EOSE bzw. erster Relay-Fehler.
+- `NostrIntegration.ready` ersetzt `getNDK()`; `boardStore.initializeNostr()` hat keinen `ndk`-Parameter mehr. Sharing-Methoden (`BoardSharingOperations.*`) nehmen kein `ndk` mehr und pruefen den Signer ueber `currentSigner()`.
+- Relay-Hints (naddr) werden einfach zusaetzlich abgefragt: `query(f, { relays: [...defaultRelays(), ...hints] })`; der Pool verbindet lazy, es gibt kein "nur verbundene Relays" mehr (Snapshots fragen die Default-Relays inkl. privater).
+
 ## `pool.status$`
 
 `Record<url, RelayStatus>` mit u.a. `url`, `connected`, `authenticated`, `authenticatedPubkeys`.

@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import type NDK from '@nostr-dev-kit/ndk';
 import { Board } from '../../classes/BoardModel.js';
 
 vi.mock('../authStore.svelte.js', () => {
@@ -70,9 +69,7 @@ describe('BoardSharingOperations.addEditor', () => {
             columns: []
         });
 
-        const ndk = {} as any as NDK;
-
-        await expect(BoardSharingOperations.addEditor(board, 'owner-hex', ndk)).rejects.toThrow(
+        await expect(BoardSharingOperations.addEditor(board, 'owner-hex')).rejects.toThrow(
             'Board-Owner ist bereits Owner (kein Editor-Eintrag)'
         );
 
@@ -93,9 +90,7 @@ describe('BoardSharingOperations.addEditor', () => {
             columns: []
         });
 
-        const ndk = {} as any as NDK;
-
-        await BoardSharingOperations.addEditor(board, 'editor-b', ndk);
+        await BoardSharingOperations.addEditor(board, 'editor-b');
 
         expect(board.maintainers).toEqual(['editor-a', 'editor-b']);
         expect((BoardSharingOperations as any).publishBoardUpdate).toHaveBeenCalledTimes(1);

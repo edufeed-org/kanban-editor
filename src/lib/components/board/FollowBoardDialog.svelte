@@ -64,8 +64,7 @@
             // Board Event von Nostr laden
             const boardProps = await BoardSharingOperations.fetchBoardFromNostr(
                 boardId,
-                boardAuthor,
-                ndk
+                boardAuthor
             );
             
             if (!boardProps) {
