@@ -1,13 +1,5 @@
 <script lang="ts">
-    import { getContext, onMount } from 'svelte';
-    import type NDK from '@nostr-dev-kit/ndk';
-    import type { NDKKind } from '@nostr-dev-kit/ndk';
-
-    let ndk: NDK | null = $state(null);
-
-    onMount(() => {
-        ndk = getContext<NDK>('ndk') ?? null;
-    });
+    import { hintRelays, query } from '$lib/nostr/pool';
 
     let events: any[] = $state([]);
     let isLoading = $state(false);
@@ -22,11 +14,6 @@
     ];
 
     async function fetchAllCommunities() {
-        if (!ndk) {
-            errorMessage = 'NDK nicht initialisiert. Bitte aktualisieren Sie die Seite.';
-            return;
-        }
-
         isLoading = true;
         errorMessage = '';
         events = [];
@@ -34,26 +21,15 @@
         try {
             console.log(`🔍 Fetching ALL Kind 10222 events from ${selectedRelay}...`);
 
-            const relays = Array.from(ndk.pool?.relays.values() || []);
-            if (relays.length === 0) {
-                throw new Error(`Keine Relays konfiguriert. Bitte check +layout.svelte`);
-            }
-            
-            // Get first relay for query
-            const relay = relays[0];
-
-            await relay.connect();
-            console.log(`✅ Verbunden zu ${selectedRelay}`);
-
             const filter = {
-                kinds: [10222 as unknown as NDKKind]
+                kinds: [10222]
             };
 
             console.log('📡 Query:', filter);
 
-            const fetchedEvents = await ndk.fetchEvents(filter);
+            const fetchedEvents = await query(filter, { relays: hintRelays([selectedRelay]) });
             
-            events = (Array.from(fetchedEvents) as any[])
+            events = fetchedEvents
                 .map((e) => ({
                     id: e.id,
                     pubkey: e.pubkey,

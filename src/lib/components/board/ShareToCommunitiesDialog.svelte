@@ -1,8 +1,7 @@
 <script lang="ts">
-    import { getContext } from 'svelte';
-    import type NDK from '@nostr-dev-kit/ndk';
-    import type { NDKKind } from '@nostr-dev-kit/ndk';
-    import { NDKEvent } from '@nostr-dev-kit/ndk';
+    import type { NostrEvent } from 'nostr-tools';
+    import { hintRelays, publish, query } from '$lib/nostr/pool';
+    import { currentSigner } from '$lib/nostr/signer.svelte';
     import * as Dialog from "$lib/components/ui/dialog";
     import { Button } from "$lib/components/ui/button";
     import { Input } from "$lib/components/ui/input";
@@ -24,8 +23,6 @@
     };
 
     let { open = $bindable(false) }: { open?: boolean } = $props();
-
-    const ndk = getContext<NDK>('ndk');
 
     let isLoading = $state(false);
     let isPublishing = $state(false);
@@ -88,7 +85,7 @@
         return unique;
     }
 
-    function extractCommunityPubkeys(event: NDKEvent | null): string[] {
+    function extractCommunityPubkeys(event: NostrEvent | null): string[] {
         if (!event) return [];
         const pubkeys: string[] = [];
 
@@ -129,57 +126,16 @@
         void loadCommunities();
     });
 
-    async function ensureRelayConnected(relayUrl: string): Promise<void> {
-        if (!ndk) return;
-        try {
-            const pool = (ndk as any).pool;
-            const existingRelay = pool?.relays?.get?.(relayUrl);
-            if (existingRelay) return;
-
-            const relay = await (ndk as any).addExplicitRelay?.(relayUrl);
-            if (!relay) return;
-
-            await new Promise<void>((resolve) => {
-                const timeout = setTimeout(resolve, 3000);
-                relay.on?.('connect', () => {
-                    clearTimeout(timeout);
-                    resolve();
-                });
-                if (relay.status === 1) {
-                    clearTimeout(timeout);
-                    resolve();
-                }
-            });
-        } catch (error) {
-            console.warn('⚠️ Relay-Connect fehlgeschlagen:', relayUrl, error);
-        }
+    // The community lookups run on the default relays plus relay.edufeed.org, where the communities live.
+    async function fetchEventsWithTimeout(filter: any, timeoutMs = 5000): Promise<NostrEvent[]> {
+        return query(filter, { relays: hintRelays(getAllRelayUrls()), timeoutMs });
     }
 
-    async function fetchEventWithTimeout(filter: any, timeoutMs = 5000) {
-        if (!ndk) return null;
-        const timeoutPromise = new Promise<null>((resolve) =>
-            setTimeout(() => resolve(null), timeoutMs)
+    function selectLatestEvent(events: NostrEvent[]): NostrEvent | null {
+        return events.reduce<NostrEvent | null>(
+            (latest, current) => (!latest || current.created_at > latest.created_at ? current : latest),
+            null
         );
-        return Promise.race([ndk.fetchEvent(filter), timeoutPromise]);
-    }
-
-    async function fetchEventsWithTimeout(filter: any, timeoutMs = 5000) {
-        if (!ndk) return null;
-        const timeoutPromise = new Promise<null>((resolve) =>
-            setTimeout(() => resolve(null), timeoutMs)
-        );
-        return Promise.race([ndk.fetchEvents(filter), timeoutPromise]);
-    }
-
-    function selectLatestEvent(events: any): NDKEvent | null {
-        if (!events) return null;
-        const list = Array.isArray(events) ? events : Array.from(events as Set<NDKEvent>);
-        if (list.length === 0) return null;
-        return list.reduce((latest: NDKEvent, current: NDKEvent) => {
-            const latestTime = latest?.created_at || 0;
-            const currentTime = current?.created_at || 0;
-            return currentTime > latestTime ? current : latest;
-        });
     }
 
     function resolveBaseUrl(): string {
@@ -208,7 +164,7 @@
         selectedPubkeys = [];
 
         const userPubkey = normalizePubkey(authStore.getPubkey()) || normalizePubkey(authStore.getNpub());
-        if (!userPubkey || !ndk) {
+        if (!userPubkey) {
             errorMessage = 'Bitte zuerst einloggen, um Communities zu laden.';
             return;
         }
@@ -218,16 +174,15 @@
         try {
             const relayUrls = getAllRelayUrls();
             console.log('📡 Suche Membership auf Relay(s):', relayUrls.join(', '));
-            await Promise.all(relayUrls.map((url) => ensureRelayConnected(url)));
 
             console.log('ℹ️ Prüfe Relationships (Kind 30382, n=follow)');
             const relationshipFilter = {
-                kinds: [30382 as unknown as NDKKind],
+                kinds: [30382],
                 authors: [userPubkey]
             };
             console.log('🔎 Nostr Relationship Filter:', relationshipFilter);
             const relationshipEvents = await fetchEventsWithTimeout(relationshipFilter, 5000);
-            const relList = relationshipEvents ? Array.from(relationshipEvents as Set<NDKEvent>) : [];
+            const relList = relationshipEvents;
 
             const relationshipPubkeys: string[] = [];
             for (const event of relList) {
@@ -254,13 +209,12 @@
 
             const results: CommunityInfo[] = [];
             for (const pubkey of communityPubkeys) {
-                let communityEvent: NDKEvent | null = null;
+                let communityEvent: NostrEvent | null = null;
 
                 // 🔍 Try edufeed ZUERST (wo die Communities sind)
                 try {
-                    await ensureRelayConnected('wss://relay.edufeed.org');
                     const communityFilter = {
-                        kinds: [10222 as unknown as NDKKind],
+                        kinds: [10222],
                         authors: [pubkey]
                     };
                     console.log('🔎 Nostr Community Filter:', communityFilter);
@@ -285,11 +239,11 @@
                 if (!communityName) {
                     try {
                         const metadataFilter = {
-                            kinds: [0 as unknown as NDKKind],
+                            kinds: [0],
                             authors: [pubkey]
                         };
                         console.log('🔎 Nostr Community Metadata Filter:', metadataFilter);
-                        const metadataEvent = await fetchEventWithTimeout(metadataFilter, 3000);
+                        const metadataEvent = selectLatestEvent(await fetchEventsWithTimeout(metadataFilter, 3000));
                         if (metadataEvent?.content) {
                             const parsed = JSON.parse(metadataEvent.content);
                             communityName = parsed?.display_name || parsed?.name || '';
@@ -333,7 +287,7 @@
             return;
         }
 
-        if (!ndk?.signer) {
+        if (!currentSigner()) {
             toast.error('Nicht eingeloggt', { description: 'Bitte zuerst einloggen.' });
             return;
         }
@@ -357,9 +311,6 @@
             const baseUrl = resolveBaseUrl();
             const url = `${baseUrl}${naddrPath}`;
 
-            const event = new NDKEvent(ndk);
-            event.kind = 30222;
-
             const tags: string[][] = [
                 ['d', board.id],
                 ['a', `30301:${board.author}:${board.id}`],
@@ -373,14 +324,14 @@
                 if (relay) tags.push(['r', relay]);
             }
 
-            event.tags = tags;
             const description = board.description ? `\n\n${board.description}` : '';
-            event.content = `📊 **${board.name}**${description}\n\n🔗 [Board öffnen](${url})`;
-
-            const relays = await event.publish();
-            if (relays.size === 0) {
-                throw new Error('Kein Relay hat das Event angenommen.');
-            }
+            // publish() throws when no relay accepts
+            await publish({
+                kind: 30222,
+                created_at: Math.floor(Date.now() / 1000),
+                tags,
+                content: `📊 **${board.name}**${description}\n\n🔗 [Board öffnen](${url})`
+            });
 
             toast.success('In Communities geteilt', {
                 description: `${selected.length} Community(s) erfolgreich erreicht.`

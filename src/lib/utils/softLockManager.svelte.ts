@@ -7,8 +7,10 @@
  * Paul sieht diese Warnung und wird gewarnt, dass Anna gerade editiert.
  */
 
-import type NDK from '@nostr-dev-kit/ndk';
-import { NDKEvent } from '@nostr-dev-kit/ndk';
+import type { NostrEvent } from 'nostr-tools';
+import type { Subscription } from 'rxjs';
+import { publish } from '$lib/nostr/pool';
+import { liveEvents } from '$lib/stores/boardstore/nostr/subscriptions';
 import type { EditingSession } from './mergeEngine.js';
 
 export interface SoftLock {
@@ -23,8 +25,18 @@ export class SoftLockManager {
   private locks = $state<Map<string, SoftLock>>(new Map());
   private refreshIntervals = new Map<string, number>();
 
-  constructor(private ndk: NDK) {
+  private subscription: Subscription | null = null;
+
+  constructor() {
     this.subscribeToLocks();
+  }
+
+  /** Stop the live subscription and all refresh timers */
+  destroy(): void {
+    this.subscription?.unsubscribe();
+    this.subscription = null;
+    this.refreshIntervals.forEach((i) => clearInterval(i));
+    this.refreshIntervals.clear();
   }
 
   /**
@@ -34,22 +46,24 @@ export class SoftLockManager {
     session: EditingSession,
     userName: string
   ): Promise<void> {
-    const event = new NDKEvent(this.ndk);
-    event.kind = 20001; // Ephemeral
-    event.tags = [
-      ['a', `30302:${session.baseEventId}:${session.cardId}`],
-      ['d', `editing-${session.cardId}`],
-      ['expires', Math.floor((Date.now() + 300000) / 1000).toString()] // 5 Min
-    ];
-    event.content = JSON.stringify({
-      user: userName,
-      clientId: session.clientId,
-      startedAt: new Date().toISOString()
-    });
+    const template = {
+      kind: 20001, // Ephemeral
+      created_at: Math.floor(Date.now() / 1000),
+      tags: [
+        ['a', `30302:${session.baseEventId}:${session.cardId}`],
+        ['d', `editing-${session.cardId}`],
+        ['expires', Math.floor((Date.now() + 300000) / 1000).toString()] // 5 Min
+      ],
+      content: JSON.stringify({
+        user: userName,
+        clientId: session.clientId,
+        startedAt: new Date().toISOString()
+      })
+    };
 
     try {
-      const relays = await event.publish();
-      console.log(`🔒 Published soft lock to ${relays.size} relays`);
+      const { acceptedBy } = await publish(template);
+      console.log(`🔒 Published soft lock to ${acceptedBy.length} relays`);
 
       // Refresh Lock alle 4 Min (bevor es expiret)
       this.scheduleRefresh(session.cardId, session, userName);
@@ -77,13 +91,7 @@ export class SoftLockManager {
    * Abonniere alle Soft-Locks für aktuelle Card-ID
    */
   private subscribeToLocks(): void {
-    // Subscribe zu Kind 20001 Events (als number)
-    const subscription = this.ndk.subscribe(
-      { kinds: [20001 as any] }, // Ephemeral event kind
-      { closeOnEose: false }
-    );
-
-    subscription.on('event', (event: NDKEvent) => {
+    this.subscription = liveEvents({ kinds: [20001] }, (event: NostrEvent) => {
       const content = JSON.parse(event.content || '{}');
       const cardRef = event.tags.find(t => t[0] === 'a')?.[1] || '';
       const cardId = cardRef.split(':').pop() || '';
@@ -151,7 +159,8 @@ export class SoftLockManager {
 // Globale Singleton-Instanz (wird in Store initialisiert)
 export let softLockManager: SoftLockManager | null = null;
 
-export function initSoftLockManager(ndk: NDK): SoftLockManager {
-  softLockManager = new SoftLockManager(ndk);
+export function initSoftLockManager(): SoftLockManager {
+  softLockManager?.destroy();
+  softLockManager = new SoftLockManager();
   return softLockManager;
 }

@@ -6,86 +6,72 @@
 	import CheckCircleIcon from "@lucide/svelte/icons/check-circle";
 	import XCircleIcon from "@lucide/svelte/icons/x-circle";
 	import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
-	import { onMount, onDestroy, getContext } from "svelte";
-	import type NDK from "@nostr-dev-kit/ndk";
-    import { NDKRelayStatus } from "@nostr-dev-kit/ndk";
+	import { onMount, onDestroy } from "svelte";
+	import type { Subscription } from "rxjs";
+	import { normalizeRelayUrl } from "applesauce-core/helpers";
+	import { pool, defaultRelays, query } from "$lib/nostr/pool";
 
-	const ndk = getContext<NDK>("ndk");
+	// The pool is lazy: a configured relay without a socket is idle (fine), not broken.
+	type RelayRow = { url: string; connected: boolean; error?: string };
 
-	// Local state
 	let showPopover = $state(false);
-	let relayDetails = $state<Array<{ url: string; connected: boolean; connecting?: boolean; error?: string }>>([]);
-	let connectedCount = $state(0);
-	let totalCount = $state(0);
+	let relayDetails = $state<RelayRow[]>([]);
+	let connectedCount = $derived(relayDetails.filter((r) => r.connected).length);
+	let totalCount = $derived(relayDetails.length);
 	let isReconnecting = $state(false);
+	let statusSub: Subscription | undefined;
 	let pollIntervalId: number | undefined;
+	let lastStatus: Record<string, { connected: boolean }> = {};
+
+	const norm = (url: string) => {
+		try {
+			return normalizeRelayUrl(url);
+		} catch {
+			return url;
+		}
+	};
+
+	function updateRelayDetails() {
+		relayDetails = defaultRelays().map((url) => {
+			const key = norm(url);
+			// error$ is set only when applesauce reports a failed connection, and cleared on the next open
+			const err = pool.relays.get(key)?.error$.value;
+			return {
+				url,
+				connected: !!lastStatus[key]?.connected,
+				error: err ? err.message || "Connection failed" : undefined
+			};
+		});
+	}
 
 	onMount(() => {
-		pollIntervalId = window.setInterval(() => {
+		statusSub = pool.status$.subscribe((status) => {
+			lastStatus = status;
 			updateRelayDetails();
-		}, 5000);
-		
-		// Initial fetch
+		});
+		// status$ does not emit on error changes
+		pollIntervalId = window.setInterval(updateRelayDetails, 5000);
 		updateRelayDetails();
 	});
 
 	onDestroy(() => {
-		if (pollIntervalId) {
-			clearInterval(pollIntervalId);
-		}
+		statusSub?.unsubscribe();
+		if (pollIntervalId) clearInterval(pollIntervalId);
 	});
 
-	function updateRelayDetails() {
-		try {
-			if (ndk?.pool?.relays) {
-				const relayMap = ndk.pool.relays;
-				
-				const relays = Array.from(relayMap.values());
-				
-				totalCount = relays.length;
-				connectedCount = relays.filter(r => r.status === NDKRelayStatus.CONNECTED).length;
-				
-				relayDetails = relays.map((relay) => {
-					const isConnected = relay.status === NDKRelayStatus.CONNECTED;
-					const isConnecting = relay.status === NDKRelayStatus.CONNECTING;
-					
-					return {
-						url: relay.url,
-						connected: isConnected,
-						connecting: isConnecting,
-						error: relay.status === NDKRelayStatus.DISCONNECTING ? 'Connection failed' : 
-						       relay.status === NDKRelayStatus.DISCONNECTED ? 'Disconnected' : 
-						       relay.status === NDKRelayStatus.CONNECTING ? 'Connecting...' : undefined
-					};
-				});
-			
-			} else {
-				relayDetails = [];
-				totalCount = 0;
-				connectedCount = 0;
-			}
-		} catch (error) {
-			console.warn('[RelayStatusInfo] Could not fetch relay details:', error);
-			relayDetails = [];
-		}
-	}
-
-	function handleReconnect() {
-		console.log('[RelayStatusInfo] Reconnect requested');
+	/** Opens a connection per relay that is not connected by sending a cheap request. */
+	async function handleReconnect() {
 		isReconnecting = true;
-		
-		if (ndk?.pool) {
-			ndk.pool.relays.forEach(async (relay) => {
-				if (relay.status !== NDKRelayStatus.CONNECTED) { 
-					await relay.connect(5000).catch((err: any) => {
-						console.error(`Failed to reconnect to ${relay.url}:`, err);
-					});
-				}
-			});
+		try {
+			await Promise.all(
+				relayDetails
+					.filter((r) => !r.connected)
+					.map((r) => query({ kinds: [0], limit: 1 }, { relays: [r.url], timeoutMs: 5000 }))
+			);
+		} finally {
+			updateRelayDetails();
+			isReconnecting = false;
 		}
-
-		updateRelayDetails();
-		isReconnecting = false;
 	}
 </script>
 
@@ -98,8 +84,10 @@
 		>
 			{#if connectedCount > 0}
 				<WifiIcon class="h-4 w-4 text-green-500" aria-hidden="true" />
-			{:else}
+			{:else if relayDetails.some((r) => r.error)}
 				<WifiOffIcon class="h-4 w-4 text-red-500" aria-hidden="true" />
+			{:else}
+				<WifiIcon class="h-4 w-4 text-muted-foreground" aria-hidden="true" />
 			{/if}
 			<span class="text-xs" aria-hidden="true">
 				{connectedCount}/{totalCount}
@@ -138,10 +126,10 @@
 							<Card class="p-3">
 								<div class="flex items-start gap-2">
 									<div class="mt-0.5" aria-hidden="true">
-										{#if relay.connected}
-											<CheckCircleIcon class="h-4 w-4 text-green-500" />
-										{:else}
+										{#if relay.error}
 											<XCircleIcon class="h-4 w-4 text-red-500" />
+										{:else}
+											<CheckCircleIcon class="h-4 w-4 {relay.connected ? 'text-green-500' : 'text-muted-foreground'}" />
 										{/if}
 									</div>
 									<div class="flex-1 min-w-0">
@@ -149,7 +137,7 @@
 											{relay.url}
 										</div>
 										<div class="sr-only">
-											Relay {index + 1} of {relayDetails.length}: {relay.connected ? 'Connected' : 'Disconnected'}
+											Relay {index + 1} of {relayDetails.length}: {relay.connected ? 'Connected' : relay.error ? 'Error' : 'Idle'}
 										</div>
 										{#if relay.error}
 											<div class="text-xs text-muted-foreground" role="alert">

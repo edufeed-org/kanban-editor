@@ -12,16 +12,11 @@
     import { Board } from "$lib/classes/BoardModel";
     import { goto } from "$app/navigation";
     import { toast } from "svelte-sonner";
-    import { getContext } from "svelte";
-    import type NDK from "@nostr-dev-kit/ndk";
     import EyeIcon from "@lucide/svelte/icons/eye";
     import CalendarIcon from "@lucide/svelte/icons/calendar";
     import UserIcon from "@lucide/svelte/icons/user";
     import CopyIcon from "@lucide/svelte/icons/copy";
     import CopyPlusIcon from "@lucide/svelte/icons/copy-plus";
-    
-    // Get NDK from context (set in +layout.svelte)
-    const ndk = getContext<NDK>('ndk');
     
     // Props
     let { 
@@ -47,11 +42,6 @@
     async function loadBoardPreview() {
         if (!boardId || !boardAuthor) {
             errorMessage = 'Board-ID oder Autor fehlt';
-            return;
-        }
-        
-        if (!ndk) {
-            errorMessage = 'NDK nicht initialisiert - bitte warten';
             return;
         }
         

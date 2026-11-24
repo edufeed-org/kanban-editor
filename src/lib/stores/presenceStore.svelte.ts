@@ -20,8 +20,10 @@
  * }
  */
 
-import type NDK from '@nostr-dev-kit/ndk';
-import { NDKEvent, NDKRelayStatus, type NDKSubscription } from '@nostr-dev-kit/ndk';
+import type { NostrEvent } from 'nostr-tools';
+import type { Subscription } from 'rxjs';
+import { publish, query } from '$lib/nostr/pool';
+import { liveEvents } from './boardstore/nostr/subscriptions';
 import { authStore } from './authStore.svelte';
 
 // ============================================================================
@@ -39,10 +41,10 @@ export interface OnlineUser {
 // ============================================================================
 
 export class PresenceStore {
-  private ndk: NDK | null = null;
+  public initialized = false;
   private currentBoardId: string | null = null;
   private currentBoardAuthor: string | null = null;
-  private subscription: NDKSubscription | null = null;
+  private subscription: Subscription | null = null;
   private heartbeatInterval: NodeJS.Timeout | null = null;
   private heartbeatTimeout: NodeJS.Timeout | null = null;
   private cleanupInterval: NodeJS.Timeout | null = null;
@@ -66,20 +68,17 @@ export class PresenceStore {
   private readonly DISPLAYNAME_REFRESH_INTERVAL = 30000;
 
   /**
-   * Initialize presence tracking for NDK instance
-   * @param ndk - The NDK instance
+   * Initialize presence tracking
    * @param presenceRelayUrls - URLs of relays to use for presence (relaysPublic + relaysPrivate)
    */
-  public async initialize(ndk: NDK, presenceRelayUrls: string[] = []): Promise<void> {
-    if (this.ndk) {
+  public async initialize(presenceRelayUrls: string[] = []): Promise<void> {
+    if (this.initialized) {
       console.log('⚠️ PresenceStore already initialized');
       return;
     }
     
-    this.ndk = ndk;
+    this.initialized = true;
     this.allowedPresenceRelays = presenceRelayUrls;
-    
-    console.log('✅ PresenceStore initialized with', this.ndk.pool?.relays?.size || 0, 'relay(s) in pool');
   }
   
 
@@ -95,23 +94,13 @@ export class PresenceStore {
     
     console.log('🔵 [PRESENCE] startTracking called:', { boardId, boardAuthor, authenticated: authStore.isAuthenticated, currentUser: authStore.getPubkey()?.substring(0, 8) });
     
-    if (!this.ndk) {
-      console.warn('⚠️ [PRESENCE] Cannot start tracking - NDK not initialized');
+    if (!this.initialized) {
+      console.warn('⚠️ [PRESENCE] Cannot start tracking - not initialized');
       return;
     }
     
     if (!authStore.isAuthenticated) {
       console.warn('⚠️ [PRESENCE] Cannot start tracking - User not authenticated');
-      return;
-    }
-    
-    // Check for connected relays (status >= 3 indicates connected/ready)
-    const connectedRelays = Array.from(this.ndk.pool?.relays?.values() || []).filter(
-      relay => relay.status >= 3
-    );
-    
-    if (connectedRelays.length === 0) {
-      console.error('❌ [PRESENCE] Cannot start tracking - No connected relays!');
       return;
     }
     
@@ -175,7 +164,7 @@ export class PresenceStore {
     
     // Stop subscription
     if (this.subscription) {
-      this.subscription.stop();
+      this.subscription.unsubscribe();
       this.subscription = null;
     }
     
@@ -196,11 +185,11 @@ export class PresenceStore {
    * Subscribe to presence events for current board
    */
   private subscribeToPresence(): void {
-    if (!this.ndk || !this.currentBoardId || !this.currentBoardAuthor) return;
+    if (!this.currentBoardId || !this.currentBoardAuthor) return;
     
     // Stop existing subscription if any to prevent duplicates
     if (this.subscription) {
-      this.subscription.stop();
+      this.subscription.unsubscribe();
       this.subscription = null;
     }
     
@@ -212,29 +201,8 @@ export class PresenceStore {
       '#a': [boardRef]
     };
     
-    this.subscription = this.ndk.subscribe(
-      filter,
-      { closeOnEose: false } // Keep subscription open for live updates
-    );
-    
-    this.subscription.on('event', (event: NDKEvent) => {
-      console.log('📥 [PRESENCE] Event received:', {
-        pubkey: event.pubkey.substring(0, 8),
-        fullPubkey: event.pubkey,
-        kind: event.kind,
-        tags: event.tags,
-        created_at: event.created_at,
-        relay: event.relay?.url || 'unknown'
-      });
-			this.handlePresenceEvent(event);
-    });
-    
-    this.subscription.on('eose', () => {
-      console.log('🔵 [PRESENCE] Initial subscription sync complete (EOSE)');
-      console.log('🔵 [PRESENCE] Subscription state:', {
-        subscriptionId: this.subscription?.subId,
-        filter: JSON.stringify(filter)
-      });
+    this.subscription = liveEvents(filter, (event) => {
+      this.handlePresenceEvent(event);
     });
     
     // Immediately fetch recent presence events to show currently online users
@@ -245,8 +213,6 @@ export class PresenceStore {
    * Fetch recent presence events to immediately show currently online users
    */
   private async fetchCurrentOnlineUsers(boardRef: string): Promise<void> {
-    if (!this.ndk) return;
-    
     try {
       // Fetch presence events from the last 3 minutes
       // (2x heartbeat interval to ensure we catch active users)
@@ -261,9 +227,9 @@ export class PresenceStore {
       
       console.log('🔍 [PRESENCE] Fetching current online users...', { boardRef, since: threeMinutesAgo });
       
-      const events = await this.ndk.fetchEvents(filter);
+      const events = await query(filter);
       
-      console.log(`📥 [PRESENCE] Fetched ${events.size} presence event(s)`);
+      console.log(`📥 [PRESENCE] Fetched ${events.length} presence event(s)`);
       
       // Process each event to populate initial online users
       for (const event of events) {
@@ -277,7 +243,7 @@ export class PresenceStore {
   /**
    * Handle incoming presence event
    */
-  private handlePresenceEvent(event: NDKEvent): void {
+  private handlePresenceEvent(event: NostrEvent): void {
     const pubkey = event.pubkey;
     const timestamp = event.created_at ? event.created_at * 1000 : Date.now();
     
@@ -309,8 +275,6 @@ export class PresenceStore {
    * Fetch display name for a user from Nostr profile (async, reactive)
    */
   private async fetchDisplayName(pubkey: string): Promise<void> {
-    if (!this.ndk) return;
-    
     try {
       // First try cached display name from authStore
       const cachedName = authStore.getDisplayNameForPubkey(pubkey);
@@ -329,16 +293,12 @@ export class PresenceStore {
       }
       
       // Then fetch fresh profile from Nostr
-      const ndkUser = this.ndk.getUser({ pubkey });
-      await ndkUser.fetchProfile();
-      
-      // Extract display name from profile
-      const profile = ndkUser.profile;
-      let displayName: string | undefined = undefined;
-      
-      if (profile) {
-        displayName = profile.displayName || profile.name || profile.nip05;
-      }
+      const [latest] = (await query({ kinds: [0], authors: [pubkey], limit: 1 })).sort(
+        (a, b) => b.created_at - a.created_at
+      );
+      const profile = latest ? JSON.parse(latest.content) : null;
+      const displayName: string | undefined =
+        profile?.displayName || profile?.display_name || profile?.name || profile?.nip05 || undefined;
       
       // Update user with fetched display name (Svelte 5: Must reassign Map for reactivity)
       const user = this.onlineUsers.get(pubkey);
@@ -381,28 +341,19 @@ export class PresenceStore {
    * Publish a single heartbeat event
    */
   private async publishHeartbeat(): Promise<void> {
-    if (!this.ndk) {
-      console.warn('[PRESENCE] cannot publish heartbeat, ndk missing')
-      return
-    }
-    
     try {
       const boardRef = `30301:${this.currentBoardAuthor}:${this.currentBoardId}`;
       
-      const event = new NDKEvent(this.ndk);
-      event.kind = 20000; // Ephemeral event
-      event.content = '';
-      event.tags = [
-        ['d', 'presence'],
-        ['a', boardRef]
-      ];
-      
-      const relays = await event.publish();
-      
-      // Only log failures or first success
-      if (relays.size === 0) {
-        console.warn('⚠️ [PRESENCE] Heartbeat published to 0 relays');
-      }
+      // publish() rejects when no relay accepts
+      await publish({
+        kind: 20000, // Ephemeral event
+        created_at: Math.floor(Date.now() / 1000),
+        content: '',
+        tags: [
+          ['d', 'presence'],
+          ['a', boardRef]
+        ]
+      });
     } catch (error) {
       console.error('❌ [PRESENCE] Error publishing heartbeat:', error);
     }

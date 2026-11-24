@@ -4,13 +4,11 @@
 	import { Button } from "$lib/components/ui/button/index.js";
 	import { Skeleton } from "$lib/components/ui/skeleton/index.js";
 	import { Badge } from "$lib/components/ui/badge/index.js";
-	import { getContext } from "svelte";
-	import type NDK from "@nostr-dev-kit/ndk";
-	import { NDKEvent } from "@nostr-dev-kit/ndk";
+	import { query } from "$lib/nostr/pool";
 	import { nostrEventToBoard } from "$lib/utils/nostrEvents.js";
 	import type { BoardProps } from "$lib/classes/BoardModel.js";
 	import { goto } from "$app/navigation";
-	import { nip19 } from "@nostr-dev-kit/ndk";
+	import { nip19 } from "nostr-tools";
 	import GlobeIcon from "@lucide/svelte/icons/globe";
 	import UserIcon from "@lucide/svelte/icons/user";
 	import CalendarIcon from "@lucide/svelte/icons/calendar";
@@ -22,8 +20,6 @@
 	// Props
 	let { open = $bindable(false) } = $props();
 
-	// Get NDK from context
-	const ndk = getContext<NDK>("ndk");
 
 	// State
 	let allBoards = $state<BoardProps[]>([]);
@@ -44,27 +40,6 @@
 	});
 
 	async function fetchPublicBoards() {
-		if (!ndk) {
-			console.error("❌ NDK ist nicht verfügbar");
-			error = "NDK ist nicht verfügbar";
-			return;
-		}
-
-		console.log("🔍 NDK instance:", ndk);
-		console.log("🔍 NDK pool:", ndk.pool);
-
-		// Check if NDK is connected
-		if (!ndk.pool || ndk.pool.connectedRelays().length === 0) {
-			console.warn("⚠️ NDK is not connected to any relays yet, waiting...");
-			// Wait a bit and try again
-			await new Promise(resolve => setTimeout(resolve, 2000));
-			if (!ndk.pool || ndk.pool.connectedRelays().length === 0) {
-				error = "Keine Verbindung zu Relays. Bitte prüfe deine Relay-Einstellungen.";
-				console.error("❌ No relay connections available");
-				return;
-			}
-		}
-
 		isLoading = true;
 		error = null;
 		allBoards = [];
@@ -73,53 +48,7 @@
 
 		try {
 			console.log("🌐 Fetching public boards from relays...");
-			console.log("🔗 Connected relays:", ndk.pool?.connectedRelays().length || 0);
-			const connectedRelays = ndk.pool?.connectedRelays() || [];
-			connectedRelays.forEach(relay => {
-				console.log(`  - ${relay.url}`);
-			});
-
-			// Use subscription-based fetch with timeout (more reliable than fetchEvents)
-			const fetchWithTimeout = async (filter: any, timeoutMs = 5000): Promise<Set<NDKEvent>> => {
-				return new Promise((resolve, reject) => {
-					const events = new Set<NDKEvent>();
-					let eoseCount = 0;
-					const totalRelays = connectedRelays.length;
-					
-					console.log(`⏱️  Starting subscription with ${timeoutMs}ms timeout...`);
-					
-					const sub = ndk.subscribe(filter, { closeOnEose: false });
-					
-					const cleanup = () => {
-						console.log(`🛑 Cleaning up subscription (found ${events.size} events)`);
-						sub.stop();
-						clearTimeout(timeout);
-					};
-					
-					sub.on('event', (event: NDKEvent) => {
-						console.log(`📨 Received event from relay`);
-						events.add(event);
-					});
-					
-					sub.on('eose', () => {
-						eoseCount++;
-						console.log(`✅ EOSE ${eoseCount}/${totalRelays} | Events so far: ${events.size}`);
-						
-						// Wait for all relays to respond with EOSE
-						if (eoseCount >= totalRelays) {
-							cleanup();
-							resolve(events);
-						}
-					});
-					
-					// Timeout fallback
-					const timeout = setTimeout(() => {
-						console.log(`⏰ Timeout reached (${timeoutMs}ms) with ${events.size} events`);
-						cleanup();
-						resolve(events);
-					}, timeoutMs);
-				});
-			};
+			const fetchWithTimeout = (filter: any, timeoutMs = 5000) => query(filter, { timeoutMs });
 
 			// Try multiple approaches to fetch boards
 			console.log("📋 Approach 1: Fetching with state filter...");
@@ -132,10 +61,10 @@
 			console.log("📋 Filter 1:", JSON.stringify(filter1));
 
 			let events = await fetchWithTimeout(filter1, 8000); // 8 second timeout
-			console.log(`✅ Approach 1 found ${events.size} events`);
+			console.log(`✅ Approach 1 found ${events.length} events`);
 
 			// If no events, try without state filter
-			if (events.size === 0) {
+			if (events.length === 0) {
 				console.log("📋 Approach 2: Fetching without state filter...");
 				const filter2 = {
 					kinds: [30301] as number[],
@@ -143,10 +72,10 @@
 				} as any;
 				
 				events = await fetchWithTimeout(filter2, 8000);
-				console.log(`✅ Approach 2 found ${events.size} events`);
+				console.log(`✅ Approach 2 found ${events.length} events`);
 				
 				// Log states of found boards
-				if (events.size > 0) {
+				if (events.length > 0) {
 					console.log("📊 Board states found:");
 					for (const evt of events) {
 						const stateTag = evt.tags.find(t => t[0] === 'state');
@@ -156,7 +85,7 @@
 				}
 			}
 
-			if (events.size === 0) {
+			if (events.length === 0) {
 				error = "Keine Boards in den Relays gefunden";
 				console.log("❌ No boards found in any approach");
 				return;
@@ -168,7 +97,7 @@
 			
 			for (const event of events) {
 				try {
-					const boardProps = nostrEventToBoard(event as unknown as import('nostr-tools').NostrEvent); // NDK read path, Task 3
+					const boardProps = nostrEventToBoard(event);
 					console.log(`📝 Parsed board: "${boardProps.name}" | State: ${boardProps.publishState} | Author: ${(boardProps.author || '').slice(0, 8)}`);
 					
 					// Only include published boards (or if no state is set)
@@ -185,7 +114,7 @@
 			}
 
 			if (parseErrors > 0) {
-				console.warn(`⚠️ Failed to parse ${parseErrors} out of ${events.size} events`);
+				console.warn(`⚠️ Failed to parse ${parseErrors} out of ${events.length} events`);
 			}
 
 			// Deduplicate boards by author-id combination
@@ -256,7 +185,7 @@
 			const naddr = nip19.naddrEncode({
 				kind: 30301,
 				pubkey: board.author || "",
-				identifier: board.id,
+				identifier: board.id ?? "",
 				relays: [],
 			});
 

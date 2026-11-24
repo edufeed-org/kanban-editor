@@ -14,19 +14,21 @@
      */
     import { page } from '$app/stores';
     import { base } from '$app/paths';
-    import { onMount, onDestroy, getContext } from 'svelte';
+    import { onMount, onDestroy } from 'svelte';
     import { boardStore } from '$lib/stores/kanbanStore.svelte.js';
     import { authStore } from '$lib/stores/authStore.svelte.js';
     import { followBoardState } from '$lib/stores/followBoardState.svelte.js';
     import { Board, Card, Column, type CardProps } from '$lib/classes/BoardModel.js';
     import { BoardStorage } from '$lib/stores/boardstore/storage.js';
-    import type NDK from '@nostr-dev-kit/ndk';
-    import { NDKEvent, NDKRelay, nip19 } from '@nostr-dev-kit/ndk';
+    import { nip19 } from 'nostr-tools';
+    import { hintRelays, query } from '$lib/nostr/pool';
     import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
     import AlertCircleIcon from '@lucide/svelte/icons/alert-circle';
 
-    // board loading here still runs on NDK until Task 6
-    const ndk = getContext<NDK>('ndk');
+    // Default relays plus the naddr's relay hints (hints never join the defaults: they must not get NIP-42 AUTH)
+    let queryRelays: string[] = [];
+    const fetchLatest = async (filter: Parameters<typeof query>[0]) =>
+        (await query(filter, { relays: queryRelays })).sort((a, b) => b.created_at - a.created_at)[0] ?? null;
 
     // State
     let status = $state<'loading' | 'error' | 'success'>('loading');
@@ -77,43 +79,9 @@
     }
 
     /**
-     * Verbinde zu Relay-Hints aus naddr
-     */
-    async function connectToRelayHints(ndk: NDK, relays: string[]): Promise<void> {
-        if (relays.length === 0) {
-            console.log('ℹ️ Keine Relay-Hints im naddr');
-            return;
-        }
-
-        console.log(`🔌 Verbinde zu ${relays.length} Relay-Hints:`, relays);
-        
-        for (const relayUrl of relays) {
-            try {
-                // Prüfe ob Relay bereits verbunden
-                const existingRelay = ndk.pool.relays.get(relayUrl);
-                if (existingRelay?.connectivity?.status === 1) {
-                    console.log(`✅ Relay bereits verbunden: ${relayUrl}`);
-                    continue;
-                }
-                
-                // NDKRelay erfordert 3 Argumente: url, authPolicy, ndk
-                const relay = new NDKRelay(relayUrl, undefined, ndk);
-                ndk.pool.addRelay(relay, true);
-                console.log(`🔌 Relay hinzugefügt: ${relayUrl}`);
-            } catch (error) {
-                console.warn(`⚠️ Konnte nicht zu Relay verbinden: ${relayUrl}`, error);
-            }
-        }
-        
-        // Kurz warten damit Relays verbinden können
-        await new Promise(resolve => setTimeout(resolve, 1000));
-    }
-
-    /**
      * Lade Board von Nostr
      */
     async function loadBoardFromNostr(
-        ndk: NDK,
         pubkey: string,
         identifier: string
     ): Promise<Board | null> {
@@ -127,7 +95,7 @@
 
         console.log('🔍 Suche Board Event:', filter);
 
-        const event = await ndk.fetchEvent(filter);
+        const event = await fetchLatest(filter);
         
         if (!event) {
             console.error('❌ Kein Board Event gefunden');
@@ -138,7 +106,7 @@
 
         // Konvertiere Event zu Board
         const { nostrEventToBoard } = await import('$lib/utils/nostrEvents.js');
-        const boardProps = nostrEventToBoard(event as unknown as import('nostr-tools').NostrEvent); // NDK read path, Task 3
+        const boardProps = nostrEventToBoard(event);
         
         if (!boardProps.id) {
             console.error('❌ Board Props ungültig');
@@ -152,7 +120,6 @@
      * Lade Cards für Board von Nostr
      */
     async function loadCardsFromNostr(
-        ndk: NDK,
         board: Board,
         pubkey: string,
         identifier: string
@@ -169,8 +136,7 @@
 
         console.log('🔍 Suche Card Events für:', aTagValue);
 
-        const events = await ndk.fetchEvents(filter);
-        const cardEvents = Array.from(events);
+        const cardEvents = await query(filter, { relays: queryRelays });
         
         console.log(`✅ ${cardEvents.length} Card Events gefunden`);
 
@@ -181,7 +147,7 @@
         
         for (const event of cardEvents) {
             try {
-                const cardProps = nostrEventToCard(event as unknown as import('nostr-tools').NostrEvent) as CardProps & { columnName?: string };
+                const cardProps = nostrEventToCard(event) as CardProps & { columnName?: string };
                 if (!cardProps.id) continue;
 
                 // Finde oder erstelle Spalte (columnName kommt via @ts-ignore aus nostrEventToCard)
@@ -215,7 +181,7 @@
         }
 
         // ⚡ CRITICAL: Sortiere Cards nach Rank pro Spalte!
-        // ndk.fetchEvents() liefert ein Set ohne garantierte Reihenfolge.
+        // query() liefert Events ohne garantierte Reihenfolge.
         // Ohne Sortierung hängt die Card-Reihenfolge davon ab, welcher Relay
         // zuerst antwortet → unterschiedliche Reihenfolge auf verschiedenen Browsern.
         for (const column of board.columns) {
@@ -232,7 +198,7 @@
      */
     async function loadAndRedirect() {
         try {
-            // 1. Dekodiere naddr (reine Funktion, braucht kein NDK)
+            // 1. Dekodiere naddr (reine Funktion)
             loadingStep = 'naddr dekodieren...';
             const naddrParam = $page.params.naddr;
             
@@ -325,13 +291,8 @@
                 throw new Error('NDK konnte nicht initialisiert werden');
             }
 
-            if (!ndk) {
-                throw new Error('NDK nicht verfügbar');
-            }
-
-            // 4. Verbinde zu Relay-Hints
-            loadingStep = 'Verbinde zu Relays...';
-            await connectToRelayHints(ndk, naddrData.relays);
+            // 4. Relay-Hints (nur pro Abfrage, nicht in den Default-Relays)
+            queryRelays = hintRelays(naddrData.relays);
 
             // 3b. Versuche zuerst AMB (30142) zu finden, die ['a', <naddr>] oder ['a', address] enthält
             loadingStep = 'Suche AMB Snapshot...';
@@ -346,14 +307,14 @@
             for (const aCandidate of aTagCandidates) {
                 try {
                     const ambFilter = { kinds: [30142], '#a': [aCandidate] };
-                    const ambEvent = await ndk.fetchEvent(ambFilter);
+                    const ambEvent = await fetchLatest(ambFilter);
                     if (ambEvent) {
                         console.log('✅ Found AMB event via a-tag:', aCandidate, ambEvent.id);
                         // Check for snapshot-eventid tag
                         const snapshotTag = ambEvent.tags.find(t => t[0] === 'snapshot-eventid')?.[1];
                         if (snapshotTag) {
                             loadingStep = 'Snapshot laden...';
-                            const snapshotEvent = await ndk.fetchEvent({ ids: [snapshotTag] });
+                            const snapshotEvent = await fetchLatest({ ids: [snapshotTag] });
                             if (snapshotEvent) {
                                 try {
                                     const snapshotJson = JSON.parse(snapshotEvent.content);
@@ -377,7 +338,6 @@
 
             // 5. Lade Board von Nostr
             const board = await loadBoardFromNostr(
-                ndk,
                 naddrData.pubkey,
                 naddrData.identifier
             );
@@ -388,7 +348,6 @@
 
             // 6. Lade Cards
             await loadCardsFromNostr(
-                ndk,
                 board,
                 naddrData.pubkey,
                 naddrData.identifier

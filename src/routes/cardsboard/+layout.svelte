@@ -4,8 +4,7 @@
  * Enthält: Topbar, Left Sidebar (BoardsList), Right Sidebar (AI), Board-Rendering
  * Child-Pages liefern nur Overlays/Dialogs via {@render children()}
  */
-import { onMount, onDestroy, getContext } from 'svelte';
-import type NDK from '@nostr-dev-kit/ndk';
+import { onMount, onDestroy } from 'svelte';
 import { base } from '$app/paths';
 import Board from "./Board.svelte";
 import BoardsList from "./BoardsList.svelte";
@@ -26,8 +25,6 @@ import { toast } from "svelte-sonner";
 import MenuIcon from '@lucide/svelte/icons/menu';
 
 let { children } = $props();
-// presence still runs on NDK until Task 6
-const ndk = getContext<NDK>('ndk');
 
 // Hamburger Menu State für Board-Einstellungen
 let hamburgerMenuOpen = $state(false);
@@ -164,16 +161,16 @@ $effect(() => {
 	
 	// Async initialization and tracking
 	(async () => {
-		if (ndk && boardStore.ndkReady) {
+		if (boardStore.ndkReady) {
 			// Initialize on first use
-			if (!presenceStore['ndk']) {
+			if (!presenceStore.initialized) {
 				// Only use relaysPublic and relaysPrivate for presence, NOT relaysEdufeed
 				const presenceRelays = [
 					...settingsStore.settings.relaysPublic,
 					...settingsStore.settings.relaysPrivate
 				].filter((url, index, arr) => arr.indexOf(url) === index); // Deduplicate
 				
-				await presenceStore.initialize(ndk, presenceRelays);
+				await presenceStore.initialize(presenceRelays);
 			}
 			
 			// Start tracking for current board

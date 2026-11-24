@@ -41,3 +41,9 @@ AUTH bekommen nur konfigurierte Relays (`defaultRelays()`, URL-normalisiert); je
 ## `pool.status$`
 
 `Record<url, RelayStatus>` mit u.a. `url`, `connected`, `authenticated`, `authenticatedPubkeys`.
+
+## Praesenz, Soft-Locks, Relay-Status
+
+- Praesenz (Kind 20000) und Soft-Locks (Kind 20001) abonnieren ueber `liveEvents` und publizieren ueber `publish()`; `stopTracking()` bzw. `SoftLockManager.destroy()` beenden die Subscription. Profilnamen: neuestes Kind 0 per `query`.
+- `RelayStatusInfo` listet `defaultRelays()`; Verbindungsstatus aus `pool.status$`, Fehler nur aus `relay.error$`. Ein Relay ohne Socket ist inaktiv (OK). "Reconnect" sendet je nicht verbundenem Relay `query({kinds:[0], limit:1}, {relays:[url]})`, da der Pool lazy verbindet.
+- Relay-Hinweise aus Links (`/cardsboard/[naddr]`) gehen nur per `hintRelays(hints)` in die jeweilige Abfrage, nie in die Standard-Relays (kein NIP-42 AUTH an Hint-Relays).
