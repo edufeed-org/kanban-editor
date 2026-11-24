@@ -12,7 +12,7 @@ import { pool, setDefaultRelays } from '$lib/nostr/pool';
 import { eventStore } from '$lib/nostr/store';
 
 // Store: accept unsigned test events (signature checks are covered in pool.spec.ts)
-vi.mock('$lib/nostr/store', () => ({ eventStore: { add: vi.fn((e: any) => e) } }));
+vi.mock('$lib/nostr/store', () => ({ eventStore: { add: vi.fn((e: any) => e), verifyEvent: () => true } }));
 
 // Mock pool.subscription: each call gets its own Subject
 const createMockPool = () => {

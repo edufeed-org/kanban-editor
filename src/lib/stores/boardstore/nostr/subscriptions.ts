@@ -22,13 +22,19 @@ const EVENT_STREAM_END = Symbol('stream-end');
  */
 const liveOpts = () => ({ ...authOpts(), reconnect: Infinity, resubscribe: { delay: 5_000 } });
 
-/** Accepts an event only if it matches the filters and the event store takes it (signature, expiry). */
-const accept = (filters: Filter[], event: NostrEvent): boolean =>
-	matchFilters(filters, event) && !!eventStore.add(event);
+/**
+ * Accepts an event only if it matches the filters, is the store's winner and is verified. `add` returns
+ * the stored winner for a superseded replaceable and the unverified event itself for a deleted address.
+ */
+const accept = (filters: Filter[], event: NostrEvent): boolean => {
+	if (!matchFilters(filters, event)) return false;
+	const stored = eventStore.add(event);
+	return !!stored && stored.id === event.id && !!eventStore.verifyEvent?.(event);
+};
 
 /**
  * Live subscription on the default relays. Every event must match the filters and go through the event
- * store first: a null from `eventStore.add` means a bad signature or an expired event, so the handler never sees it.
+ * store first (see `accept`): bad signatures, expired, deleted and superseded events never reach the handler.
  */
 export function liveEvents(
 	filters: Filter | Filter[],
