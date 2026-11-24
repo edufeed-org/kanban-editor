@@ -1,4 +1,4 @@
-import { Board, Card, Chat, type CardProps, type ColumnProps, type BoardProps } from '../classes/BoardModel.js';
+import { Board, Card, type CardProps, type ColumnProps, type BoardProps } from '../classes/BoardModel.js';
 import { BoardRole, type BoardShare } from '../types/sharing.js';
 import { authStore } from './authStore.svelte.js';
 import { settingsStore } from './settingsStore.svelte.js';
@@ -12,7 +12,6 @@ import {
     BoardOperations,
     ExportImport,
     PasteHandler as BoardPasteHandler,
-    ChatIntegration,
     BoardSharingOperations,
     type CardItem,
     type UIColumn
@@ -386,11 +385,11 @@ export class BoardStore {
     /**
      * ⚡ PHASE 1: Event-Driven Architecture
      * 
-     * Triggert Update mit optionalem Nostr-Publish
+     * Triggert UI-Update + Persistierung, optional Board-Publish (30301).
      * 
-     * @param options - { publish?: boolean } - Default: true (Primary Actions)
-     *   - publish: true  → User-Action → Publish zu Nostr (PRIMARY)
-     *   - publish: false → Nostr-Event → NUR lokaler Update (SECONDARY)
+     * @param options - { publish?: boolean } - Default: false
+     *   - publish: true  → zusätzlich Board-Event (30301) publishen. Nur für Board-Level-Änderungen
+     *     (Name/Beschreibung/Spalten/Maintainer/publishState). Karten-Änderungen publishen ihr Card-Event selbst.
      */
     private triggerUpdate(options?: { publish?: boolean }): void {
         // ⚡ FIX: Update board's lastAccessedAt on every modification
@@ -400,21 +399,9 @@ export class BoardStore {
         this.updateTrigger++;
         this.saveToStorage();
         
-        // NUR bei Primary Actions zu Nostr publishen (Default: true)
-        if (options?.publish !== false) {
-            this.publishToNostr();
+        if (options?.publish === true) {
+            void this.publishBoardAsync();
         }
-    }
-
-    /**
-     * ⚡ PHASE 1: Event-Driven Architecture
-     * 
-     * Zentrale Methode für Nostr-Publishing
-     * Publiziert aktuelles Board zu Nostr
-     */
-    private publishToNostr(): void {
-        // Asynchron publishen (nicht-blockierend)
-        this.publishBoardAsync();
     }
 
     // ============================================================================
@@ -437,77 +424,36 @@ export class BoardStore {
         // ⚡ FIX: Authentifizierte Benutzer - Demo-Board und Placeholder explizit ausschließen
         const filteredBoardIds = this.boardIds.filter(id => id !== 'demo-board' && id !== 'placeholder-board');
         const allBoards = BoardStorage.getAllBoardsMetadata(filteredBoardIds);
-        
-        // 🔍 DEBUG: Log all boards and their authors
-        console.log(`🔍 getAllBoards() - Checking ${allBoards.length} boards for user ${currentUserPubkey?.slice(0, 8)}...`);
-        allBoards.forEach(board => {
-            const fullBoard = BoardStorage.loadBoard(board.id);
-            console.log(`  📋 Board "${board.name}": author=${fullBoard?.author?.slice(0, 8)}... maintainers=${JSON.stringify(fullBoard?.maintainers?.map(m => m.slice(0, 8) + '...') || [])}`);
-        });
-        
-        const userBoards = allBoards.filter(board => {
-            const fullBoard = BoardStorage.loadBoard(board.id);
 
-            // ✅ Leave/Hide Guard: verlassene (oder explizit versteckte) Boards dürfen NICHT mehr angezeigt werden.
-            // Wichtig: author-scoped Prüfung, damit keine d-tag Kollisionen auftreten.
-            if (BoardSharingOperations.isBoardHidden(board.id, fullBoard?.author)) {
-                console.log(`  🚫 Hidden/left: "${board.name}" (filtered)`);
-                return false;
-            }
-
-            // Board gehört dem aktuellen Benutzer wenn:
-            // 1. author === currentUserPubkey ODER
-            // 2. maintainers enthält currentUserPubkey
-            const isOwnerOrMaintainer = this.isUserOwnerOrMaintainer(board.id, currentUserPubkey);
-            if (!isOwnerOrMaintainer) {
-                console.log(`  ❌ Filtered out: "${board.name}" (not owner or maintainer)`);
-            }
-            return isOwnerOrMaintainer;
-        });
-        
-        console.log(`✅ getAllBoards() returning ${userBoards.length}/${allBoards.length} boards for user ${currentUserPubkey?.slice(0, 8)}...`);
-        
-        // ⚡ DEBUG: Duplikate-Check
-        const boardIdsInList = userBoards.map(b => b.id);
-        const duplicates = boardIdsInList.filter((id, index) => boardIdsInList.indexOf(id) !== index);
-        if (duplicates.length > 0) {
-            console.error(`🔴 DUPLIKATE in getAllBoards() gefunden:`, duplicates);
-            console.log('  userBoards:', userBoards.map(b => ({ id: b.id, name: b.name })));
-        }
-        
-        // ⚡ FIX: Aktuelles Board mit Live-Daten überschreiben (nicht cached localStorage!)
-        // ⚡ ZUSÄTZLICH: Alle Boards mit frischem lastAccessedAt aktualisieren
-        const refreshedBoards = userBoards.map(board => {
+        // shortcut: getAllBoardsMetadata() liefert keine maintainers → ein loadBoard() pro Board (2 Parses statt 1);
+        // maintainers in die Metadaten aufnehmen (storage.ts), wenn die Liste groß wird.
+        return allBoards.flatMap(board => {
             if (board.id === this.board.id) {
-                // Aktuelles Board: Nutze Live-Daten
-                return {
-                    id: this.board.id,
-                    name: this.board.name,
-                    description: this.board.description,
-                    createdAt: new Date(this.board.createdAt).getTime(),
-                    updatedAt: this.board.updatedAt 
-                        ? new Date(this.board.updatedAt).getTime() 
-                        : new Date(this.board.createdAt).getTime(),
-                    lastAccessed: this.board.lastAccessedAt 
-                        ? new Date(this.board.lastAccessedAt).getTime() 
-                        : new Date(this.board.createdAt).getTime(),
-                    hasUnseenChanges: this.board.hasUnseenChanges,
-                    author: this.board.author
-                };
-            } else {
-                // Andere Boards: Lade frisches lastAccessedAt aus Storage
-                const storedBoard = BoardStorage.loadBoard(board.id);
-                if (storedBoard?.lastAccessedAt) {
-                    return {
-                        ...board,
-                        lastAccessed: new Date(storedBoard.lastAccessedAt).getTime()
-                    };
-                }
-                return board;
+                // Aktuelles Board: Live-Daten statt localStorage
+                const live = this.board;
+                if (BoardSharingOperations.isBoardHidden(live.id, live.author)) return [];
+                if (live.author !== currentUserPubkey && !live.maintainers?.includes(currentUserPubkey!)) return [];
+                const createdAt = new Date(live.createdAt).getTime();
+                return [{
+                    id: live.id,
+                    name: live.name,
+                    description: live.description,
+                    createdAt,
+                    updatedAt: live.updatedAt ? new Date(live.updatedAt).getTime() : createdAt,
+                    lastAccessed: live.lastAccessedAt ? new Date(live.lastAccessedAt).getTime() : createdAt,
+                    hasUnseenChanges: live.hasUnseenChanges,
+                    author: live.author
+                }];
             }
+
+            const fullBoard = BoardStorage.loadBoard(board.id);
+            if (!fullBoard) return [];
+            // ✅ Leave/Hide Guard: verlassene (oder explizit versteckte) Boards nicht anzeigen (author-scoped).
+            if (BoardSharingOperations.isBoardHidden(board.id, fullBoard.author)) return [];
+            // Nur Boards, deren Owner oder Maintainer der aktuelle Benutzer ist
+            if (fullBoard.author !== currentUserPubkey && !fullBoard.maintainers?.includes(currentUserPubkey!)) return [];
+            return [board];
         });
-        
-        return refreshedBoards;
     }
 
     public createBoard(name: string, description?: string): string {
@@ -540,20 +486,9 @@ export class BoardStore {
             console.warn(`⚠️ Board ${board.id} bereits in boardIds-Liste - DUPLIKAT vermieden`);
         }
 
-        // ⚡ KRITISCH: Metadaten-Liste aktualisieren (für getAllBoardsMetadata)
-        // Grund: createBoard() auf Browser A muss gleiche Struktur wie upsertBoardFromNostr() nutzen
-        // this.addBoardToMetadataList({
-        //     id: board.id,
-        //     name: board.name,
-        //     description: board.description || '',
-        //     lastAccessed: new Date().toISOString(),
-        //     author: board.author || '',
-        //     publishState: board.publishState || 'private'
-        // });
-
         this.board = board;
         this._columnOrder = board.columns.map(c => c.id);
-        this.triggerUpdate();
+        this.triggerUpdate({ publish: true });
 
         console.log(`✅ Neues Board erstellt: ${name}`);
         return board.id;
@@ -656,7 +591,6 @@ export class BoardStore {
         // UND: saveToStorage() wurde bereits oben aufgerufen via BoardStorage.saveBoard()
         this.updateTrigger++;
         
-        ChatIntegration.reset();
         console.log(`✅ Board geladen: ${board.name}`);
         
         // Skip Nostr operations for demo boards
@@ -866,25 +800,23 @@ export class BoardStore {
     }
 
     public deleteBoard(boardId?: string): boolean {
-        // Permission Check: Kann Benutzer das Board löschen?
-        const userRole = this.getCurrentUserRole();
-        const currentBoardId = boardId || this.board.id;
-        if (!PermissionChecks.canDeleteBoard(userRole, currentBoardId)) {
+        const idToDelete = boardId || this.board.id;
+        const targetBoard = idToDelete === this.board.id ? this.board : BoardStorage.loadBoard(idToDelete);
+
+        // Permission Check gegen das ZIEL-Board, nicht das geöffnete
+        const userRole = targetBoard ? targetBoard.getUserRole(authStore.getPubkey() || undefined) : null;
+        if (!PermissionChecks.canDeleteBoard(userRole, idToDelete)) {
             this.showPermissionDeniedToast('Du hast keine Berechtigung, dieses Board zu löschen.', userRole);
             return false; // Silently fail - Permission denied message already shown
         }
-        
-        const idToDelete = boardId || this.board.id;
         
         if (this.boardIds.length <= 1) {
             console.error('❌ Letztes Board kann nicht gelöscht werden');
             return false;
         }
 
-        // 1. Board-Referenz speichern für Nostr-Löschung
-        const boardToDelete = (idToDelete === this.board.id) 
-            ? this.board 
-            : this.loadBoardById(idToDelete);
+        // 1. Board-Referenz für Nostr-Löschung
+        const boardToDelete = targetBoard;
 
         // 2. Auf anderes Board wechseln wenn aktuelles Board gelöscht wird
         if (this.board.id === idToDelete) {
@@ -1500,8 +1432,7 @@ export class BoardStore {
         if (updates.publishState !== undefined) {
             BoardOperations.setBoardPublishState(this.board, updates.publishState);
         }
-        this.triggerUpdate();
-        this.publishBoardAsync();
+        this.triggerUpdate({ publish: true });
         
         // ⚡ WICHTIG: Wenn Board auf "published" gesetzt wird, müssen alle Cards auch 
         // auf öffentlichen Relays publiziert werden, sonst wird das Board leer angezeigt!
@@ -1524,8 +1455,7 @@ export class BoardStore {
         }
         
         BoardOperations.setBoardPublishState(this.board, state);
-        this.triggerUpdate();
-        this.publishBoardAsync();
+        this.triggerUpdate({ publish: true });
 
         // ⚡ WICHTIG: Wenn Board auf "published" gesetzt wird, müssen alle Cards auch 
         // auf öffentlichen Relays publiziert werden, sonst wird das Board leer angezeigt!
@@ -1567,8 +1497,8 @@ export class BoardStore {
     public moveCard(cardId: string, fromColumnId: string, toColumnId: string): void {
         const userRole = this.getCurrentUserRole();
         const boardId = this.board.id;
-        if (!PermissionChecks.canEditBoard(userRole, boardId)) {
-            this.showPermissionDeniedToast('Du hast keine Berechtigung, die Board-Einstellungen zu ändern.', userRole);
+        if (!PermissionChecks.canMoveCard(userRole, boardId)) {
+            this.showPermissionDeniedToast('Du hast keine Berechtigung, Karten zu verschieben.', userRole);
             return; // Silently fail - Permission denied message already shown
         }
 
@@ -1577,8 +1507,7 @@ export class BoardStore {
             this.board.updateLastAccessed();
             
             // Wir publishen den Move als Card-Event (30302). Board-Publish (30301) ist dafür nicht nötig.
-            // Zusätzlich: triggerUpdate mit publish=false, damit Editor-Flows nicht unnötig publishBoardAsync() anstoßen.
-            this.triggerUpdate({ publish: false });
+            this.triggerUpdate();
             // ⚠️ CRITICAL: Position (column/rank) ist Teil des Card-Events (30302).
             // Wenn wir hier nur das Board publizieren, kann Reload/Remote-Sync die Move-Position verlieren.
             this.publishCardAsync(cardId);
@@ -1601,6 +1530,7 @@ export class BoardStore {
      * @returns Event-ID des publizierten Events oder null bei Fehler
      */
     public async publishBoardAndGetEventId(): Promise<string | null> {
+        if (!PermissionChecks.canPublishBoard(this.getCurrentUserRole(), this.board.id)) return null;
         return await this.nostrIntegration.publishBoard(this.board);
     }
 
@@ -1750,9 +1680,7 @@ export class BoardStore {
             // ⚡ Update lastAccessedAt damit Board in Liste nach oben rutscht
             this.board.updateLastAccessed();
             tombstoneCard(this.board.id, cardId);
-            
             this.triggerUpdate();
-            this.publishBoardAsync();
         }
     }
 
@@ -1775,10 +1703,9 @@ export class BoardStore {
             }
 
             if (PermissionChecks.canPublishBoard(userRole, boardId)) {
-                this.triggerUpdate();
-                this.publishBoardAsync();
+                this.triggerUpdate({ publish: true });
             } else {
-                this.triggerUpdate({ publish: false });
+                this.triggerUpdate();
 
                 const createdColumn = this.board.findColumn(columnId);
                 const patchEntry = {
@@ -1842,10 +1769,9 @@ export class BoardStore {
             }
 
             if (PermissionChecks.canPublishBoard(userRole, boardId)) {
-                this.triggerUpdate();
-                this.publishBoardAsync();
+                this.triggerUpdate({ publish: true });
             } else {
-                this.triggerUpdate({ publish: false });
+                this.triggerUpdate();
                 void this.publishColumnPatchAsync({ deletedColumnIds: [columnId] });
                 void this.publishColumnOrderPatchAsync(this._columnOrder);
             }
@@ -1907,21 +1833,6 @@ export class BoardStore {
         }
     }
 
-    public handleCardMove(cardId: string, fromColumnId: string, toColumnId: string): void {
-        // Permission Check: Kann Benutzer Karten verschieben?
-        const userRole = this.getCurrentUserRole();
-        const boardId = this.board.id;
-        if (!PermissionChecks.canMoveCard(userRole, boardId)) {
-            this.showPermissionDeniedToast('Du hast keine Berechtigung, Karten zu verschieben.', userRole);
-            return; // Silently fail - Permission denied message already shown
-        }
-        
-        if (BoardOperations.moveCard(this.board, cardId, fromColumnId, toColumnId)) {
-            this.triggerUpdate();
-            this.publishCardAsync(cardId);
-        }
-    }
-
     public reorderColumns(columnIds: string[]): void {
         // Permission Check: Kann Benutzer Spalten-Reihenfolge ändern?
         const userRole = this.getCurrentUserRole();
@@ -1953,14 +1864,12 @@ export class BoardStore {
         }
     }
 
-    private syncInProgress = $state(false);
-    private pendingSyncData: UIColumn[] | null = null;
-    private syncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+    private syncPublishTimer: ReturnType<typeof setTimeout> | null = null;
+    private pendingSyncColumnOrderPublish = false;
+    private pendingSyncMovedCardIds = new Set<string>();
     private lastDnDSyncAbortToastAt = 0;
     public dndSyncAbortToken = $state(0);
     private lastColumnOrderPatchAtMs = $state(0);
-    private syncRetryCount = 0;
-    private maxSyncRetries = 3;
     private pendingCardEventsByColumn = new Map<string, CardProps[]>();
     private pendingColumnOrderPatch: { columnOrder: string[]; eventTimeMs: number } | null = null;
     private demoBoardLoadInProgress = false; // Non-reactive flag (NOT $state!)
@@ -2237,118 +2146,65 @@ export class BoardStore {
             this.showPermissionDeniedToast('Du hast keine Berechtigung, Karten zu verschieben.', userRole);
             return false;
         }
-        
-        // Debounce: Sammle schnelle Änderungen
-        this.pendingSyncData = uiColumns;
-        
-        if (this.syncDebounceTimer) {
-            clearTimeout(this.syncDebounceTimer);
-            console.log('⏱️ Sync debounced (waiting for more changes)');
+
+        // Sofort anwenden: Folge-Moves (z.B. Tastatur) lesen sonst einen veralteten uiData-Stand.
+        const prevColumnOrder = [...this._columnOrder];
+        let result: { newColumnOrder: string[]; movedCardIds: string[] };
+        try {
+            result = BoardOperations.syncBoardState(this.board, this._columnOrder, uiColumns, { strategy: 'hard-fail' });
+        } catch (error) {
+            console.error('❌ Sync failed:', error);
+            this.dndSyncAbortToken++;
+            const now = Date.now();
+            if (now - this.lastDnDSyncAbortToastAt > 2000) {
+                toast.error('Synchronisierung fehlgeschlagen', {
+                    description: 'Die Änderungen konnten nicht gespeichert werden.'
+                });
+                this.lastDnDSyncAbortToastAt = now;
+            }
+            return false;
         }
-        
-        this.syncDebounceTimer = setTimeout(() => {
-            this.executeSyncBoardState();
-        }, 600); // 600ms debounce - gives user time to finish changes
-        
+
+        const { newColumnOrder, movedCardIds } = result;
+        this._columnOrder = newColumnOrder;
+        if (
+            prevColumnOrder.length !== newColumnOrder.length ||
+            prevColumnOrder.some((v, i) => v !== newColumnOrder[i])
+        ) {
+            this.pendingSyncColumnOrderPublish = true;
+        }
+        for (const cardId of movedCardIds) this.pendingSyncMovedCardIds.add(cardId);
+        this.triggerUpdate();
+
+        // Nur das Publishing wird gebündelt (schnelle Folge-Moves → ein Publish pro Karte)
+        if (this.syncPublishTimer) clearTimeout(this.syncPublishTimer);
+        this.syncPublishTimer = setTimeout(() => {
+            this.syncPublishTimer = null;
+            void this.flushSyncPublish();
+        }, 600);
+
         return true;
     }
 
-    private async executeSyncBoardState(): Promise<void> {
-        if (this.syncInProgress) {
-            console.log('⏳ Sync bereits in Arbeit, warte...');
-            return;
+    private async flushSyncPublish(): Promise<void> {
+        const publishOrder = this.pendingSyncColumnOrderPublish;
+        const cardIds = [...this.pendingSyncMovedCardIds];
+        this.pendingSyncColumnOrderPublish = false;
+        this.pendingSyncMovedCardIds.clear();
+
+        // Sequentiell publishen um Race Conditions zu vermeiden
+        // - Owner: 30301 nur bei geänderter Spalten-Reihenfolge
+        // - Editor: ColumnOrder-Patch (kein 30301 Fork)
+        if (publishOrder) {
+            if (PermissionChecks.canPublishBoard(this.getCurrentUserRole(), this.board.id)) {
+                await this.publishBoardAsync();
+            } else {
+                await this.publishColumnOrderPatchAsync(this._columnOrder);
+            }
         }
-        
-        if (!this.pendingSyncData) return;
-        
-        this.syncInProgress = true;
-        const uiColumns = this.pendingSyncData;
-        this.pendingSyncData = null;
-        
-        console.group('📦 executeSyncBoardState');
-        console.log('Processing columns:', uiColumns.length);
-        
-        try {
-            const userRole = this.getCurrentUserRole();
-            const boardId = this.board.id;
-            const prevColumnOrder = [...this._columnOrder];
-
-            const { newColumnOrder, movedCardIds } = BoardOperations.syncBoardState(
-                this.board,
-                this._columnOrder,
-                uiColumns,
-                { strategy: 'hard-fail' }
-            );
-            this._columnOrder = newColumnOrder;
-            const columnOrderChanged =
-                prevColumnOrder.length !== newColumnOrder.length ||
-                prevColumnOrder.some((v, i) => v !== newColumnOrder[i]);
-            
-            // ⚡ CRITICAL: triggerUpdate mit publish=false
-            // Grund: Wir publishen selbst weiter unten sequentiell!
-            this.triggerUpdate({ publish: false });
-			
-            // Publishing sequentiell (nicht parallel) um Race Conditions zu vermeiden
-            // - Owner: publisht 30301 nur wenn Column-Order tatsächlich geändert wurde
-            // - Editor: publisht ColumnOrder-Patch (kein 30301 Fork)
-            if (columnOrderChanged) {
-                if (PermissionChecks.canPublishBoard(userRole, boardId)) {
-                    console.log('📤 Publishing board (column order changed)...');
-                    await this.publishBoardAsync();
-                } else {
-                    console.log('📤 Publishing column order patch (editor)...');
-                    await this.publishColumnOrderPatchAsync(newColumnOrder);
-                }
-            }
-            
-            // Publiziere verschobene Cards
-            if (movedCardIds.length > 0) {
-                console.log(`📤 Publishing ${movedCardIds.length} moved cards...`);
-                for (const cardId of movedCardIds) {
-                    await this.publishCardAsync(cardId);
-                }
-            }
-            
-            console.log('✅ Sync complete');
-            this.syncRetryCount = 0; // Reset retry counter on success
-        } catch (error) {
-            console.error('❌ Sync failed (attempt ' + (this.syncRetryCount + 1) + '/' + this.maxSyncRetries + '):', error);
-
-            const message = error instanceof Error ? error.message : String(error);
-            if (message.includes('syncBoardState hard-fail')) {
-                this.dndSyncAbortToken++;
-                this.syncRetryCount++;
-
-                // Retry with exponential backoff if not exceeded max retries
-                if (this.syncRetryCount < this.maxSyncRetries && this.pendingSyncData) {
-                    const retryDelay = Math.min(1000 * Math.pow(2, this.syncRetryCount - 1), 4000);
-                    console.log(`⏳ Retrying sync in ${retryDelay}ms...`);
-                    
-                    setTimeout(() => {
-                        this.executeSyncBoardState();
-                    }, retryDelay);
-                } else if (this.syncRetryCount >= this.maxSyncRetries) {
-                    // Only show error after exhausting all retries
-                    const now = Date.now();
-                    if (now - this.lastDnDSyncAbortToastAt > 2000) {
-                        toast.error('Synchronisierung fehlgeschlagen', {
-                            description:
-                                'Die Änderungen konnten nicht gespeichert werden.'
-                        });
-                        this.lastDnDSyncAbortToastAt = now;
-                    }
-                    this.syncRetryCount = 0; // Reset for next operation
-                }
-            }
-        } finally {
-            this.syncInProgress = false;
-            console.groupEnd();
-            
-            // Falls während dem Sync neue Daten angekommen sind
-            if (this.pendingSyncData) {
-                console.log('🔄 Neue Änderungen vorhanden, starte erneut...');
-                this.executeSyncBoardState();
-            }
+        for (const cardId of cardIds) {
+            // Karte kann inzwischen gelöscht oder das Board gewechselt worden sein
+            if (this.board.findCardAndColumn(cardId)) await this.publishCardAsync(cardId);
         }
     }
 
@@ -2581,12 +2437,13 @@ export class BoardStore {
             }
         }
 
-        // BoardStorage.saveBoardIds() removed - deprecated, auto-discovered from localStorage
+        // saveBoard() überspringt tombstoned Boards → Re-Import eines gelöschten Boards erst freigeben
+        clearBoardTombstone(board.id);
         BoardStorage.saveBoard(board);
 
         this.board = board;
         this._columnOrder = board.columns.map(c => c.id);
-        this.triggerUpdate();
+        this.triggerUpdate({ publish: true });
 
         console.log(`✅ Importiertes Board gespeichert: ${board.name}`);
         return board.id;
@@ -2596,48 +2453,23 @@ export class BoardStore {
         const result = ExportImport.restoreAllBoardsFromBackup(jsonString);
         
         if (result.success && result.boards.length > 0) {
+            // ExportImport schreibt die Daten bereits; Tombstones blockieren aber Laden/Speichern → freigeben
+            for (const board of result.boards) clearBoardTombstone(board.id);
             const newBoardIds = result.boards.map(b => b.id);
             this.boardIds = [...new Set([...this.boardIds, ...newBoardIds])];
-            // BoardStorage.saveBoardIds() removed - deprecated, auto-discovered from localStorage
             
             this.board = result.boards[0];
             this._columnOrder = this.board.columns.map(c => c.id);
-            this.triggerUpdate();
+            this.triggerUpdate({ publish: true });
         }
         
         return result;
     }
 
+    /** Share-Link für das geöffnete Board (einziger Aufrufer ShareDialog übergibt dessen ID). */
     public async generateShareLink(boardIdOrMetadata?: string | boolean, includeMetadata = true) {
-        // Backward compatibility: alte Signatur generateShareLink(includeMetadata)
-        // Neue Signatur: generateShareLink(boardId, includeMetadata)
-        let targetBoardId: string;
-        let metadata: boolean;
-        
-        if (typeof boardIdOrMetadata === 'string') {
-            targetBoardId = boardIdOrMetadata;
-            metadata = includeMetadata;
-        } else {
-            targetBoardId = this.board.id;
-            metadata = boardIdOrMetadata !== undefined ? boardIdOrMetadata : true;
-        }
-        
-        // Load the target board temporarily if not current
-        const wasCurrentBoard = targetBoardId === this.board.id;
-        const originalBoardId = this.board.id;
-        
-        if (!wasCurrentBoard) {
-            this.loadBoard(targetBoardId);
-        }
-        
-        const result = await ExportImport.generateShareLink(this.board, metadata);
-        
-        // Restore original board if we switched
-        if (!wasCurrentBoard) {
-            this.loadBoard(originalBoardId);
-        }
-        
-        return result;
+        const metadata = typeof boardIdOrMetadata === 'boolean' ? boardIdOrMetadata : includeMetadata;
+        return ExportImport.generateShareLink(this.board, metadata);
     }
 
     /**
@@ -2744,6 +2576,11 @@ export class BoardStore {
         cardId: string,
         clipboardData: DataTransfer | ClipboardEvent['clipboardData']
     ): Promise<{ success: boolean; type?: string; debug?: any; error?: string }> {
+        const userRole = this.getCurrentUserRole();
+        if (!PermissionChecks.canEditCard(userRole, this.board.id)) {
+            this.showPermissionDeniedToast('Du hast keine Berechtigung, Karten zu bearbeiten.', userRole);
+            return { success: false, error: 'Keine Berechtigung' };
+        }
         const author = this.getSafeAuthor();
         const result = await pasteHandler.handlePaste(clipboardData, {
             target: 'card',
@@ -2776,6 +2613,11 @@ export class BoardStore {
         columnId: string,
         clipboardData: DataTransfer | ClipboardEvent['clipboardData']
     ): Promise<{ success: boolean; type?: string; debug?: any; cardId?: string; error?: string }> {
+        const userRole = this.getCurrentUserRole();
+        if (!PermissionChecks.canCreateCard(userRole, this.board.id)) {
+            this.showPermissionDeniedToast('Du hast keine Berechtigung, Karten zu erstellen.', userRole);
+            return { success: false, error: 'Keine Berechtigung' };
+        }
         const { author, authorName } = this.getAuthorFields();
         const result = await pasteHandler.handlePaste(clipboardData, {
             target: 'column',
@@ -2811,20 +2653,8 @@ export class BoardStore {
         }
 
         this.triggerUpdate();
-        this.publishBoardAsync();
+        void this.publishCardAsync(cardId);
         return { success: true, type: result.type, debug: result.debug, cardId };
-    }
-
-    // ============================================================================
-    // CHAT INTEGRATION (delegiert zu ChatIntegration)
-    // ============================================================================
-    
-    public initializeChat(): Chat {
-        return ChatIntegration.initializeChat(this.board);
-    }
-
-    public get chatInstance(): Chat | null {
-        return ChatIntegration.getChatInstance();
     }
 
     // ============================================================================
@@ -3633,7 +3463,7 @@ export class BoardStore {
             // ⚡ FIX: Board-IDs neu laden um localStorage-Änderungen zu reflektieren
             this.refreshBoardIds();
             
-            this.triggerUpdate();
+            this.triggerUpdate({ publish: true });
             
             console.log(`✅ Demo-Board zu echtem Board migriert: ${oldId} → ${newBoardId}`);
             
@@ -3656,32 +3486,6 @@ export class BoardStore {
             this.refreshBoardIds();
             console.log('🗑️ Demo-Board gelöscht');
         }
-    }
-    
-    /**
-     * Prüft ob ein Benutzer Owner oder Maintainer eines Boards ist
-     */
-    private isUserOwnerOrMaintainer(boardId: string, userPubkey: string): boolean {
-        const board = BoardStorage.loadBoard(boardId);
-        if (!board) return false;
-        
-        // Owner check
-        if (board.author === userPubkey) return true;
-        
-        // Maintainer check
-        if (board.maintainers && board.maintainers.includes(userPubkey)) return true;
-        
-        return false;
-    }
-    
-    /**
-     * Lädt alle Boards eines bestimmten Benutzers
-     */
-    private getUserBoardsForPubkey(pubkey: string): Array<{ id: string; name: string }> {
-        return this.boardIds
-            .map(id => BoardStorage.loadBoard(id))
-            .filter(board => board && (board.author === pubkey || (board.maintainers && board.maintainers.includes(pubkey))))
-            .map(board => ({ id: board!.id, name: board!.name }));
     }
     
     /**
@@ -3741,28 +3545,6 @@ export class BoardStore {
         } catch {
             return { author: 'anonymous', authorName: null };
         }
-    }
-
-    /**
-     * ⚡ DEPRECATED & REMOVED: addBoardToMetadataList()
-     * 
-     * Nach Storage-Refactoring (Nov 2025):
-     * - getAllBoardsMetadata() liest direkt aus kanban-{id} Keys
-     * - kanban-boards-metadata wird NICHT mehr verwendet
-     * - Metadaten sind Single Source of Truth im Board selbst
-     * 
-     * @deprecated Entfernt am 13.11.2025 - Nicht mehr nötig
-     */
-    private addBoardToMetadataList(metadata: {
-        id: string;
-        name: string;
-        description: string;
-        lastAccessed: string;
-        author: string;
-        publishState: string;
-    }): void {
-        // NO-OP: Metadaten werden nicht mehr separat gespeichert
-        // getAllBoardsMetadata() liest direkt aus kanban-{id} Keys
     }
 
     private getDefaultColorForColumn(name: string): string {
@@ -3921,6 +3703,7 @@ export class BoardStore {
         
         const isUpdate = BoardOperations.upsertBoardFromNostr(this.board, {
             id: boardProps.id,
+            eventId: boardProps.eventId,
             name: boardProps.name,
             description: boardProps.description,
             tags: boardProps.tags,
@@ -3974,38 +3757,9 @@ export class BoardStore {
                 };
             }
         } else {
-            // ⚡ v4.2: NEUES Board - Erstelle VOLLSTÄNDIGES Board-Objekt!
-            // Grund: Board existiert noch nicht in localStorage
-            // User soll es in der Board-Liste UND beim Öffnen sehen können
-            // KRITISCH: Nutze updatedAt vom Event, nicht NOW!
-            console.log(`📦 upsertBoardFromNostr: Neues Board ${boardProps.id}, erstelle & speichere`);
-            // console.log(`🔍 DEBUG: boardProps.updatedAt =`, boardProps.updatedAt);
-            
-            // 1. Erstelle vollständiges Board-Objekt aus boardProps
-            const newBoard = new Board({
-                id: boardProps.id,
-                eventId: boardProps.eventId,
-                name: boardProps.name,
-                description: boardProps.description,
-                tags: boardProps.tags,
-                author: boardProps.author,
-                maintainers: boardProps.maintainers || [], // ⚡ CRITICAL FIX: Include maintainers
-                followers: boardProps.followers || [], // ⚡ CRITICAL FIX: Include followers
-                publishState: boardProps.publishState,
-                updatedAt: boardProps.updatedAt,  // ⚡ v4.2: Timestamp vom Event!
-                columns: boardProps.columns
-            });
-            
-            // console.log(`🔍 DEBUG: newBoard.updatedAt AFTER construction =`, newBoard.updatedAt);
-            
-            // 2. Speichere vollständiges Board zu localStorage
-            // (Board hat jetzt den korrekten updatedAt-Timestamp vom Event)
-            BoardStorage.saveBoard(newBoard);
-            
-            // 3. Board-Liste muss neu geladen werden
+            // Nicht geöffnetes Board: BoardOperations hat es bereits gespeichert
+            // (gespeicherte Karten bleiben erhalten, neu nur wenn noch nichts im Storage war).
             this.boardIds = BoardStorage.loadBoardIds();
-            
-            // 4. Trigger update für UI
             this.updateTrigger++;
         }
     }
@@ -4261,18 +4015,3 @@ export class BoardStore {
 // ============================================================================
 
 export const boardStore = new BoardStore();
-
-// ============================================================================
-// HELPER FUNCTIONS (für Komponenten-Kompatibilität)
-// ============================================================================
-
-export function getCardById(cardId: string) {
-    const board = boardStore.data;
-    const result = board.findCardAndColumn(cardId);
-    return result?.card || null;
-}
-
-export function getColumnById(columnId: string) {
-    const board = boardStore.data;
-    return board.findColumn(columnId) || null;
-}

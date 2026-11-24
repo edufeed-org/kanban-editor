@@ -189,6 +189,7 @@ export class Card {
         return {
             id: this.id,
             eventId: this.eventId, // ← NEU: eventId serialisieren!
+            rank: this.rank,
             heading: this.heading,
             content: this.content,
             color: this.color,
@@ -394,23 +395,6 @@ export class Board {
     }
 
     /**
-     * Überprüft, ob ein Pubkey berechtigt ist, Karten zu diesem Board hinzuzufügen.
-     * - Wenn maintainers leer: nur author kann hinzufügen
-     * - Wenn maintainers gesetzt: author oder any maintainer kann hinzufügen
-     * @param pubkey - Nostr pubkey (hex format)
-     * @returns true wenn berechtigt, false sonst
-     */
-    canAddCard(pubkey?: string): boolean {
-        if (!pubkey) return false;
-        if ((this.maintainers || []).length === 0) {
-            // Nur author wenn keine maintainers definiert
-            return pubkey === this.author;
-        }
-        // author oder any maintainer
-        return this.isMaintainer(pubkey);
-    }
-
-    /**
      * Prüft ob Nutzer Editor ist (Owner oder Maintainer)
      * @param pubkey - Nostr pubkey (hex format)
      * @returns true wenn pubkey Editor-Rechte hat
@@ -504,14 +488,6 @@ export class Board {
     }
 
     /**
-     * Findet eine Karte über alle Spalten hinweg anhand ihrer ID (spaltenübergreifend)
-     * Nützlich für Upsert-Operationen aus Nostr
-     */
-    findCardById(cardId: string): { card: Card; column: Column } | null {
-        return this.findCardAndColumn(cardId);
-    }
-
-    /**
      * Gibt alle Karten aus allen Spalten zurück
      * Nützlich für kaskadierende Löschung
      */
@@ -545,71 +521,6 @@ export class Board {
 
         // Das BESTEHENDE Card-Objekt zur Zielspalte hinzufügen (nicht mit Props rekonstruieren!)
         toColumn.appendCard(card);
-    }
-
-    /**
-     * Upsert-Operation: Fügt Karte hinzu ODER aktualisiert sie, wenn sie bereits existiert
-     * Spaltenübergreifend! Unterstützt jetzt auch Spalten- und Positionswechsel.
-     * 
-     * ⚠️ WICHTIG: Für Nostr-Synchronisation!
-     * - Wenn Karte existiert: Update (Position/Spalte KANN geändert werden)
-     * - Wenn Karte neu: Insert (an rank-Position oder am Ende)
-     * 
-     * @param targetColumnId - Spalte, in die die Karte aufgenommen wird
-     * @param cardProps - Die Kartendaten
-     * @param rank - Optional: Position in der Spalte (0-basiert). Wenn undefined, wird am Ende eingefügt.
-     * @returns Die neue oder aktualisierte Karte
-     */
-    upsertCard(targetColumnId: string, cardProps: CardProps, rank?: number): Card {
-        const targetColumn = this.findColumn(targetColumnId);
-        if (!targetColumn) {
-            throw new Error(`Target column ${targetColumnId} not found`);
-        }
-
-        // Prüfe ob die Karte bereits existiert (spaltenübergreifend)
-        const existing = this.findCardById(cardProps.id!);
-        
-        if (existing) {
-            // ✅ UPDATE: Karte existiert bereits
-            const { card, column: currentColumn } = existing;
-            
-            // Update Kartendaten
-            card.update(cardProps);
-            
-            // ⚠️ NEU: Prüfe ob Spalte oder Position geändert wurde
-            if (currentColumn.id !== targetColumnId || (rank !== undefined && currentColumn.cards.indexOf(card) !== rank)) {
-                // Karte aus alter Spalte entfernen
-                currentColumn.cards = currentColumn.cards.filter(c => c.id !== card.id);
-                
-                // Karte in neue Spalte an rank-Position einfügen
-                if (rank !== undefined && rank >= 0 && rank <= targetColumn.cards.length) {
-                    // Einfügen an spezifischer Position
-                    const newCards = [...targetColumn.cards];
-                    newCards.splice(rank, 0, card);
-                    targetColumn.cards = newCards;
-                } else {
-                    // Am Ende einfügen
-                    targetColumn.cards = [...targetColumn.cards, card];
-                }
-            }
-            
-            return card;
-        } else {
-            // ✅ INSERT: Neue Karte - zu Zielspalte hinzufügen
-            const newCard = new Card(cardProps);
-            
-            if (rank !== undefined && rank >= 0 && rank <= targetColumn.cards.length) {
-                // Einfügen an spezifischer Position
-                const newCards = [...targetColumn.cards];
-                newCards.splice(rank, 0, newCard);
-                targetColumn.cards = newCards;
-            } else {
-                // Am Ende einfügen
-                targetColumn.cards = [...targetColumn.cards, newCard];
-            }
-            
-            return newCard;
-        }
     }
 
     getContextData(full: boolean = false): {

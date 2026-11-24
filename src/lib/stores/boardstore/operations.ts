@@ -300,10 +300,10 @@ export class BoardOperations {
                 invalidUiCardIdCount
             });
 
+            // Fehlende Karten sind kein Abbruchgrund: Schritt 3c erhält sie an ihrer alten Position.
             if (
                 missingColumnIds.length > 0 ||
                 unknownColumnIds.length > 0 ||
-                missingCardIds.length > 0 ||
                 unknownCardIds.length > 0 ||
                 invalidUiCardIdCount > 0
             ) {
@@ -758,25 +758,6 @@ export class BoardOperations {
     }
 
     /**
-     * ⚡ DEPRECATED & REMOVED: deleteBoardFromNostr()
-     * 
-     * Nach Storage-Refactoring (Nov 2025):
-     * - Board-IDs werden automatisch aus localStorage Keys gescannt
-     * - kanban-boards-metadata existiert NICHT mehr
-     * - Board-Löschung erfolgt über BoardStorage.deleteBoard()
-     * 
-     * @deprecated Entfernt am 13.11.2025 - Verwendet veraltete Metadata-Liste
-     */
-    public static deleteBoardFromNostr(boardId: string): boolean {
-        console.warn(`⚠️ deleteBoardFromNostr() is deprecated - Use BoardStorage.deleteBoard() instead`);
-        // NO-OP: Diese Methode sollte nicht mehr verwendet werden
-        // Board-Deletion erfolgt über:
-        // 1. boardStore.deleteBoard() → BoardStorage.deleteBoard()
-        // 2. NostrIntegration.deleteBoard() für Nostr-Event
-        return false;
-    }
-
-    /**
      * ⚡ SEKUNDÄR: Board von Nostr-Event erstellen/updaten
      * KEIN Publish zu Nostr
      * 
@@ -787,12 +768,14 @@ export class BoardOperations {
      * 
      * @param currentBoard - Aktuell geladenes Board
      * @param boardProps - Board-Daten aus nostrEventToBoard()
-     * @returns true wenn UPDATE, false wenn INSERT (neues Board)
+     * @returns true wenn das aktuelle Board aktualisiert wurde, false wenn ein nicht geöffnetes
+     *          Board im Storage aktualisiert bzw. neu angelegt wurde (bereits gespeichert)
      */
     public static upsertBoardFromNostr(
         currentBoard: Board,
         boardProps: { 
             id: string; 
+            eventId?: string;
             name: string; 
             description?: string; 
             tags?: string[];
@@ -901,12 +884,22 @@ export class BoardOperations {
             
             return true; // = UPDATE
         } else {
+            // Board liegt bereits im Storage (nur nicht geöffnet): UPDATE-Pfad auf die gespeicherte
+            // Instanz anwenden – 30301 trägt keine Karten, die gespeicherten Karten müssen bleiben.
+            const stored = BoardStorage.loadBoard(boardProps.id);
+            if (stored) {
+                BoardOperations.upsertBoardFromNostr(stored, boardProps);
+                BoardStorage.saveBoard(stored);
+                return false;
+            }
+
             // INSERT: Neues Board von Nostr erstellen
             console.log(`✨ New board detected from Nostr: ${boardProps.name}`);
             
             // Erstelle vollständiges Board-Objekt mit allen Spalten
             const newBoard = new Board({
                 id: boardProps.id,
+                eventId: boardProps.eventId,
                 name: boardProps.name,
                 description: boardProps.description || '',
                 author: boardProps.author || '',

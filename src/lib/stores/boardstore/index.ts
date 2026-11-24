@@ -6,6 +6,5 @@ export { NostrIntegration } from './nostr.js';
 export { BoardOperations } from './operations.js';
 export { ExportImport } from './exportImport.js';
 export { PasteHandler } from './paste.js';
-export { ChatIntegration } from './chat.js';
 export { BoardSharingOperations } from './sharing.js';
 export type { CardItem, UIColumn } from './types.js';

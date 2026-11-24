@@ -83,7 +83,7 @@ describe('BoardOperations.syncBoardState (defensive merge)', () => {
 		expect(board.findCardAndColumn('c2')?.column.id).toBe('col-b');
 	});
 
-	it('hard-fail: throws (and does not mutate) when cards are missing from UI payload', () => {
+	it('hard-fail: does not fail when cards are merely missing from UI payload (they are preserved)', () => {
 		const board = new Board({
 			name: 'Test',
 			columns: [
@@ -101,7 +101,6 @@ describe('BoardOperations.syncBoardState (defensive merge)', () => {
 		});
 
 		const beforeCount = countCards(board);
-		const beforeOrder = board.columns.map(c => c.id);
 
 		// Missing c2
 		const uiColumns = [
@@ -109,16 +108,26 @@ describe('BoardOperations.syncBoardState (defensive merge)', () => {
 			{ id: 'col-b', name: 'B', items: [{ id: 'c3', title: 'Three' }] }
 		];
 
-		expect(() =>
-			BoardOperations.syncBoardState(board, ['col-a', 'col-b'], uiColumns as any, {
-				strategy: 'hard-fail'
-			})
-		).toThrow(/hard-fail/i);
+		BoardOperations.syncBoardState(board, ['col-a', 'col-b'], uiColumns as any, {
+			strategy: 'hard-fail'
+		});
 
-		// Board must be unchanged
 		expect(countCards(board)).toBe(beforeCount);
-		expect(board.columns.map(c => c.id)).toEqual(beforeOrder);
 		expect(board.findCardAndColumn('c2')?.column.id).toBe('col-a');
+	});
+
+	it('hard-fail: throws when UI payload contains unknown cards', () => {
+		const board = new Board({
+			name: 'Test',
+			columns: [{ id: 'col-a', name: 'A', cards: [{ id: 'c1', heading: 'One' }] }]
+		});
+
+		const uiColumns = [{ id: 'col-a', name: 'A', items: [{ id: 'c1' }, { id: 'ghost' }] }];
+
+		expect(() =>
+			BoardOperations.syncBoardState(board, ['col-a'], uiColumns as any, { strategy: 'hard-fail' })
+		).toThrow(/hard-fail/i);
+		expect(board.findCardAndColumn('ghost')).toBeNull();
 	});
 
 	it('hard-fail: throws (and does not mutate) when columns are missing from UI payload', () => {
