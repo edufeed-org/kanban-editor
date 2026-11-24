@@ -2,6 +2,7 @@
 	import * as Dialog from "$lib/components/ui/dialog/index.js";
 	import * as Card from "$lib/components/ui/card/index.js";
 	import { Button } from "$lib/components/ui/button/index.js";
+	import { shortPubkey } from "$lib/utils.js";
 	import { Skeleton } from "$lib/components/ui/skeleton/index.js";
 	import { Badge } from "$lib/components/ui/badge/index.js";
 	import { query, pool, defaultRelays } from "$lib/nostr/pool";
@@ -170,11 +171,6 @@
 		console.log(`📄 Loaded page ${nextPage + 1}, now displaying ${displayedBoards.length} of ${allBoards.length} boards`);
 	}
 
-	function formatPubkey(pubkey: string): string {
-		if (!pubkey) return "Unknown";
-		return `${pubkey.slice(0, 8)}...${pubkey.slice(-8)}`;
-	}
-
 	function formatDate(timestamp: number | undefined): string {
 		if (!timestamp) return "Unknown";
 		const date = new Date(timestamp * 1000);
@@ -291,7 +287,7 @@
 									<!-- Author -->
 									<div class="flex items-center gap-2 text-sm text-muted-foreground">
 										<UserIcon class="h-4 w-4" />
-										<span class="font-mono">{formatPubkey(board.author || "")}</span>
+										<span class="font-mono">{shortPubkey(board.author || "", 8) || "Unknown"}</span>
 									</div>
 
 									<!-- Columns Count -->

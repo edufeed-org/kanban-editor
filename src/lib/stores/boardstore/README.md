@@ -15,7 +15,6 @@ src/lib/stores/boardstore/
 ├── exportImport.ts       # Export/Import/Share (ExportImport)
 ├── learning.ts           # Learning Manager (BoardLearning)
 ├── paste.ts              # Paste Handlers (PasteHandler)
-├── chat.ts               # Chat Integration (ChatIntegration)
 └── index.ts              # Central Exports
 ```
 
@@ -68,10 +67,8 @@ boardStore.exportBoardAsJson();
 - **Klasse:** `BoardStorage` (static methods)
 - **Methoden:**
   - `loadBoardIds()` - Lädt Board-IDs Liste
-  - `saveBoardIds(ids)` - Speichert Board-IDs
   - `loadMostRecentBoard(ids)` - Findet aktuellstes Board
   - `reconstructBoard(data)` - Deserialisiert Board
-  - `createDefaultBoard()` - Erstellt Default Board
   - `saveBoard(board)` - Speichert Board
   - `loadBoard(boardId)` - Lädt spezifisches Board
   - `deleteBoard(boardId)` - Löscht Board
@@ -136,19 +133,7 @@ boardStore.exportBoardAsJson();
 **Zweck:** Paste Event Handler
 - **Klasse:** `PasteHandler` (static methods)
 - **Methoden:**
-  - `handleCardPaste(board, cardId, pastedData, author)`
-  - `handleColumnPaste(board, columnId, pastedCards, author)`
   - `mergeCardUpdates(existingCard, pastedData)` - Merge-Logik
-
-### 8. chat.ts
-**Zweck:** Chat Integration
-- **Klasse:** `ChatIntegration` (static methods)
-- **Methoden:**
-  - `initializeChat(board)` - Chat-Instanz erstellen
-  - `getChatInstance()` - Aktuelle Instanz abrufen
-  - `sendPrompt(prompt, context)` - Prompt senden
-  - `processAction(action)` - KI-Aktion verarbeiten
-  - `reset()` - Chat zurücksetzen
 
 ## Verwendungsbeispiele
 

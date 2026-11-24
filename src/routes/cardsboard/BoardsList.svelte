@@ -9,7 +9,7 @@
     import { slide } from 'svelte/transition';
     import { goto } from '$app/navigation';
     import { boardStore } from '$lib/stores/kanbanStore.svelte.js';
-    import { authStore } from '$lib/index.js';
+    import { authStore } from '$lib/stores/authStore.svelte.js';
     import { BoardRole } from '$lib/types/sharing';
     import { toast } from 'svelte-sonner';
     import { createBoardNaddrUrl } from '$lib/utils/nostrEvents.js';

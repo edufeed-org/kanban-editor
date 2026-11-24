@@ -367,11 +367,10 @@ Der aktuelle Stand der Codebase zeigt folgende Struktur:
 | **`src/routes/cardsboard/CardDialog.svelte`** | **Card-Detail-Modal mit Tabs.** `onSave` triggert `boardStore.editCard()` für Persistence.                                   | ✅ |
 | **`src/routes/cardsboard/types.ts`** | **TypeScript-Definitionen.** `CardItem`, `UIColumn`, `BoardUpdateHandler` interfaces.                                                 | ✅ |
 | **`src/routes/cardsboard/data.ts`** | **Mock-Daten.** Beispiel-Boards für Development.                                                                                                 | ✅ |
-| `src/lib/utils/testSuite.ts`        | Legacy helper (deprecated). Tests sind jetzt Vitest `.spec.ts` Dateien neben Komponenten/Modulen; Playwright für E2E.                                                | ✅ |
-| **`src/lib/stores/settingsStore.svelte.ts`** | **🟡 MUSS KONVERTIERT WERDEN!** Aktuell: Svelte 4 `writable()` — sollte zu `.svelte.ts` mit Runes migriert werden.                                                          | 🟡 |
-| **`src/lib/stores/authStore.svelte.ts`** | **⏳ Noch zu erstellen** — Nostr User Management (`.svelte.ts` mit `$state` für user session).                                                       | ⏳ |
-| **`src/lib/utils/nostrEvents.ts`**  | **⏳ Noch zu erstellen** — Event Serialization/Deserialization (boardToNostrEvent, cardToNostrEvent).                                                                           | ⏳ |
-| **`src/lib/stores/syncManager.svelte.ts`** | **⏳ Noch zu erstellen** — Offline-Sync Manager (IndexedDB Queue, `.svelte.ts` mit `$state`).                                                                                | ⏳ |
+| **`src/lib/stores/settingsStore.svelte.ts`** | Settings-Store mit Svelte 5 Runes (`$state`). | ✅ |
+| **`src/lib/stores/authStore.svelte.ts`** | Nostr User Management (`.svelte.ts` mit `$state` für user session). | ✅ |
+| **`src/lib/utils/nostrEvents.ts`**  | Event Serialization/Deserialization (boardToNostrEvent, cardToNostrEvent). | ✅ |
+| **`src/lib/stores/syncManager.svelte.ts`** | Offline-Sync Manager (IndexedDB Queue, `.svelte.ts` mit `$state`). | ✅ |
 
 **Legende:** ✅ Vollständig | 🟡 MUSS KONVERTIERT | ⏳ Noch zu erstellen
 
@@ -676,122 +675,6 @@ describe('MyComponent', () => {
 Falls es noch eine `src/lib/utils/testSuite.ts` mit `runTestSuite()` gibt, markiere diese Datei als deprecated (nur noch als debug helper). Neue Tests bitte ausschließlich mit Vitest anlegen.
 
 ---
-
-    console.log("✅ Karte aktualisiert:", card1.content);
-  
-    card1.addComment("Das ist die wichtigste Aufgabe!", "npub1...");
-    console.log("✅ Kommentar hinzugefügt:", card1.comments[0].text);
-    console.groupEnd();
-
-    // 3. Board-Level Operationen
-    console.group("3a. Board-Level Operations (Move Card)");
-    board.moveCard(card1.id, todoCol.id, progressCol.id);
-    console.log(`✅ Karte '${card1.heading}' von '${todoCol.name}' nach '${progressCol.name}' verschoben.`);
-  
-    const found = board.findCardAndColumn(card1.id);
-    if (found?.column.id === progressCol.id) {
-        console.log("✅ Verifizierung: Karte erfolgreich in der Zielspalte gefunden.");
-    } else {
-        console.error("❌ Fehler bei der Kartenverschiebung!");
-    }
-    console.groupEnd();
-
-    console.group("3b. Publish State Management");
-     // Test für eine Karte
-    const draftCard = todoCol.cards[0];
-    if (draftCard.publishState === 'draft') {
-        console.log("✅ Karte ist standardmäßig im 'draft'-Modus.");
-    } else {
-        console.error(`❌ FEHLER: Karte sollte 'draft' sein, ist aber '${draftCard.publishState}'`);
-    }
-  
-    draftCard.setPublishState('published');
-    if (draftCard.publishState === 'published') {
-        console.log("✅ Karte wurde erfolgreich in den 'published'-Modus versetzt.");
-    } else {
-        console.error("❌ FEHLER: Karte konnte nicht auf 'published' gesetzt werden.");
-    }
-  
-    // Test für das Board
-    if (board.publishState === 'draft') {
-        console.log("✅ Board ist standardmäßig im 'draft'-Modus.");
-    } else {
-        console.error(`❌ FEHLER: Board sollte 'draft' sein, ist aber '${board.publishState}'`);
-    }
-
-    board.setPublishState('published');
-    if (board.publishState === 'published') {
-        console.log("✅ Board wurde erfolgreich in den 'published'-Modus versetzt.");
-    } else {
-        console.error("❌ FEHLER: Board konnte nicht auf 'published' gesetzt werden.");
-    }
-    console.groupEnd();
-
-    // 4. KI-Interaktionssimulation
-    console.group("4. AI Interaction Simulation");
-    const chat = new Chat(board);
-    const complexCard = progressCol.addCard({ 
-        heading: "Gesamtes UI/UX implementieren", 
-        content: "Basiert auf den Figma-Designs. Beinhaltet Drag-and-Drop, Modal-Dialoge und responsive Anpassungen."
-    });
-  
-    console.group("4a. KI-Anfrage senden (sendPromptToAI)");
-    console.log("▶️ Simuliere Nutzeranfrage, um eine komplexe Karte aufzuteilen...");
-    // Diese Methode sollte das Payload-Objekt in der Konsole ausgeben, um es zu verifizieren
-    chat.sendPromptToAI(
-        "Teile diese Aufgabe in logische Frontend-Komponenten auf.",
-        complexCard
-    );
-    console.log("✅ Kontext-Payload für die KI wurde erfolgreich generiert und geloggt.");
-    console.groupEnd();
-
-    console.group("4b. KI-Antwort verarbeiten (processAIAction)");
-    const aiResponseAction = {
-        type: 'split_card' as const,
-        columnId: progressCol.id,
-        sourceCardId: complexCard.id,
-        newCards: [
-            { heading: "UI: Board-Layout erstellen", labels: ["ui", "layout"] },
-            { heading: "Logik: Drag-and-Drop implementieren", labels: ["logik", "dnd"] },
-            { heading: "UI: Karten-Modal entwickeln", labels: ["ui", "modal"] }
-        ]
-    };
-    console.log("◀️ Simuliere KI-Antwort mit 'split_card'-Aktion...");
-    chat.processAIAction(aiResponseAction);
-
-    const sourceCardExists = !!progressCol.findCard(complexCard.id);
-    const newCardsExist = progressCol.cards.some(c => c.heading.includes("UI: Board-Layout"));
-    if (!sourceCardExists && newCardsExist) {
-        console.log("✅ 'split_card'-Aktion erfolgreich: Alte Karte gelöscht, neue Karten hinzugefügt.");
-    } else {
-        console.error("❌ Fehler bei der 'split_card'-Aktion!");
-    }
-    console.log(`Karten in 'In Progress': ${progressCol.cards.length}`);
-    console.groupEnd();
-    console.groupEnd();
-  
-    // 5. Löschoperationen
-    console.group("5. Deletion Operations");
-    const commentId = card1.comments[0].id;
-    card1.deleteComment(commentId);
-    console.log(`✅ Kommentar gelöscht. Übrige Kommentare: ${card1.comments.length}`);
-
-    progressCol.deleteCard(card1.id);
-    console.log(`✅ Karte '${card1.heading}' gelöscht. Übrige Karten in Spalte: ${progressCol.cards.length}`);
-
-    board.deleteColumn(doneCol.id);
-    console.log(`✅ Spalte '${doneCol.name}' gelöscht. Übrige Spalten: ${board.columns.length}`);
-    console.groupEnd();
-
-    // Abschluss
-    console.group("Final State");
-    console.log("Der finale Zustand des Boards:");
-    console.dir(board.getContextData(true));
-    console.groupEnd();
-  
-    console.groupEnd(); // Ende der Test-Suite
-}
-```
 
 ### 8.2 Tests für Nostr-Integration
 

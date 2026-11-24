@@ -16,9 +16,6 @@ COPY package.json pnpm-lock.yaml .npmrc pnpm-workspace.yaml ./
 # Install ALL dependencies (including dev) needed for build
 RUN pnpm install --frozen-lockfile --prefer-offline
 
-# Add sirv-cli for serving in production
-RUN pnpm add sirv-cli
-
 COPY . .
 
 ENV NODE_ENV=production
@@ -26,22 +23,14 @@ RUN pnpm run build:site
 
 FROM node:24-alpine
 
-RUN apk add --no-cache curl dumb-init
+RUN apk add --no-cache curl dumb-init && npm i -g sirv-cli@3.0.1
 
 RUN addgroup -g 1001 -S nodejs && \
     adduser -S -u 1001 -h /app -s /bin/sh -G nodejs nodejs
 
 WORKDIR /app
 
-COPY --from=builder --chown=nodejs:nodejs /app/package.json /app/pnpm-lock.yaml ./
-
-COPY --from=builder --chown=nodejs:nodejs /app/node_modules ./node_modules
-
 COPY --from=builder --chown=nodejs:nodejs /app/build ./build
-
-COPY --from=builder --chown=nodejs:nodejs /app/static ./static
-
-RUN corepack enable && corepack prepare pnpm@12 --activate
 
 ENV NODE_ENV=production \
     HOST=0.0.0.0
@@ -56,7 +45,7 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
 ENTRYPOINT ["dumb-init", "--"]
 
 # Serve static files with sirv
-CMD ["pnpm", "exec", "sirv", "build", "--single", "--host", "0.0.0.0", "--port", "5173"]
+CMD ["sirv", "build", "--single", "--host", "0.0.0.0", "--port", "5173"]
 
 
 FROM node:24-alpine as development

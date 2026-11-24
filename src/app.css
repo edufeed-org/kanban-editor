@@ -6,10 +6,6 @@
 
 @import "@fontsource-variable/roboto-condensed";
 
-/* @plugin "@iconify/tailwind4" {
-  prefixes: ic, mdi, lucide, heroicons;
-} */
-
 @custom-variant dark (&:is(.dark *));
 
 /* ============================================

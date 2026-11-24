@@ -7,6 +7,7 @@
  * - Markdown → Direkt übernehmen
  */
 
+import { htmlToMarkdown } from '$lib/components/ui/markdown/conversion.js';
 import type { IPasteHandler, PasteContext, PasteResult, ClipboardData } from '../types.js';
 
 export class TextPasteHandler implements IPasteHandler {
@@ -29,7 +30,7 @@ export class TextPasteHandler implements IPasteHandler {
             if (data.html.trim().length > 0) {
                 isHtml = true;
                 // Konvertiere HTML zu Markdown
-                content = this.htmlToMarkdown(data.html);
+                content = htmlToMarkdown(data.html).trim();
             } else {
                 // Fallback zu Plain Text
                 content = data.text;
@@ -54,71 +55,6 @@ export class TextPasteHandler implements IPasteHandler {
                 error: `Text-Verarbeitung fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`
             };
         }
-    }
-    
-    private htmlToMarkdown(html: string): string {
-        // Einfache HTML → Markdown Konvertierung
-        // Für komplexere Fälle könnte man eine Library wie turndown.js verwenden
-        
-        let markdown = html;
-        
-        // Entferne HTML-Kommentare
-        markdown = markdown.replace(/<!--[\s\S]*?-->/g, '');
-        
-        // <strong> / <b> → **bold**
-        markdown = markdown.replace(/<(?:strong|b)>(.*?)<\/(?:strong|b)>/gi, '**$1**');
-        
-        // <em> / <i> → *italic*
-        markdown = markdown.replace(/<(?:em|i)>(.*?)<\/(?:em|i)>/gi, '*$1*');
-        
-        // <a href="...">text</a> → [text](url)
-        markdown = markdown.replace(/<a\s+href=["']([^"']+)["'][^>]*>(.*?)<\/a>/gi, '[$2]($1)');
-        
-        // <h1-6> → # Heading
-        for (let i = 1; i <= 6; i++) {
-            const regex = new RegExp(`<h${i}[^>]*>(.*?)<\/h${i}>`, 'gi');
-            markdown = markdown.replace(regex, '\n' + '#'.repeat(i) + ' $1\n');
-        }
-        
-        // <p> → Absatz
-        markdown = markdown.replace(/<p[^>]*>(.*?)<\/p>/gi, '\n$1\n');
-        
-        // <br> → Zeilenumbruch
-        markdown = markdown.replace(/<br\s*\/?>/gi, '\n');
-        
-        // <ul> / <li> → Listen
-        markdown = markdown.replace(/<li[^>]*>(.*?)<\/li>/gi, '- $1\n');
-        markdown = markdown.replace(/<\/?ul[^>]*>/gi, '\n');
-        
-        // <code> → `code`
-        markdown = markdown.replace(/<code[^>]*>(.*?)<\/code>/gi, '`$1`');
-        
-        // <pre> → ```code block```
-        markdown = markdown.replace(/<pre[^>]*>(.*?)<\/pre>/gis, '\n```\n$1\n```\n');
-        
-        // Entferne übrige HTML-Tags
-        markdown = markdown.replace(/<[^>]+>/g, '');
-        
-        // Decode HTML-Entities
-        markdown = this.decodeHtmlEntities(markdown);
-        
-        // Bereinige übermäßige Leerzeilen
-        markdown = markdown.replace(/\n{3,}/g, '\n\n');
-        
-        return markdown.trim();
-    }
-    
-    private decodeHtmlEntities(text: string): string {
-        const entities: Record<string, string> = {
-            '&amp;': '&',
-            '&lt;': '<',
-            '&gt;': '>',
-            '&quot;': '"',
-            '&#39;': "'",
-            '&nbsp;': ' '
-        };
-        
-        return text.replace(/&(?:amp|lt|gt|quot|#39|nbsp);/g, match => entities[match] || match);
     }
     
     private createCardUpdates(content: string, context: PasteContext) {

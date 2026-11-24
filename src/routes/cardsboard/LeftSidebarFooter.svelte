@@ -4,6 +4,7 @@
  */
 
 	import { Button } from "$lib/components/ui/button/index.js";
+	import { shortPubkey } from "$lib/utils.js";
 	import * as Avatar from "$lib/components/ui/avatar/index.js";
 	import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
 	import * as Dialog from "$lib/components/ui/dialog/index.js";
@@ -69,15 +70,6 @@
 			console.error('❌ Demo-Session konnte nicht gestartet werden:', error);
 		}
 	}
-
-	/**
-	 * Formatiert Public Key für Anzeige
-	 * "0000...0001" statt "0000000000000000000000000000000000000000000000000000000000000001"
-	 */
-	function formatPubkey(pubkey?: string): string {
-		if (!pubkey) return 'Unknown';
-		return `${pubkey.slice(0, 4)}...${pubkey.slice(-4)}`;
-	}
 </script>
 
 <!-- User Section - sticky unten in der Sidebar -->
@@ -101,7 +93,7 @@
 							<div>
 								<p class="text-sm font-semibold">{authStore.getDisplayName()}</p>
 								<p class="text-xs text-muted-foreground font-mono">
-									{formatPubkey(currentUser.pubkey)}
+									{shortPubkey(currentUser.pubkey ?? '') || 'Unknown'}
 								</p>
 							</div>
 						</div>

@@ -1,6 +1,7 @@
 <script lang="ts">
     import * as Dialog from '$lib/components/ui/dialog/index.js';
     import { Button } from '$lib/components/ui/button/index.js';
+    import { shortPubkey } from '$lib/utils.js';
     import { Input } from '$lib/components/ui/input/index.js';
     import { Badge } from '$lib/components/ui/badge/index.js';
     import { Separator } from '$lib/components/ui/separator/index.js';
@@ -217,11 +218,6 @@
         }
     }
 
-    function truncatePubkey(pubkey: string): string {
-        if (!pubkey || pubkey.length < 12) return pubkey || 'Unbekannt';
-        return `${pubkey.slice(0, 6)}...${pubkey.slice(-4)}`;
-    }
-
     function canRestoreSnapshot(snapshotCreator: string): boolean {
         const currentUser = authStore.getPubkey();
         
@@ -374,7 +370,7 @@
                                             </span>
                                             <span class="flex items-center gap-1" title={snapshot.createdBy}>
                                                 <UserIcon class="h-3 w-3" />
-                                                {truncatePubkey(snapshot.createdBy)}
+                                                {shortPubkey(snapshot.createdBy, 6, 4) || 'Unbekannt'}
                                             </span>
                                         </div>
                                     </div>

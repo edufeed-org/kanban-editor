@@ -5,6 +5,7 @@
 <script lang="ts">
 	import { goto } from "$app/navigation";
 	import { Button } from "$lib/components/ui/button/index.js";
+	import { shortPubkey } from "$lib/utils.js";
 	import { Badge } from "$lib/components/ui/badge/index.js";
 	import * as Card from "$lib/components/ui/card/index.js";
 	import { boardStore } from "$lib/stores/kanbanStore.svelte.js";
@@ -48,14 +49,6 @@
 
 	function handleGoToBoards() {
 		goto("/cardsboard");
-	}
-
-	/**
-	 * Formatiert Public Key für Anzeige
-	 */
-	function formatPubkey(pubkey?: string): string {
-		if (!pubkey) return 'Unknown';
-		return `${pubkey.slice(0, 4)}...${pubkey.slice(-4)}`;
 	}
 	
 
@@ -179,7 +172,7 @@
 							<div class="hidden sm:block">
 								<p class="text-sm font-semibold">{authStore.getDisplayName()}</p>
 								<p class="text-xs text-muted-foreground font-mono">
-									{formatPubkey(currentUser.pubkey)}
+									{shortPubkey(currentUser.pubkey ?? '') || 'Unknown'}
 								</p>
 							</div>
 						</div>

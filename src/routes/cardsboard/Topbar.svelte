@@ -8,7 +8,7 @@
     import BookmarkPlusIcon from "@lucide/svelte/icons/bookmark-plus";
     import { boardStore } from '$lib/stores/kanbanStore.svelte.js';
     import { authStore } from '$lib/stores/authStore.svelte.js';
-    import { BotIcon } from 'lucide-svelte';
+    import BotIcon from '@lucide/svelte/icons/bot';
     import PublishToEdufeedDialog from './PublishToEdufeedDialog.svelte';
     import FollowBoardDialog from '$lib/components/board/FollowBoardDialog.svelte';
     import { onMount } from 'svelte';

@@ -8,6 +8,8 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
+- Sicherheit & Datenverlust (Audit 2026-11-24): Karten-/Board-Texte anderer Nutzer werden jetzt bereinigt angezeigt (kein Skript-Ausfuehren mehr), fremde Karten/Boards/Kurzlinks werden ignoriert, Offline-Queue verliert keine Aenderungen mehr, Boards behalten Karten und Zeitstempel bei Updates, die KI fragt vor dem Loeschen nach. Ca. 3.000 Zeilen und 14 Pakete entfernt. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-24---audit-fixes).
+
 - Nostr: NDK ist vollstaendig durch applesauce v7 ersetzt (Anmeldung/Signer, Lesen und Live-Subscriptions, Sharing, Praesenz, Publish, Relay-Status); Client-Bundle ca. 10 % kleiner. Keine sichtbare Aenderung ausser der robusteren Relay-Verbindung. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md).
 - LLM Einstellungen: Im Settings Panel gibt es jetzt einen direkten Link auf eine neue Ollama-Anleitung fuer Windows, macOS und Linux. Das User Manual enthaelt dafuer das neue Kapitel `13 - Ollama lokal nutzen`.
 - AI Panel / LLM Settings: Lokales Ollama auf einer oeffentlichen App-URL wird jetzt explizit als unterstuetztes Browser-Setup behandelt. Bei CORS-Blockaden erklaert die Fehlermeldung den fehlenden Origin-Grant, und im LLM-Tab erscheint ein konkreter Hinweis zu `OLLAMA_ORIGINS`.
