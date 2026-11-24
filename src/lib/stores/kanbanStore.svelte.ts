@@ -2,7 +2,7 @@ import { Board, Card, Chat, type CardProps, type ColumnProps, type BoardProps } 
 import { BoardRole, type BoardShare } from '../types/sharing.js';
 import { authStore } from './authStore.svelte.js';
 import { settingsStore } from './settingsStore.svelte.js';
-import { defaultRelays, query } from '$lib/nostr/pool';
+import { defaultRelays, hintRelays, query } from '$lib/nostr/pool';
 import { initializeSyncManager } from './syncManager.svelte.js';
 import { generateDTag } from '../utils/idGenerator.js';
 import type { Filter, NostrEvent } from 'nostr-tools';
@@ -3389,7 +3389,7 @@ export class BoardStore {
         }
         
         // Relay-Hints aus der naddr zusätzlich abfragen (der Pool verbindet lazy)
-        const hintRelays = [...new Set([...defaultRelays(), ...(relays ?? [])])];
+        const fetchRelays = hintRelays(relays);
         
         // Board Event laden
         const filter = {
@@ -3399,7 +3399,7 @@ export class BoardStore {
         };
         
         console.log('🔍 Lade Board Event:', filter);
-        const boardEvent = await fetchLatest(filter, hintRelays);
+        const boardEvent = await fetchLatest(filter, fetchRelays);
         
         if (!boardEvent) {
             console.error('❌ Board Event nicht gefunden');
@@ -3432,7 +3432,7 @@ export class BoardStore {
         };
         
         console.log('🔍 Lade Card Events für:', aTagValue);
-        const cardEventArray = await query(cardFilter, { relays: hintRelays });
+        const cardEventArray = await query(cardFilter, { relays: fetchRelays });
         
         console.log(`✅ ${cardEventArray.length} Card Events gefunden`);
         

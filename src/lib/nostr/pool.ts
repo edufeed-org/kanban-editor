@@ -1,7 +1,7 @@
 import { RelayPool, type Relay } from 'applesauce-relay';
 import { EMPTY, catchError, lastValueFrom, toArray } from 'rxjs';
-import type { EventTemplate, Filter, NostrEvent } from 'nostr-tools';
-import { getReplaceableIdentifier, isReplaceable } from 'applesauce-core/helpers';
+import { matchFilters, type EventTemplate, type Filter, type NostrEvent } from 'nostr-tools';
+import { getReplaceableIdentifier, isReplaceable, normalizeRelayUrl } from 'applesauce-core/helpers';
 import { eventStore } from './store';
 import { currentSigner, sign } from './signer.svelte';
 
@@ -14,9 +14,37 @@ export const setDefaultRelays = (urls: string[]): void => {
 	relays = [...new Set(urls)];
 };
 
-/** Pass to every pool call so NIP-42 AUTH uses the signer current at that moment. */
+const normalize = (url: string): string | null => {
+	try {
+		return normalizeRelayUrl(url);
+	} catch {
+		return null;
+	}
+};
+const isDefaultRelay = (url: string): boolean => {
+	const n = normalize(url);
+	return !!n && relays.some((r) => normalize(r) === n);
+};
+
+const SAFE_HINT = /^(wss:\/\/|ws:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$))/i;
+/** Default relays plus up to 5 safe hint relays (wss://, or ws://localhost for the dev/e2e relay) from untrusted input such as a naddr. */
+export function hintRelays(hints: string[] = []): string[] {
+	const extra = new Set<string>();
+	for (const hint of hints) {
+		const n = SAFE_HINT.test(hint) ? normalize(hint) : null;
+		if (n && !isDefaultRelay(n)) extra.add(n);
+	}
+	return [...relays, ...[...extra].slice(0, 5)];
+}
+
+/**
+ * Pass to every pool call so NIP-42 AUTH uses the signer current at that moment.
+ * Only configured relays get AUTH: a hint relay from a pasted naddr must not learn the pubkey or trigger signer prompts.
+ */
 export const authOpts = () => ({
 	onAuthRequired: async ({ relay }: { relay: Relay }): Promise<void> => {
+		if (!isDefaultRelay(relay.url))
+			throw new Error(`AUTH abgelehnt: ${relay.url} ist kein konfiguriertes Relay`);
 		const signer = currentSigner();
 		if (!signer) throw new Error('Nicht angemeldet');
 		await relay.authenticate(signer);
@@ -42,8 +70,10 @@ export async function query(
 			),
 		{ defaultValue: [] as NostrEvent[] }
 	);
+	// a relay may return validly signed events the request did not ask for (e.g. a foreign kind 5)
+	const wanted = Array.isArray(filters) ? filters : [filters];
 	// ask the store only after all are added: a later event may supersede or delete an earlier one
-	const added = events.filter((e) => eventStore.add(e));
+	const added = events.filter((e) => matchFilters(wanted, e) && eventStore.add(e));
 	const held = new Map<string, NostrEvent>();
 	for (const e of added) {
 		const now = isReplaceable(e.kind)

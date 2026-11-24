@@ -13,6 +13,13 @@ import { currentSigner } from '$lib/nostr/signer.svelte';
 const fetchLatest = async (filter: Filter): Promise<NostrEvent | null> =>
     (await query(filter)).sort((a, b) => b.created_at - a.created_at)[0] ?? null;
 
+/** Only "no relay accepted" gets the German hint (cause kept); signer errors etc. pass through unchanged. */
+const noRelayHint = (error: unknown): never => {
+    if (error instanceof Error && error.message.startsWith('Kein Relay hat das Ereignis angenommen'))
+        throw new Error('⚠️ Keine Relays haben geantwortet. Bitte überprüfen Sie Ihre Relay-Verbindungen in den Einstellungen.', { cause: error });
+    throw error;
+};
+
 const template = (kind: number, tags: string[][], content = ''): EventTemplate => ({
     kind,
     tags,
@@ -740,9 +747,7 @@ export class BoardSharingOperations {
         });
         
         // publish() wirft, wenn kein Relay annimmt
-        const { acceptedBy } = await publish(followEvent).catch(() => {
-            throw new Error('⚠️ Keine Relays haben geantwortet. Bitte überprüfen Sie Ihre Relay-Verbindungen in den Einstellungen.');
-        });
+        const { acceptedBy } = await publish(followEvent).catch(noRelayHint);
         
         console.log(`📤 NIP-51 Follow Set Event aktualisiert (${acceptedBy.length} Relay(s))`);
     }
@@ -869,9 +874,7 @@ export class BoardSharingOperations {
             const tagSummary = event.tags.filter(t => t[0] === 'p').map(t => t[1].substring(0, 12));
             console.log(`🔑 Publish Board Update: id=${board.id} p-tags(count=${tagSummary.length})=${JSON.stringify(tagSummary)}`);
             // publish() wirft, wenn kein Relay annimmt
-            const { acceptedBy } = await publish(event).catch(() => {
-                throw new Error('⚠️ Keine Relays haben geantwortet. Bitte überprüfen Sie Ihre Relay-Verbindungen in den Einstellungen.');
-            });
+            const { acceptedBy } = await publish(event).catch(noRelayHint);
             
             console.log(`✅ Board Event publiziert (${acceptedBy.length} Relay(s), including maintainers + followers)`);
         } catch (error) {

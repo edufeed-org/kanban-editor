@@ -464,3 +464,22 @@ describe('liascriptExport', () => {
 		});
 	});
 });
+
+describe('publishBoardAsLiaScriptToNostr', () => {
+	it('publishes to the default relays (whole pool, NDK parity)', async () => {
+		const { vi } = await import('vitest');
+		const { pool, setDefaultRelays } = await import('$lib/nostr/pool');
+		const { setSigner } = await import('$lib/nostr/signer.svelte');
+		const { PrivateKeySigner } = await import('applesauce-signers');
+		const { publishBoardAsLiaScriptToNostr } = await import('./liascriptExport');
+		setSigner(new PrivateKeySigner());
+		setDefaultRelays(['wss://public', 'wss://private', 'wss://edufeed']);
+		const spy = vi.spyOn(pool, 'publish').mockResolvedValue([{ from: 'wss://public', ok: true }] as any);
+		const board = new Board({ id: 'b1', name: 'B', columns: [] });
+		(board as any).eventId = 'e'.repeat(64);
+		const link = await publishBoardAsLiaScriptToNostr(board, {});
+		expect(link).toBeTruthy();
+		expect(spy.mock.calls[0][0]).toEqual(['wss://public', 'wss://private', 'wss://edufeed']);
+		spy.mockRestore();
+	});
+});

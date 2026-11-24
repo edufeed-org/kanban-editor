@@ -7,6 +7,7 @@ import { Board, Card } from '$lib/classes/BoardModel';
 import { cardToNostrEvent } from '$lib/utils/nostrEvents';
 import { NostrIntegration } from './nostr';
 import { handleColumnOrderPatchEvent } from './nostr/handlers/columnOrderPatch.js';
+import { liveEvents } from './nostr/subscriptions.js';
 
 const sk = generateSecretKey();
 const me = getPublicKey(sk);
@@ -24,6 +25,7 @@ vi.mock('$lib/stores/syncManager.svelte.js', () => ({
 
 let subjects: Subject<any>[];
 let relaySubjects: Subject<any>[];
+let relaySubscriptionOpts: any[];
 
 beforeEach(() => {
 	vi.restoreAllMocks();
@@ -31,6 +33,7 @@ beforeEach(() => {
 	vi.mocked(handleColumnOrderPatchEvent).mockClear();
 	subjects = [];
 	relaySubjects = [];
+	relaySubscriptionOpts = [];
 	const next = () => {
 		const s = new Subject<any>();
 		subjects.push(s);
@@ -38,7 +41,15 @@ beforeEach(() => {
 	};
 	vi.spyOn(pool, 'subscription').mockImplementation(() => next() as any);
 	vi.spyOn(pool, 'relay').mockImplementation(
-		() => ({ subscription: () => { const s = next(); relaySubjects.push(s); return s; } }) as any
+		() =>
+			({
+				subscription: (_f: any, opts: any) => {
+					relaySubscriptionOpts.push(opts);
+					const s = next();
+					relaySubjects.push(s);
+					return s;
+				}
+			}) as any
 	);
 });
 
@@ -103,8 +114,10 @@ describe('NostrIntegration.subscribeToUpdates()', () => {
 	it('column-order patches: buffers the newest until EOSE, then applies live', async () => {
 		const n = integration();
 		n.subscribeToUpdates(makeBoard('board-f'), {});
-		const patch = (created_at: number) =>
-			finalizeEvent({ kind: 8571, created_at, tags: [['d', 'board-f']], content: '' }, sk);
+		// inside the filter's 7-day `since` window
+		const now = Math.floor(Date.now() / 1000);
+		const patch = (offset: number) =>
+			finalizeEvent({ kind: 8571, created_at: now - 1000 + offset, tags: [['d', 'board-f']], content: '' }, sk);
 		const [relay] = relaySubjects;
 		const older = patch(100);
 		const newer = patch(200);
@@ -121,6 +134,38 @@ describe('NostrIntegration.subscribeToUpdates()', () => {
 		relay.next(live);
 		await vi.waitFor(() => expect(handleColumnOrderPatchEvent).toHaveBeenCalledTimes(2));
 		expect(vi.mocked(handleColumnOrderPatchEvent).mock.calls[1][1]).toBe(live);
+	});
+
+	it('long-lived subscriptions reconnect forever and resubscribe after CLOSED', () => {
+		const n = integration();
+		n.subscribeToUpdates(makeBoard('board-g'), {});
+		const opts = [...vi.mocked(pool.subscription).mock.calls.map((c) => c[2] as any), ...relaySubscriptionOpts];
+		expect(relaySubscriptionOpts.length).toBeGreaterThan(0);
+		for (const o of opts) {
+			expect(o.reconnect).toBe(Infinity);
+			expect(o.resubscribe).toBeTruthy();
+			expect(typeof o.onAuthRequired).toBe('function');
+		}
+	});
+
+	it('liveEvents drops events that do not match the filter', async () => {
+		const onEvent = vi.fn();
+		liveEvents({ kinds: [30302], '#a': ['30301:x:wanted'] }, onEvent);
+		const card = new Card({ id: 'card-3', heading: 'Injected' });
+		const injected = finalizeEvent(cardToNostrEvent(card, 'col-a', 'A', 0, `30301:${me}:other`), sk);
+		subjects[0].next(injected);
+		await new Promise((r) => setTimeout(r, 20));
+		expect(onEvent).not.toHaveBeenCalled();
+	});
+
+	it('column-order patches ignore events that do not match the filter', async () => {
+		const n = integration();
+		n.subscribeToUpdates(makeBoard('board-h'), {});
+		const [relay] = relaySubjects;
+		relay.next('EOSE');
+		relay.next(finalizeEvent({ kind: 8571, created_at: Math.floor(Date.now() / 1000), tags: [['d', 'board-x']], content: '' }, sk));
+		await new Promise((r) => setTimeout(r, 20));
+		expect(handleColumnOrderPatchEvent).not.toHaveBeenCalled();
 	});
 
 	it('dispose() stops every live subscription', () => {

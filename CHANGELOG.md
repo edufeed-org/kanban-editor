@@ -8,7 +8,7 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
-- Nostr-Lesen: Board-/Karten-/Kommentar-Abfragen, Live-Subscriptions, Sharing (Editoren, Folgen, Verlassen), Paste von `naddr` und LiaScript-Export laufen jetzt ueber applesauce; Live-Events werden vor der Verarbeitung signaturgeprueft. Keine sichtbare Aenderung. Praesenz, Soft-Locks und einige Dialoge nutzen bis zur Abschluss-Migration noch NDK.
+- Nostr-Lesen: Board-/Karten-/Kommentar-Abfragen, Live-Subscriptions, Sharing (Editoren, Folgen, Verlassen), Paste von `naddr` und LiaScript-Export laufen jetzt ueber applesauce; Live-Events und Abfrage-Ergebnisse werden vor der Verarbeitung auf Signatur und Filter geprueft; Live-Subscriptions verbinden sich nach Ausfaellen dauerhaft neu. Relay-Anmeldung (NIP-42) nur noch bei konfigurierten Relays, nicht bei Relay-Hinweisen aus eingefuegten `naddr`. Keine sichtbare Aenderung. Praesenz, Soft-Locks und einige Dialoge nutzen bis zur Abschluss-Migration noch NDK.
 - Nostr-Publish: Board-, Karten- und Kommentar-Events werden jetzt ueber applesauce signiert und gesendet (SyncManager); die Offline-Queue bleibt kompatibel. Keine sichtbare Aenderung; die Relay-Anzeige bleibt bis zur Lese-Migration auf NDK.
 - Nostr-Infrastruktur: applesauce (RelayPool, EventStore, Signer) laeuft jetzt neben NDK; noch keine sichtbare Aenderung. Siehe `docs/ARCHITECTURE/NOSTR-APPLESAUCE.md`.
 - LLM Einstellungen: Im Settings Panel gibt es jetzt einen direkten Link auf eine neue Ollama-Anleitung fuer Windows, macOS und Linux. Das User Manual enthaelt dafuer das neue Kapitel `13 - Ollama lokal nutzen`.

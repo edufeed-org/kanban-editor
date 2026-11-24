@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { of, concat, throwError } from 'rxjs';
 import { PrivateKeySigner } from 'applesauce-signers';
 import { finalizeEvent, verifyEvent, generateSecretKey } from 'nostr-tools';
-import { pool, publish, query, setDefaultRelays } from './pool';
+import { authOpts, hintRelays, pool, publish, query, setDefaultRelays } from './pool';
 import { setSigner, sign } from './signer.svelte';
 
 const signer = PrivateKeySigner.fromKey(generateSecretKey());
@@ -43,7 +43,7 @@ describe('publish', () => {
 		setSigner(signer);
 		await publish(tpl);
 		const opts = spy.mock.calls[0][2] as any;
-		const relay = { authenticate: vi.fn().mockResolvedValue({ ok: true }) };
+		const relay = { url: 'wss://a', authenticate: vi.fn().mockResolvedValue({ ok: true }) };
 		await opts.onAuthRequired({ relay });
 		expect(relay.authenticate).toHaveBeenCalledWith(signer);
 	});
@@ -85,11 +85,64 @@ describe('query', () => {
 		expect(res.map((e) => e.id)).toEqual([del.id]);
 	});
 
+	it("query drops events that don't match the filter", async () => {
+		const other = generateSecretKey();
+		const mine = finalizeEvent({ ...tpl, created_at: 600 }, sk);
+		const foreign = finalizeEvent({ ...tpl, created_at: 601 }, other);
+		vi.spyOn(pool, 'request').mockReturnValue(of(mine, foreign) as any);
+		const res = await query({ kinds: [1], authors: [mine.pubkey] });
+		expect(res.map((e) => e.id)).toEqual([mine.id]);
+	});
+
 	it('drops events with bad signatures', async () => {
 		const bad = JSON.parse(JSON.stringify(finalizeEvent({ ...tpl, created_at: 300 }, sk)));
 		bad.content = 'tampered';
 		vi.spyOn(pool, 'request').mockReturnValue(of(bad) as any);
 		expect(await query({ kinds: [1] })).toEqual([]);
+	});
+});
+
+describe('authOpts', () => {
+	it('authOpts declines AUTH for a relay outside defaultRelays', async () => {
+		setSigner(signer);
+		const relay = { url: 'wss://evil.example', authenticate: vi.fn() };
+		await expect(authOpts().onAuthRequired({ relay } as any)).rejects.toThrow(/wss:\/\/evil\.example/);
+		expect(relay.authenticate).not.toHaveBeenCalled();
+	});
+
+	it('authOpts authenticates a configured relay', async () => {
+		setSigner(signer);
+		setDefaultRelays(['wss://relay.example.org']);
+		const relay = { url: 'wss://Relay.example.org/', authenticate: vi.fn().mockResolvedValue({ ok: true }) };
+		await authOpts().onAuthRequired({ relay } as any);
+		expect(relay.authenticate).toHaveBeenCalledWith(signer);
+	});
+});
+
+describe('hintRelays', () => {
+	it('keeps only wss:// (and ws://localhost) hints, deduped and capped at 5, after the defaults', () => {
+		const hints = [
+			'ws://evil.example',
+			'https://x.example',
+			'not a url',
+			'wss://a',
+			'wss://h1.example/',
+			'wss://h1.example',
+			'ws://localhost:7000',
+			'wss://h2.example',
+			'wss://h3.example',
+			'wss://h4.example',
+			'wss://h5.example'
+		];
+		expect(hintRelays(hints)).toEqual([
+			'wss://a',
+			'wss://b',
+			'wss://h1.example/',
+			'ws://localhost:7000/',
+			'wss://h2.example/',
+			'wss://h3.example/',
+			'wss://h4.example/'
+		]);
 	});
 });
 

@@ -15,9 +15,11 @@
 
 Jeder `pool.request` / `pool.subscription` / `pool.publish`-Aufruf bekommt `...authOpts()`, damit NIP-42 AUTH den **aktuell** gesetzten Signer nutzt (nicht den bei Pool-Erzeugung).
 
+AUTH bekommen nur konfigurierte Relays (`defaultRelays()`, URL-normalisiert); jedes andere Relay wird mit Fehler abgelehnt, sein Request laeuft ohne AUTH weiter bzw. scheitert, die anderen Relays nicht. Relay-Hinweise aus fremden Eingaben (`naddr` beim Paste / in der URL) laufen durch `hintRelays(hints)`: nur `wss://` (plus `ws://localhost`/`127.0.0.1` fuer Dev/E2E), dedupliziert, max. 5 zusaetzlich zu den Standard-Relays.
+
 ## query / publish
 
-- `query(filters, { relays?, timeoutMs? })`: `pool.request` -> `eventStore` -> zurueck kommt, was der Store haelt. Ein langsamer/fehlerhafter Relay ergibt `[]` statt eines Fehlers. Einzelevent: `(await query(f))[0] ?? null`.
+- `query(filters, { relays?, timeoutMs? })`: `pool.request` -> `eventStore` -> zurueck kommt, was der Store haelt. Events, die nicht zu den Filtern passen (`matchFilters`), werden verworfen. Ein langsamer/fehlerhafter Relay ergibt `[]` statt eines Fehlers. Einzelevent: `(await query(f))[0] ?? null`.
 - `publish(eventOrTemplate, relays?)`: Templates werden via `sign` signiert; wirft, wenn kein Relay `ok` meldet; `{ event, acceptedBy }`.
 
 ## Publish-Pfad (SyncManager)
@@ -30,7 +32,7 @@ Jeder `pool.request` / `pool.subscription` / `pool.publish`-Aufruf bekommt `...a
 ## Lesen & Live-Subscriptions (Board-Store)
 
 - Einmal-Abfragen: `await query(f)` (Array). Fuer "neuestes Event" sortieren die Aufrufer lokal nach `created_at` (`fetchLatest` in `kanbanStore.svelte.ts` / `sharing.ts`). Kind-5-Events kommen durch, daher funktioniert die Tombstone-Revalidierung (`revalidateSharedBoardTombstone`).
-- Live: `liveEvents(filters, handler, relays = defaultRelays())` in `boardstore/nostr/subscriptions.ts` = `pool.subscription(relays, filters, authOpts())`. Jedes Event geht zuerst durch `eventStore.add`; `null` (falsche Signatur, abgelaufen) wird verworfen. Rueckgabe ist eine rxjs `Subscription`; Aufraeumen per `.unsubscribe()`.
+- Live: `liveEvents(filters, handler, relays = defaultRelays())` in `boardstore/nostr/subscriptions.ts` = `pool.subscription(relays, filters, { ...authOpts(), reconnect: Infinity, resubscribe: { delay: 5000 } })` (wie NDK: nach Verbindungsabbruch/CLOSED immer neu abonnieren; die Column-Order-Streams nutzen dieselben Optionen). Jedes Event muss zu den Filtern passen (`matchFilters`) und geht dann durch `eventStore.add`; `null` (falsche Signatur, abgelaufen) wird verworfen. Rueckgabe ist eine rxjs `Subscription`; Aufraeumen per `.unsubscribe()`.
 - `subscribeToUpdates()` sammelt alle Board-Subscriptions in einer `Subscription`; `NostrIntegration.dispose()` (auch beim Board-Wechsel) ruft `.unsubscribe()`. Kommentar-Subscriptions (`nostr/comments.ts`) sind ref-counted pro Karte.
 - `pool.subscription` liefert kein EOSE. Die Column-Order-Patches brauchen es (Catch-up puffert nur das neueste Patch bis EOSE) und abonnieren daher pro Relay (`pool.relay(url).subscription`), Ende des Catch-ups = erstes EOSE bzw. erster Relay-Fehler.
 - `NostrIntegration.ready` ersetzt `getNDK()`; `boardStore.initializeNostr()` hat keinen `ndk`-Parameter mehr. Sharing-Methoden (`BoardSharingOperations.*`) nehmen kein `ndk` mehr und pruefen den Signer ueber `currentSigner()`.

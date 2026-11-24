@@ -35,7 +35,8 @@ const createMockEvent = (content: string, pubkey: string, timestamp: number = 17
     pubkey,
     created_at: timestamp,
     content,
-    tags: [] as string[][]
+    // a relay only delivers events matching the '#a' filter; liveEvents drops the rest
+    tags: [['a', '30302:npub1cardauthor:card-1']] as string[][]
 });
 
 describe('NostrIntegration.subscribeToComments()', () => {
@@ -292,8 +293,8 @@ describe('NostrIntegration.subscribeToComments()', () => {
 
         // Assert - Only card-1 callback was invoked
         expect(onUpdate1).toHaveBeenCalled();
-        // Both cards receive the event because mock doesn't filter by #a tag
-        // This is expected in mock - real relays would filter properly
+        // liveEvents checks the filter, so card-2 ignores card-1's comment
+        expect(onUpdate2).not.toHaveBeenCalled();
 
         cleanup1();
         cleanup2();

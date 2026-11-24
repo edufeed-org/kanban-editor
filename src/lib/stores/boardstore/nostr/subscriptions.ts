@@ -1,5 +1,5 @@
 import type { Board } from '../../../classes/BoardModel.js';
-import type { Filter, NostrEvent } from 'nostr-tools';
+import { matchFilters, type Filter, type NostrEvent } from 'nostr-tools';
 import { Subscription, catchError, merge } from 'rxjs';
 import { pool, defaultRelays, authOpts, query } from '$lib/nostr/pool';
 import { eventStore } from '$lib/nostr/store';
@@ -16,17 +16,29 @@ import { isBoardTombstoned } from '../deletedBoards.js';
 const EVENT_STREAM_END = Symbol('stream-end');
 
 /**
- * Live subscription on the default relays. Every event goes through the event store first:
- * a null from `eventStore.add` means a bad signature or an expired event, so the handler never sees it.
+ * Options for long-lived subscriptions: NDK resubscribed after every reconnect, so never give up
+ * (applesauce's default is 3 reconnects). Resubscribe after a relay CLOSED, with a delay so a relay
+ * that closes every REQ is not hammered.
+ */
+const liveOpts = () => ({ ...authOpts(), reconnect: Infinity, resubscribe: { delay: 5_000 } });
+
+/** Accepts an event only if it matches the filters and the event store takes it (signature, expiry). */
+const accept = (filters: Filter[], event: NostrEvent): boolean =>
+	matchFilters(filters, event) && !!eventStore.add(event);
+
+/**
+ * Live subscription on the default relays. Every event must match the filters and go through the event
+ * store first: a null from `eventStore.add` means a bad signature or an expired event, so the handler never sees it.
  */
 export function liveEvents(
 	filters: Filter | Filter[],
 	onEvent: (event: NostrEvent) => unknown,
 	relays: string[] = defaultRelays()
 ): Subscription {
-	return pool.subscription(relays, filters, authOpts()).subscribe({
+	const wanted = Array.isArray(filters) ? filters : [filters];
+	return pool.subscription(relays, filters, liveOpts()).subscribe({
 		next: (event) => {
-			if (!eventStore.add(event)) return;
+			if (!accept(wanted, event)) return;
 			Promise.resolve()
 				.then(() => onEvent(event))
 				.catch((error) => console.warn('[nostr/live] handler failed:', error));
@@ -232,7 +244,7 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 			...defaultRelays().map((url) =>
 				pool
 					.relay(url)
-					.subscription(columnOrderPatchFilters, authOpts())
+					.subscription(columnOrderPatchFilters, liveOpts())
 					.pipe(
 						catchError((error) => {
 							console.warn('[nostr/live] column-order patch subscription failed:', url, error);
@@ -245,7 +257,7 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 				void onColumnOrderPatchEose();
 				return;
 			}
-			if (!eventStore.add(message)) return;
+			if (!accept(columnOrderPatchFilters, message)) return;
 			onColumnOrderPatchEvent(message).catch((error) =>
 				console.warn('[nostr/live] handler failed:', error)
 			);

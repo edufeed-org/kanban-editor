@@ -206,7 +206,7 @@ export function generateLiaScriptFilename(boardName: string): string {
  * Publiziert ein Board als LiaScript-Nostr-Event und gibt einen LiaScript Viewer Link zurück
  * 
  * 📝 FORMAT: Publiziert das Board als Long-form Content (Kind 30023) mit LiaScript-Markdown
- * 🔓 ÖFFENTLICH: Wird immer zu öffentlichen Relays publiziert (unabhängig vom Board publishState)
+ * 🔓 Wird an die Standard-Relays publiziert (unabhängig vom Board publishState)
  * 
  * Optional: Kann das normale Board-Event (Kind 30301) vorher publizieren, falls gewünscht
  * 
@@ -262,11 +262,9 @@ export async function publishBoardAsLiaScriptToNostr(
 			event.tags.push(['e', board.eventId, '', 'root']); // Referenz zum Board-Event
 		}
 
-		// 5. Event zu öffentlichen Relays publizieren
-		console.log('📤 Publiziere LiaScript-Event zu öffentlichen Relays...');
-		const relays = [...settingsStore.settings.relaysPublic];
-		
-		if (relays.length === 0) {
+		// 5. Event publizieren: an die Standard-Relays (wie zuvor NDK: der ganze Pool)
+		console.log('📤 Publiziere LiaScript-Event...');
+		if (settingsStore.settings.relaysPublic.length === 0) {
 			console.error('❌ Keine öffentlichen Relays konfiguriert');
 			return null;
 		}
@@ -274,7 +272,7 @@ export async function publishBoardAsLiaScriptToNostr(
 		// Event signieren und publizieren (publish() wirft, wenn kein Relay annimmt)
 		let published: Awaited<ReturnType<typeof publish>>;
 		try {
-			published = await publish(event, relays);
+			published = await publish(event);
 		} catch (error) {
 			console.error('❌ Event konnte nicht publiziert werden', error);
 			return null;

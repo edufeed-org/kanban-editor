@@ -15,7 +15,7 @@ import type { IPasteHandler, PasteContext, PasteResult, ClipboardData } from '..
 import { nip19 } from 'nostr-tools';
 import { nostrToAmb, type AmbLearningResource, type NostrEvent } from '@edufeed-org/amb-nostr-converter';
 import { settingsStore } from '$lib/stores/settingsStore.svelte.js';
-import { defaultRelays, query } from '$lib/nostr/pool';
+import { hintRelays, query } from '$lib/nostr/pool';
 
 export class NostrEventHandler implements IPasteHandler {
     readonly name = 'Nostr Event Handler';
@@ -92,7 +92,7 @@ export class NostrEventHandler implements IPasteHandler {
             console.log('🔍 naddr decoded:', { kind: data.kind, pubkey: data.pubkey.substring(0, 16), identifier: data.identifier, relays: data.relays });
 
             // Relay-Hints aus der naddr zusätzlich abfragen (der Pool verbindet lazy)
-            const relays = [...new Set([...defaultRelays(), ...(data.relays ?? [])])];
+            const relays = hintRelays(data.relays);
             const [event] = (await query(filter, { relays })).sort((a, b) => b.created_at - a.created_at);
             console.log('🔍 fetchEvent result:', event ? `kind=${event.kind}` : 'null');
             if (!event) return null;
