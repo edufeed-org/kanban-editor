@@ -49,6 +49,9 @@ export class NostrIntegration {
 
     private processedDeletionEvents = new Set<string>();
 
+    /** Boards whose fetched 30301 event is pre-v2; consumed by the owner migration, never persisted */
+    public legacyBoardIds = new Set<string>();
+
     private stopAllCommentSubscriptions(): void {
         stopAllCommentSubscriptionsImpl(this.commentSubscriptions);
     }
@@ -113,7 +116,7 @@ export class NostrIntegration {
         
             const relayBoardIds = new Set<string>();
             
-            const { nostrEventToBoard } = await import('../../utils/nostrEvents.js');
+            const { nostrEventToBoard, isLegacyBoardEvent } = await import('../../utils/nostrEvents.js');
             const { Board: BoardClass } = await import('../../classes/BoardModel.js');
             
             const boardProcessingPromises = boardEvents.map(async (event) => {
@@ -133,6 +136,8 @@ export class NostrIntegration {
                     }
 
                     relayBoardIds.add(board.id);
+                    if (isLegacyBoardEvent(event)) this.legacyBoardIds.add(board.id);
+                    else this.legacyBoardIds.delete(board.id);
 
                     const storageKey = `kanban-${board.id}`;
                     const existingRaw = typeof window !== 'undefined'
@@ -305,17 +310,17 @@ export class NostrIntegration {
     public async loadCardsForBoard(
         board: Board,
         onCardLoaded: (cardProps: any) => void
-    ): Promise<void> {
+    ): Promise<{ legacy: boolean }> {
         if (!this.ready) {
             console.log('[NostrIntegration] ℹ️ Nostr not initialized, skip loadCardsForBoard');
-            return;
+            return { legacy: false };
         }
 
         const pubkey = getCurrentPubkeyOrNull();
 
         if (!pubkey) {
             console.log('[NostrIntegration] ℹ️ No pubkey, skip loadCardsForBoard');
-            return;
+            return { legacy: false };
         }
 
         // Cards referenzieren Boards via `a`-Tag: `30301:<author>:<d>`.
@@ -329,7 +334,7 @@ export class NostrIntegration {
 
         if (boardRefAuthors.length === 0) {
             console.log('[NostrIntegration] ℹ️ No boardRef authors available, skip loadCardsForBoard');
-            return;
+            return { legacy: false };
         }
 
         try {
@@ -344,19 +349,23 @@ export class NostrIntegration {
 
             if (cardEvents.length === 0) {
                 console.log('[NostrIntegration] ℹ️ No cards found on Nostr for board:', board.id);
-                return;
+                return { legacy: false };
             }
 
             console.log('[NostrIntegration] 🃏 Found', cardEvents.length, 'card(s) on relay for board:', board.name);
 
             // ⚡ RELAY FILTERT GELÖSCHTE CARDS: Keine lokale Deletion-Tracking mehr nötig!
-            const { nostrEventToCard, foldCardEvents } = await import('../../utils/nostrEvents.js');
+            const { nostrEventToCard, foldCardEvents, isLegacyCardEvent } = await import('../../utils/nostrEvents.js');
 
             // 🔒 Same rule as the live card handler: only owner + maintainers.
             // Must run BEFORE the fold, or a stranger's newer version would shadow a real one.
             const authorized = cardEvents.filter(
                 (e) => !(board.author && e.pubkey && !board.isMaintainer(e.pubkey))
             );
+
+            // Only winning versions of shown cards count: a stale legacy version that lost the fold,
+            // or a hidden tombstone/tracker (never republished), must not re-trigger migration.
+            let legacy = false;
 
             const processedCards = foldCardEvents(authorized).map((cardEvent) => {
                 try {
@@ -369,6 +378,7 @@ export class NostrIntegration {
                     // The newest version may be an archive tombstone or a tracker card: not shown
                     if (cardProps.archived || cardProps.isTracker) return null;
 
+                    legacy ||= isLegacyCardEvent(cardEvent);
                     return cardProps;
                 } catch (err) {
                     console.error('[NostrIntegration] ❌ Failed to deserialize card event:', err);
@@ -394,8 +404,10 @@ export class NostrIntegration {
             }
 
             console.log('[NostrIntegration] ✅ Finished loading cards for board:', board.name, `(${loadedCount} loaded in parallel)`);
+            return { legacy };
         } catch (error) {
             console.error('[NostrIntegration] ❌ Error while loading cards from Nostr:', error);
+            return { legacy: false };
         }
     }
 

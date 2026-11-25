@@ -20,7 +20,9 @@ import {
     resolveShortlinkBySlug,
     clearShortlinkCache,
     cacheShortlink,
-    EVENT_KINDS
+    EVENT_KINDS,
+    isLegacyBoardEvent,
+    isLegacyCardEvent
 } from './nostrEvents.js';
 import { Card, Board } from '../classes/BoardModel.js';
 import { query } from '$lib/nostr/pool';
@@ -654,4 +656,32 @@ describe('nostrEvents - Card event v2', () => {
       content: 'old body', isTracker: true });
     expect(p.links?.[0]).toMatchObject({ url: 'https://e.org', title: 'T' });
   });
+});
+
+describe('nostrEvents - legacy markers (migration)', () => {
+    const PK = 'f'.repeat(64);
+    const ev = (kind: number, tags: string[][], content = '') =>
+        ({ kind, pubkey: PK, id: 'x', sig: 's', created_at: 1, tags, content }) as any;
+    const v2Board = [['d', 'b'], ['title', 'B'], ['p', 'a'.repeat(64)], ['t', 'x'], ['t', 'y']];
+
+    it('board: v2 is not legacy', () => {
+        expect(isLegacyBoardEvent(ev(30301, v2Board))).toBe(false);
+    });
+    it('board: non-empty content is legacy', () => {
+        expect(isLegacyBoardEvent(ev(30301, v2Board, 'desc'))).toBe(true);
+    });
+    it('board: owner p tag is legacy', () => {
+        expect(isLegacyBoardEvent(ev(30301, [...v2Board, ['p', PK]]))).toBe(true);
+    });
+    it('board: multi-value t tag is legacy', () => {
+        expect(isLegacyBoardEvent(ev(30301, [['d', 'b'], ['t', 'x', 'y']]))).toBe(true);
+    });
+
+    const v2Card = [['d', 'c'], ['s', 'Todo'], ['t', 'l'], ['u', 'https://x', 'X']];
+    it('card: v2 is not legacy', () => {
+        expect(isLegacyCardEvent(ev(30302, v2Card))).toBe(false);
+    });
+    it.each(['col_label', 'label', 'r'])('card: %s tag is legacy', (name) => {
+        expect(isLegacyCardEvent(ev(30302, [...v2Card, [name, 'v']]))).toBe(true);
+    });
 });

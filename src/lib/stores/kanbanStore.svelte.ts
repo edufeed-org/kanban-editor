@@ -953,7 +953,7 @@ export class BoardStore {
     private async loadCardsFromNostr(board: Board): Promise<void> {
         const targetBoardId = board.id;
 
-        await this.nostrIntegration.loadCardsForBoard(board, (cardProps: any) => {
+        const cardLoad = await this.nostrIntegration.loadCardsForBoard(board, (cardProps: any) => {
             // Tracker cards (any `k` tag) are skipped until the tracker spec ships
             if (cardProps.isTracker) return;
 
@@ -993,9 +993,31 @@ export class BoardStore {
         if (this.board.id === targetBoardId) {
             this.triggerUpdate({ publish: false });
             console.log('✅ Alle Cards vom Relay geladen und synchronisiert');
+            // The board flag is consumed here, so only the load that fetched the board event sees it
+            const legacyBoard = this.nostrIntegration.legacyBoardIds?.delete(targetBoardId) ?? false;
+            if (legacyBoard || cardLoad?.legacy) this.migrateLegacyBoard();
         } else {
             console.log('ℹ️ Cards geladen, aber Board wurde gewechselt - kein UI-Update für altes Board');
         }
+    }
+
+    /**
+     * Owner migration (spec "Migration"): republish a legacy board and all its cards in NIP-100 v2.
+     * Runs once per active-board load, after the card load; idempotent because the next load's fold sees v2.
+     */
+    private migrateLegacyBoard(): void {
+        const me = authStore.getPubkey();
+        if (!me || this.board.author !== me) return;
+        if (!PermissionChecks.canPublishBoard(this.getCurrentUserRole(), this.board.id)) return;
+
+        const cards = this.board.columns.flatMap(c => c.cards);
+        // Fresh ts: the v2 version must win the fold against every legacy version, incl. a maintainer's
+        for (const card of cards) card.update({});
+        this.triggerUpdate({ publish: false });
+
+        console.log(`🔁 Migrating legacy board ${this.board.id} to NIP-100 v2 (${cards.length} cards)`);
+        this.publishBoardIfOwner();
+        void this.publishCardsBatch(cards.map(c => c.id));
     }
 
     /**

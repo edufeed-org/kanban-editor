@@ -324,6 +324,19 @@ export type ParsedCard = CardProps & {
   updatedAtMs?: number;
 };
 
+/** Pre-v2 board event: description in content, owner as `p`, or a multi-value `t`. */
+export function isLegacyBoardEvent(e: NostrEvent): boolean {
+  return (
+    e.content !== '' ||
+    e.tags.some(t => (t[0] === 'p' && t[1] === e.pubkey) || (t[0] === 't' && t.length > 2))
+  );
+}
+
+/** Pre-v2 card event: carries `col_label`, `label` or `r`. */
+export function isLegacyCardEvent(e: NostrEvent): boolean {
+  return e.tags.some(t => t[0] === 'col_label' || t[0] === 'label' || t[0] === 'r');
+}
+
 /**
  * One event per `d`: highest `ts` tag (else created_at * 1000) wins; on a tie the
  * lexicographically larger event id wins (same rule as the live card handler).
