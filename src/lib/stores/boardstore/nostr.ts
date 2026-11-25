@@ -14,7 +14,7 @@ import { settingsStore } from '../settingsStore.svelte.js';
 import { BoardStorage } from './storage.js';
 import { getCurrentPubkeyOrNull, hasCurrentPubkey } from './nostr/auth.js';
 import { loadProcessedDeletions } from './nostr/deletionEventsCache.js';
-import { unixSecondsToMs, unknownTimestampToMs } from './nostr/time.js';
+import { capDeletionMs, unixSecondsToMs, unknownTimestampToMs } from './nostr/time.js';
 import {
     loadComments as loadCommentsImpl,
     buildCardRef,
@@ -407,8 +407,10 @@ export class NostrIntegration {
             // also makes the live subscription skip older versions it replays.
             for (const tombstone of archived.map(parse)) {
                 if (!tombstone) continue;
-                const ms = unknownTimestampToMs(tombstone.updatedAt);
-                if (ms > (this.cardDeletionTimestamps.get(tombstone.id!) ?? 0)) this.cardDeletionTimestamps.set(tombstone.id!, ms);
+                // Keyed per board: a maintainer of this board must not suppress a card id on another board
+                const key = `${board.id}:${tombstone.id}`;
+                const ms = capDeletionMs(unknownTimestampToMs(tombstone.updatedAt));
+                if (ms > (this.cardDeletionTimestamps.get(key) ?? 0)) this.cardDeletionTimestamps.set(key, ms);
                 onCardLoaded(tombstone);
             }
 

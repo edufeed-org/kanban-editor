@@ -340,7 +340,7 @@ describe('handleCardEvent Authorization Guard', () => {
 
 		expect(boardStore.deleteCardFromNostr).toHaveBeenCalledWith('card-1');
 		expect(boardStore.upsertCardFromNostr).not.toHaveBeenCalled();
-		expect(ctx.cardDeletionTimestamps.get('card-1')).toBe(T + 1000);
+		expect(ctx.cardDeletionTimestamps.get('board-1:card-1')).toBe(T + 1000);
 	});
 
 	it('an older archived event is ignored', async () => {

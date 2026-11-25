@@ -1,6 +1,6 @@
 import type { Board } from '../../../../classes/BoardModel.js';
 import { BoardStorage } from '../../storage.js';
-import { unixSecondsToMs, unknownTimestampToMs } from '../time.js';
+import { capDeletionMs, unixSecondsToMs, unknownTimestampToMs } from '../time.js';
 
 export type CardEventHandlerContext = {
 	processedEvents: Set<string>;
@@ -79,7 +79,9 @@ export async function handleCardEvent(
 
 		// ⚡ v2.0: Timestamp-Based Conflict Resolution
 		// Prüfe ob Card später gelöscht wurde
-		const deleteTime = ctx.cardDeletionTimestamps.get(cardProps.id!);
+		// Keyed per board (`${boardId}:${cardId}`): a tombstone on one board must not suppress another board's card
+		const deletionKey = `${targetBoardId}:${cardProps.id}`;
+		const deleteTime = ctx.cardDeletionTimestamps.get(deletionKey);
 		if (deleteTime) {
 			if (eventTimeMs < deleteTime) {
 				console.log(
@@ -142,7 +144,7 @@ export async function handleCardEvent(
 			// Archive tombstone: a newer archived version deletes the card; it never creates one
 			if (cardProps.archived) {
 				// Remember it even without a local card: replays arrive in any order, an older version must not recreate it
-				ctx.cardDeletionTimestamps.set(cardProps.id!, Math.max(eventTimeMs, deleteTime ?? 0));
+				ctx.cardDeletionTimestamps.set(deletionKey, Math.max(capDeletionMs(eventTimeMs), deleteTime ?? 0));
 				if (result) boardStore.deleteCardFromNostr(cardProps.id!);
 				return;
 			}

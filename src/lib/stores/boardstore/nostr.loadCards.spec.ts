@@ -137,3 +137,49 @@ describe('NostrIntegration.loadCardsForBoard() folding', () => {
 	});
 });
 
+
+describe('card deletion timestamps are scoped and capped', () => {
+	const boardX = () => new Board({ id: 'bx', name: 'X', author: OWNER, maintainers: [M1], columns: [{ id: 'col-a', name: 'A', cards: [] }] });
+	const boardY = new Board({ id: 'by', name: 'Y', author: STRANGER, columns: [{ id: 'col-a', name: 'A', cards: [] }] });
+	const cardOn = (boardId: string, owner: string, id: string, pubkey: string, ts: number, extra: string[][] = []) =>
+		ev({ id, pubkey, created_at: Math.floor(ts / 1000), tags: [['d', 'c1'], ['a', `30301:${owner}:${boardId}`], ['s', 'A'], ['ts', String(ts)], ...extra] });
+	const live = async (n: NostrIntegration, event: NostrEvent, board: Board) => {
+		const store = { upsertCardFromNostr: vi.fn(), deleteCardFromNostr: vi.fn() };
+		const { handleCardEvent } = await import('./nostr/handlers/card');
+		await handleCardEvent(
+			{ processedEvents: new Set(), cardDeletionTimestamps: (n as any).cardDeletionTimestamps, syncManager: { isMyEvent: () => false, clearMyEvent: () => {} } },
+			event,
+			board,
+			store
+		);
+		return store.upsertCardFromNostr;
+	};
+	const loadTombstone = async (ts: number) => {
+		vi.mocked(query).mockResolvedValue([cardOn('bx', OWNER, 't1', M1, ts, [['archived', '1']])]);
+		const n = new NostrIntegration();
+		(n as any).ready = true;
+		await n.loadCardsForBoard(boardX(), () => false);
+		return n;
+	};
+
+	it('a tombstone loaded on board X does not drop a later live event for the same card id on board Y', async () => {
+		const n = await loadTombstone(Date.now() + 365 * 86_400_000);
+		const upsert = await live(n, cardOn('by', STRANGER, 'y1', STRANGER, Date.now()), boardY);
+		expect(upsert).toHaveBeenCalledTimes(1);
+	});
+
+	it('a tombstone one year ahead is stored at most 5 min ahead; a later legitimate update applies', async () => {
+		vi.useFakeTimers();
+		try {
+			const n = await loadTombstone(Date.now() + 365 * 86_400_000);
+			const stored = Math.max(...(n as any).cardDeletionTimestamps.values());
+			expect(stored).toBeLessThanOrEqual(Date.now() + 5 * 60_000);
+
+			vi.advanceTimersByTime(6 * 60_000);
+			const upsert = await live(n, cardOn('bx', OWNER, 'x2', OWNER, Date.now()), boardX());
+			expect(upsert).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
