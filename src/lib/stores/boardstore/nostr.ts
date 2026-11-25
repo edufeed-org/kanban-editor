@@ -621,11 +621,15 @@ export class NostrIntegration {
                 return;
             }
 
-            // Set status to 'syncing' before publishing
-            comment.syncStatus = 'syncing';
-
             // IMPORTANT: publisher and subscriber must use the exact same cardRef string.
             const cardRef = buildCardRef(board, cardId, card.author);
+            if (!cardRef) {
+                console.warn(`⚠️ No hex pubkey for card ${cardId}; comment stays local`);
+                return;
+            }
+
+            // Set status to 'syncing' before publishing
+            comment.syncStatus = 'syncing';
 
             // IMPORTANT: `e`-tag must reference the actual Nostr event id of the card (not the d-tag)
             const event = createCommentEvent(comment.text, cardRef, card.eventId || '');

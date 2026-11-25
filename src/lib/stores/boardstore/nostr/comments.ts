@@ -10,6 +10,8 @@ import { loadCommentsFromStorage, saveCommentsToStorage } from './commentCache.j
 import { unixSecondsToMs, unknownTimestampToMs } from './time.js';
 import { liveEvents } from './subscriptions.js';
 
+const HEX_PK = /^[0-9a-f]{64}$/;
+
 type CommentSubscriptionEntry = {
 	sub: Subscription;
 	refCount: number;
@@ -121,14 +123,13 @@ export function stopAllCommentSubscriptions(commentSubscriptions: Map<string, Co
 	* Builds the addressable card reference used when publishing a comment.
 	*
 	* IMPORTANT: The exact string must match between publisher and subscriber.
-	* Format: "30302:<card-author-pubkey>:<card-d-tag>"
+	* Format: "30302:<card-author-pubkey>:<card-d-tag>"; null when no hex pubkey is available.
 	*/
-export function buildCardRef(board: Board, cardId: string, cardAuthor?: string): string {
-	const author = cardAuthor || board.author || 'unknown';
-	return `30302:${author}:${cardId}`;
+export function buildCardRef(board: Board, cardId: string, cardAuthor?: string): string | null {
+	// legacy cards may carry a display name as author; only a hex pubkey is a valid address
+	const author = [cardAuthor, board.author].find((pk) => pk && HEX_PK.test(pk));
+	return author ? `30302:${author}:${cardId}` : null;
 }
-
-const HEX_PK = /^[0-9a-f]{64}$/;
 
 /**
  * Every address under which a comment on this card may live: each editor publishes

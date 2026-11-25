@@ -412,20 +412,21 @@ export function nostrEventToCard(event: NostrEvent): ParsedCard {
 // ============================================================================
 
 /**
- * Erstellt ein Kommentar-Event (Kind 1 - Text Note)
+ * Erstellt ein Kommentar-Event (Kind 1111, NIP-22)
  *
- * Event Structure:
+ * Event Structure (Top-Level-Kommentar: Root und Parent identisch):
  * ```
  * {
- *   kind: 1,
+ *   kind: 1111,
  *   tags: [
- *     ["a", "30302:card-author:card-id"],  // Reference to card
- *     ["e", "card-event-id", "", "reply"],  // Reference to event ID
- *     ["p", "card-author"],  // Mention card author
+ *     ["A", "30302:card-author:card-id"], ["K", "30302"], ["P", "card-author"],  // Root
+ *     ["a", "30302:card-author:card-id"], ["e", "card-event-id"],               // Parent
+ *     ["k", "30302"], ["p", "card-author"],
  *   ],
  *   content: "Comment text here",
  * }
  * ```
+ * `P`/`p` entfallen bei unbekanntem Autor, `e` ohne Card-Event-ID.
  */
 export function createCommentEvent(
   text: string,
