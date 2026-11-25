@@ -1,0 +1,76 @@
+// Initial card load: one version per d tag, newest maintainer version wins.
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { NostrEvent } from 'nostr-tools';
+import { query } from '$lib/nostr/pool';
+import { Board } from '$lib/classes/BoardModel';
+import { foldCardEvents } from '$lib/utils/nostrEvents';
+import { NostrIntegration } from './nostr';
+
+const OWNER = 'o'.repeat(64);
+const M1 = 'm'.repeat(64);
+const STRANGER = 's'.repeat(64);
+
+// the real query() drops unsigned fixtures and dedups per pubkey+d in the event store
+vi.mock('$lib/nostr/pool', () => ({ query: vi.fn() }));
+vi.mock('./nostr/auth.js', () => ({
+	getCurrentPubkeyOrNull: () => OWNER,
+	hasCurrentPubkey: () => true
+}));
+
+const ev = (p: Partial<NostrEvent> & Pick<NostrEvent, 'pubkey' | 'id' | 'created_at' | 'tags'>): NostrEvent => ({
+	kind: 30302,
+	content: '',
+	sig: 's',
+	...p
+});
+
+beforeEach(() => {
+	vi.restoreAllMocks();
+});
+
+describe('foldCardEvents', () => {
+	it('keeps the newest version per d', () => {
+		const old = ev({ pubkey: OWNER, id: 'a', created_at: 10, tags: [['d', 'c1'], ['ts', '10000']] });
+		const neu = ev({ pubkey: M1, id: 'b', created_at: 20, tags: [['d', 'c1']] }); // no ts -> 20000
+		const other = ev({ pubkey: M1, id: 'c', created_at: 5, tags: [['d', 'c2']] });
+		expect(foldCardEvents([neu, old, other]).map((e) => e.id).sort()).toEqual(['b', 'c']);
+		expect(foldCardEvents([old, neu, other]).map((e) => e.id).sort()).toEqual(['b', 'c']);
+	});
+
+	it('breaks ties with the lexicographically larger id', () => {
+		const a = ev({ pubkey: OWNER, id: 'a', created_at: 10, tags: [['d', 'c1']] });
+		const b = ev({ pubkey: M1, id: 'b', created_at: 10, tags: [['d', 'c1']] });
+		expect(foldCardEvents([a, b]).map((e) => e.id)).toEqual(['b']);
+		expect(foldCardEvents([b, a]).map((e) => e.id)).toEqual(['b']);
+	});
+});
+
+describe('NostrIntegration.loadCardsForBoard() folding', () => {
+	it('newest maintainer version wins, non-maintainer and archived are dropped', async () => {
+		const board = new Board({
+			id: 'b1',
+			name: 'b1',
+			author: OWNER,
+			maintainers: [M1],
+			columns: [{ id: 'col-a', name: 'A', cards: [] }]
+		});
+		const ref = ['a', `30301:${OWNER}:b1`];
+		const card = (id: string, pubkey: string, d: string, title: string, created_at: number, extra: string[][] = []) =>
+			ev({ id, pubkey, created_at, tags: [['d', d], ref, ['title', title], ['s', 'A'], ...extra] });
+		const events = [
+			card('e1', OWNER, 'c1', 'old', 10),
+			card('e2', M1, 'c1', 'new', 20),
+			card('e3', STRANGER, 'c1', 'evil', 30),
+			card('e4', M1, 'c2', 'gone', 20, [['archived', '1']])
+		];
+		vi.mocked(query).mockResolvedValue(events);
+		const n = new NostrIntegration();
+		(n as any).ready = true;
+
+		const loaded: any[] = [];
+		await n.loadCardsForBoard(board, (c) => loaded.push(c));
+
+		expect(loaded).toHaveLength(1);
+		expect(loaded[0].heading).toBe('new');
+	});
+});

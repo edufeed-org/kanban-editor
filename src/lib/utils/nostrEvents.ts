@@ -418,6 +418,24 @@ export type ParsedCard = CardProps & {
 };
 
 /**
+ * One event per `d`: highest `ts` tag (else created_at * 1000) wins; on a tie the
+ * lexicographically larger event id wins (same rule as the live card handler).
+ */
+export function foldCardEvents(events: NostrEvent[]): NostrEvent[] {
+  const time = (e: NostrEvent) => {
+    const ts = parseInt(e.tags?.find(t => t[0] === 'ts')?.[1] ?? '', 10);
+    return Number.isFinite(ts) && ts > 0 ? ts : e.created_at * 1000;
+  };
+  const best = new Map<string, NostrEvent>();
+  for (const e of events) {
+    const d = e.tags?.find(t => t[0] === 'd')?.[1] ?? e.id;
+    const cur = best.get(d);
+    if (!cur || time(e) > time(cur) || (time(e) === time(cur) && e.id > cur.id)) best.set(d, e);
+  }
+  return [...best.values()];
+}
+
+/**
  * Konvertiert ein Nostr Event (v2 oder Legacy) zurück zu CardProps plus Sync-Metadaten
  * (`columnName` = Wert von `s`, `rank`, `boardRef`, `archived`, `isTracker`).
  */

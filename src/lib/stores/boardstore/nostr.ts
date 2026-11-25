@@ -352,30 +352,32 @@ export class NostrIntegration {
             console.log('[NostrIntegration] 🃏 Found', cardEvents.length, 'card(s) on relay for board:', board.name);
 
             // ⚡ RELAY FILTERT GELÖSCHTE CARDS: Keine lokale Deletion-Tracking mehr nötig!
-            const { nostrEventToCard } = await import('../../utils/nostrEvents.js');
-            
-            const cardProcessingPromises = cardEvents.map(async (cardEvent) => {
+            const { nostrEventToCard, foldCardEvents } = await import('../../utils/nostrEvents.js');
+
+            // 🔒 Same rule as the live card handler: only owner + maintainers.
+            // Must run BEFORE the fold, or a stranger's newer version would shadow a real one.
+            const authorized = cardEvents.filter(
+                (e) => !(board.author && e.pubkey && !board.isMaintainer(e.pubkey))
+            );
+
+            const processedCards = foldCardEvents(authorized).map((cardEvent) => {
                 try {
-                    // 🔒 Same rule as the live card handler: only owner + maintainers
-                    if (board.author && cardEvent.pubkey && !board.isMaintainer(cardEvent.pubkey)) {
-                        return null;
-                    }
                     const cardProps = nostrEventToCard(cardEvent);
-                    
+
                     // Validiere dass Card zum Board gehört (akzeptiere beide möglichen boardRefs)
                     if (!cardProps.boardRef || !boardRefs.includes(cardProps.boardRef)) {
                         return null;
                     }
-                    
+                    // The newest version may be an archive tombstone or a tracker card: not shown
+                    if (cardProps.archived || cardProps.isTracker) return null;
+
                     return cardProps;
                 } catch (err) {
                     console.error('[NostrIntegration] ❌ Failed to deserialize card event:', err);
                     return null;
                 }
             });
-            
-            const processedCards = await Promise.all(cardProcessingPromises);
-            
+
             // ⚡ CRITICAL: Sortiere Cards nach rank VOR dem Einfügen!
             // query() liefert Events ohne garantierte Reihenfolge.
             // Ohne Sortierung hängt die Card-Reihenfolge davon ab, welcher Relay
