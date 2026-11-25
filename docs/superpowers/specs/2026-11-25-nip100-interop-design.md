@@ -130,16 +130,25 @@ Add `["d", "<board-id>:<unix-seconds>"]`. See review finding 1.
 
 ## Migration
 
-Runs when the owner opens their own board while logged in. After the fold,
-if the board event or any winning card version is legacy, republish the
-board and all cards in v2. Legacy markers: board has `p` == pubkey,
-non-empty `content`, or a `t` tag with more than one value; card has
-`col_label`, `label`, or `r`.
+Runs when the owner opens their own board while logged in, after the fold.
+The board event is republished only if it is legacy. Only cards whose
+winning version is legacy are republished, each with a fresh `ts` so the
+v2 version wins the fold. Cards already in v2 are left alone. Legacy
+markers: board has `p` == pubkey, non-empty `content`, or a `t` tag with
+more than one value; card has `col_label`, `label`, or `r`.
 
-The check looks only at winning versions, so it is idempotent without a
-flag: stale legacy versions by maintainers stay on relays but lose LWW.
-Column changes made by editors through 8571 are preserved because the
-owner's client already applied them locally before republishing.
+The check looks only at winning versions that reach the board, so it is
+idempotent without a flag: stale legacy versions by maintainers stay on
+relays but lose LWW.
+
+Before the owner publishes a board, duplicate column names are made unique
+("Name 2", "Name 3"), because the name is the key cards use. A non-owner on
+a board that still has duplicate names writes the column id to `s` for the
+affected columns; our readers resolve ids.
+
+A legacy card's column is resolved from `s` (name, case-insensitive name,
+id), then from the legacy `col_label`. A legacy card whose column still
+cannot be resolved is shown in the first column and is not republished.
 
 ## Nostr compatibility review
 
