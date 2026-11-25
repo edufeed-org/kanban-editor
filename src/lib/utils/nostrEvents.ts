@@ -30,7 +30,6 @@ export const EVENT_KINDS = {
   BOARD: 30301, // Board definition (replaceable)
   CARD: 30302, // Card definition (replaceable)
   SNAPSHOT: 30303, // Board snapshot/version (non-replaceable) - Phase 1.5
-  COLUMN_ORDER_PATCH: 8571, // Column order patch (regular) - allows editors to sync column order without 30301 forks
   SHORTLINK: 30491, // URL shortener redirect (addressable) - maps slug → naddr
   COMMENT: 1, // Text note (regular)
   DELETION: 5, // Event deletion (NIP-09)
@@ -102,99 +101,6 @@ export function clearShortlinkCache(): void {
       localStorage.removeItem(SHORTLINK_CACHE_KEY);
     }
   } catch { /* ignore */ }
-}
-
-// ============================================================================
-// COLUMN ORDER PATCH (Kind 8571)
-// ============================================================================
-
-/**
- * Column order patch event.
- *
- * Motivation:
- * - Editors must not publish Board events (30301) because that would fork the board address.
- * - Column ordering is board-level state, but we still want editors to sync it collaboratively.
- *
- * Tags:
- * - a: Board address reference: "30301:<ownerPubkey>:<boardId>"
- * - order: ordered column ids (one tag, variable length) (optional)
- * - col: column metadata patch entries (repeatable): ["col", <colId>, <name>, <color>]
- * - updated_at_ms: millisecond timestamp for LWW
- * - del-card: card ids to remove (soft delete across collaborators)
- */
-export function createColumnOrderPatchEvent(
-  args: {
-    boardId: string;
-    boardAuthor: string;
-    columnOrder?: string[];
-    columns?: Array<{
-      id: string;
-      name?: string;
-      color?: string;
-    }>;
-    deletedColumnIds?: string[];
-    deletedCardIds?: string[];
-    updatedAtMs?: number;
-  }
-): EventTemplate {
-  const event: EventTemplate = { kind: EVENT_KINDS.COLUMN_ORDER_PATCH, created_at: Math.floor(Date.now() / 1000), tags: [], content: '' };
-
-  const updatedAtMs =
-    typeof args.updatedAtMs === 'number' && Number.isFinite(args.updatedAtMs) && args.updatedAtMs > 0
-      ? Math.floor(args.updatedAtMs)
-      : Date.now();
-
-  const cleanOrder = Array.from(
-    new Set((args.columnOrder || []).filter((id) => typeof id === 'string' && id.length > 0))
-  );
-
-  const boardRef = `30301:${args.boardAuthor}:${args.boardId}`;
-  event.tags = [
-    // Convenience tag for subscription filters: allows `#d:[boardId]`.
-    // (Still keep the canonical `a` tag as the primary reference.)
-    ['d', args.boardId],
-    ['a', boardRef],
-    ['updated_at_ms', String(updatedAtMs)],
-  ];
-
-  if (cleanOrder.length > 0) {
-    event.tags.push(['order', ...cleanOrder]);
-  }
-
-  const columns = Array.isArray(args.columns) ? args.columns : [];
-  for (const col of columns) {
-    const id = typeof col?.id === 'string' ? col.id : '';
-    if (!id) continue;
-
-    const name = typeof col?.name === 'string' ? col.name : '';
-    const color = typeof col?.color === 'string' ? col.color : '';
-
-    // Always emit 4 fields to support color-only patches (name can be empty string).
-    // Consumers should treat empty name as "no name update".
-    if (name !== '' || color !== '') {
-      event.tags.push(['col', id, name, color]);
-    }
-  }
-
-  const deletedColumnIds = Array.isArray(args.deletedColumnIds)
-    ? args.deletedColumnIds.filter((id) => typeof id === 'string' && id.length > 0)
-    : [];
-
-  for (const id of deletedColumnIds) {
-    event.tags.push(['del', id]);
-  }
-
-  const deletedCardIds = Array.isArray(args.deletedCardIds)
-    ? args.deletedCardIds.filter((id) => typeof id === 'string' && id.length > 0)
-    : [];
-
-  for (const id of deletedCardIds) {
-    event.tags.push(['del-card', id]);
-  }
-
-  // Content intentionally empty; all data lives in tags.
-  event.content = '';
-  return event;
 }
 
 // ============================================================================

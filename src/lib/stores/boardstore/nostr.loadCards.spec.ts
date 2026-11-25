@@ -73,4 +73,20 @@ describe('NostrIntegration.loadCardsForBoard() folding', () => {
 		expect(loaded).toHaveLength(1);
 		expect(loaded[0].heading).toBe('new');
 	});
+
+	it("a maintainer's newer archived version hides the owner's live card", async () => {
+		const board = new Board({ id: 'b1', name: 'b1', author: OWNER, maintainers: [M1], columns: [{ id: 'col-a', name: 'A', cards: [] }] });
+		const tags = (extra: string[][] = []) => [['d', 'c1'], ['a', `30301:${OWNER}:b1`], ['title', 'T'], ['s', 'A'], ...extra];
+		vi.mocked(query).mockResolvedValue([
+			ev({ id: 'e1', pubkey: OWNER, created_at: 10, tags: tags() }),
+			ev({ id: 'e2', pubkey: M1, created_at: 20, tags: tags([['archived', '1']]) })
+		]);
+		const n = new NostrIntegration();
+		(n as any).ready = true;
+
+		const onCardLoaded = vi.fn();
+		await n.loadCardsForBoard(board, onCardLoaded);
+
+		expect(onCardLoaded).not.toHaveBeenCalled();
+	});
 });

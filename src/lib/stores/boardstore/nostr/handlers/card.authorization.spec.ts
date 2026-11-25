@@ -121,6 +121,7 @@ function createBoardStore() {
 	return {
 		upsertCardFromNostr: vi.fn(),
 		upsertCardToBackgroundBoard: vi.fn(),
+		deleteCardFromNostr: vi.fn(),
 	};
 }
 
@@ -324,5 +325,45 @@ describe('handleCardEvent Authorization Guard', () => {
 		await handleCardEvent(ctx as any, event as any, board, boardStore);
 
 		expect(boardStore.upsertCardFromNostr).toHaveBeenCalledWith(expect.objectContaining({ id: 'card-8', columnId: 'Later' }));
+	});
+
+	// --- Archive tombstone (["archived","1"]) ---
+
+	it('a newer archived event from a maintainer removes the local card', async () => {
+		const T = Date.parse('2026-01-01T00:00:00Z');
+		const board = createBoard({ cardUpdatedAt: new Date(T).toISOString() });
+		const event = createCardEvent(EDITOR_PUBKEY);
+		event.tags = event.tags.map((t) => (t[0] === 'ts' ? ['ts', String(T + 1000)] : t));
+		event.tags.push(['archived', '1']);
+
+		await handleCardEvent(ctx as any, event as any, board as any, boardStore);
+
+		expect(boardStore.deleteCardFromNostr).toHaveBeenCalledWith('card-1');
+		expect(boardStore.upsertCardFromNostr).not.toHaveBeenCalled();
+		expect(ctx.cardDeletionTimestamps.get('card-1')).toBe(T + 1000);
+	});
+
+	it('an older archived event is ignored', async () => {
+		const T = Date.parse('2026-01-01T00:00:00Z');
+		const board = createBoard({ cardUpdatedAt: new Date(T).toISOString() });
+		const event = createCardEvent(EDITOR_PUBKEY);
+		event.tags = event.tags.map((t) => (t[0] === 'ts' ? ['ts', String(T - 1000)] : t));
+		event.tags.push(['archived', '1']);
+
+		await handleCardEvent(ctx as any, event as any, board as any, boardStore);
+
+		expect(boardStore.deleteCardFromNostr).not.toHaveBeenCalled();
+		expect(boardStore.upsertCardFromNostr).not.toHaveBeenCalled();
+	});
+
+	it('an archived event for an unknown card is a no-op (does not create it)', async () => {
+		const board = createBoard();
+		const event = createCardEvent(EDITOR_PUBKEY);
+		event.tags.push(['archived', '1']);
+
+		await handleCardEvent(ctx as any, event as any, board as any, boardStore);
+
+		expect(boardStore.deleteCardFromNostr).not.toHaveBeenCalled();
+		expect(boardStore.upsertCardFromNostr).not.toHaveBeenCalled();
 	});
 });

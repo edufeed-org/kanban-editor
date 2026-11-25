@@ -2,62 +2,6 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { BoardStore } from './kanbanStore.svelte';
 import { BoardRole } from '../types/sharing.js';
 
-describe('BoardStore.applyColumnOrderPatchFromNostr() - column meta patches', () => {
-	let store: BoardStore;
-
-	beforeEach(() => {
-		// Minimaler SSR/Config Guard: verhindert noisy fetch Fehler aus optionalen Init-Pfaden
-		(globalThis as any).fetch = vi.fn(async () => ({ ok: false, json: async () => ({}) }));
-
-		localStorage.clear();
-		store = new BoardStore();
-	});
-
-	afterEach(() => {
-		vi.restoreAllMocks();
-		localStorage.clear();
-	});
-
-	it('applies name patch without order', () => {
-		const boardId = store.getCurrentBoardId();
-		const board = (store as any).board;
-		const col = board.columns[0];
-
-		const ok = store.applyColumnOrderPatchFromNostr({
-			boardId,
-			columnOrder: [],
-			columnUpdates: [{ id: col.id, namePresent: true, colorPresent: false, name: 'Renamed' }],
-			eventTimeMs: 1000,
-		});
-
-		expect(ok).toBe(true);
-		expect(col.name).toBe('Renamed');
-	});
-
-	it('no-ops when patch has no effective changes but advances LWW timestamp', () => {
-		const boardId = store.getCurrentBoardId();
-		const board = (store as any).board;
-		const col = board.columns[0];
-
-		store.applyColumnOrderPatchFromNostr({
-			boardId,
-			columnOrder: [],
-			columnUpdates: [{ id: col.id, namePresent: true, colorPresent: false, name: 'Renamed' }],
-			eventTimeMs: 1000,
-		});
-
-		const ok2 = store.applyColumnOrderPatchFromNostr({
-			boardId,
-			columnOrder: [],
-			columnUpdates: [{ id: col.id, namePresent: true, colorPresent: false, name: 'Renamed' }],
-			eventTimeMs: 2000,
-		});
-
-		expect(ok2).toBe(false);
-		expect((store as any).lastColumnOrderPatchAtMs).toBe(2000);
-	});
-});
-
 describe('BoardStore column names (NIP-100: s carries the name)', () => {
 	let store: BoardStore;
 	let board: any;
@@ -102,13 +46,59 @@ describe('BoardStore column names (NIP-100: s carries the name)', () => {
 		store.upsertCardFromNostr({ id: 'late-card', heading: 'L', columnId: 'Later' } as any);
 		expect(board.findCardAndColumn('late-card')).toBeNull();
 
-		store.applyColumnOrderPatchFromNostr({
-			boardId: store.getCurrentBoardId(),
-			columnOrder: [],
-			columnUpdates: [{ id: 'col-later', namePresent: true, colorPresent: false, name: 'Later' }],
-			eventTimeMs: 1000,
-		});
+		(store as any).boardIds = [...(store as any).boardIds, board.id];
+		store.upsertBoardFromNostr({
+			id: board.id,
+			name: board.name,
+			author: board.author,
+			columns: [...board.columns.map((c: any) => ({ id: c.id, name: c.name })), { id: 'col-later', name: 'Later' }],
+			updatedAt: Date.now() + 60_000,
+		} as any);
 
 		expect(board.findCardAndColumn('late-card')?.column.id).toBe('col-later');
+	});
+});
+
+describe('BoardStore column edits are owner-only', () => {
+	let store: BoardStore;
+	let board: any;
+	let publishBoard: any;
+
+	beforeEach(() => {
+		(globalThis as any).fetch = vi.fn(async () => ({ ok: false, json: async () => ({}) }));
+		localStorage.clear();
+		store = new BoardStore();
+		vi.spyOn(store, 'getCurrentUserRole').mockReturnValue(BoardRole.EDITOR);
+		publishBoard = vi.spyOn(store as any, 'publishBoardAsync').mockResolvedValue(undefined);
+		board = (store as any).board;
+		board.id = 'shared-board'; // not the demo board, which allows everything
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+		localStorage.clear();
+	});
+
+	it('a maintainer cannot create, rename, delete or reorder columns, and nothing is published', () => {
+		const before = board.columns.map((c: any) => `${c.id}:${c.name}`);
+		const ids = board.columns.map((c: any) => c.id);
+		const publishCard = vi.spyOn((store as any).nostrIntegration, 'publishCard').mockResolvedValue(undefined);
+
+		expect(store.createColumn('New')).toBe('');
+		store.updateColumn(ids[0], { name: 'Renamed' });
+		store.deleteColumn(ids[0]);
+		store.reorderColumns([...ids].reverse());
+
+		expect(board.columns.map((c: any) => `${c.id}:${c.name}`)).toEqual(before);
+		expect(publishBoard).not.toHaveBeenCalled();
+		expect(publishCard).not.toHaveBeenCalled();
+	});
+
+	it('a maintainer cannot reorder columns by drag (syncBoardState)', () => {
+		const ui = (store as any).uiData.map((c: any) => ({ ...c })).reverse();
+		const before = board.columns.map((c: any) => c.id);
+
+		expect(store.syncBoardState(ui)).toBe(false);
+		expect(board.columns.map((c: any) => c.id)).toEqual(before);
 	});
 });

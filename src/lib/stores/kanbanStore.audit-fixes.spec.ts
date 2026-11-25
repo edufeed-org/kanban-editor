@@ -45,7 +45,7 @@ function makeBoard(id: string, author: string, maintainers: string[] = []) {
 
 describe('BoardStore audit fixes (2026-11)', () => {
 	let store: BoardStore;
-	let nostr: { publishBoard: any; publishCard: any; deleteBoard: any; publishColumnOrderPatch: any };
+	let nostr: { publishBoard: any; publishCard: any; deleteBoard: any; deleteCard: any };
 
 	function openBoard(board: Board) {
 		BoardStorage.saveBoard(board);
@@ -64,7 +64,7 @@ describe('BoardStore audit fixes (2026-11)', () => {
 			publishBoard: vi.fn(async () => 'event-id'),
 			publishCard: vi.fn(async () => {}),
 			deleteBoard: vi.fn(),
-			publishColumnOrderPatch: vi.fn(async () => {})
+			deleteCard: vi.fn(async () => {})
 		};
 		(store as any).nostrIntegration = nostr;
 	});
@@ -217,5 +217,32 @@ describe('BoardStore audit fixes (2026-11)', () => {
 		store.deleteComment(card.id, 'c-mine');
 		expect((nostr as any).deleteComment).toHaveBeenCalledTimes(1);
 		expect((nostr as any).deleteComment.mock.calls[0][0].eventId).toBe('ev-mine');
+	});
+
+	it('deleteCard publishes an archived tombstone with a fresh ts; kind 5 only for own cards', async () => {
+		const board = makeBoard('board-del-1', OWNER, [OTHER]);
+		board.columns[0].addCard({ id: 'mine', heading: 'Mine', author: OWNER, updatedAt: '2020-01-01T00:00:00.000Z' });
+		const foreign = board.columns[0].cards[0];
+		foreign.update({ author: OTHER, updatedAt: '2020-01-01T00:00:00.000Z' });
+		openBoard(board);
+		vi.spyOn(store as any, 'getCurrentUserPubkey').mockReturnValue(OWNER);
+		const seen: Array<{ present: boolean; updatedAt?: string }> = [];
+		nostr.publishCard.mockImplementation(async (b: Board, id: string) => {
+			seen.push({ present: !!b.findCardAndColumn(id), updatedAt: b.findCardAndColumn(id)?.card.updatedAt });
+		});
+
+		await store.deleteCard(foreign.id);
+
+		expect(nostr.publishCard).toHaveBeenCalledWith(board, foreign.id, { archived: true });
+		expect(seen[0].present).toBe(true);
+		expect(Date.parse(seen[0].updatedAt!)).toBeGreaterThan(Date.parse('2020-01-01T00:00:00.000Z'));
+		expect(nostr.deleteCard).not.toHaveBeenCalled();
+		expect(board.findCardAndColumn(foreign.id)).toBeNull();
+
+		await store.deleteCard('mine');
+
+		expect(nostr.publishCard).toHaveBeenLastCalledWith(board, 'mine', { archived: true });
+		expect(nostr.deleteCard).toHaveBeenCalledTimes(1);
+		expect(board.findCardAndColumn('mine')).toBeNull();
 	});
 });

@@ -139,11 +139,22 @@ export async function handleCardEvent(
 				}
 			}
 
+			// Archive tombstone: a newer archived version deletes the card; it never creates one
+			if (cardProps.archived) {
+				if (result) {
+					ctx.cardDeletionTimestamps.set(cardProps.id!, eventTimeMs);
+					boardStore.deleteCardFromNostr(cardProps.id!);
+				}
+				return;
+			}
+
 			// On a miss the raw `s` becomes the key: the store queues the card until that column arrives
 			cardProps.columnId = currentBoard.findColumnByStatus(cardProps.columnName)?.id ?? cardProps.columnName;
 			console.log(`✅ Card ${cardProps.id} ist für aktuelles Board - normale Verarbeitung`);
 			boardStore.upsertCardFromNostr(cardProps);
 		} else {
+			// shortcut: background boards ignore tombstones (card stays until that board reloads), add a background delete if this shows up
+			if (cardProps.archived) return;
 			// 🔒 Guard für Background-Board
 			const backgroundBoard = BoardStorage.loadBoard(targetBoardId);
 			if (backgroundBoard) {

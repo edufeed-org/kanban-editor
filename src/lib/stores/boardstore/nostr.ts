@@ -6,7 +6,6 @@ import {
     cardToNostrEvent,
     createCommentEvent,
     createDeletionEvent,
-    createColumnOrderPatchEvent,
     EVENT_KINDS
 } from '../../utils/nostrEvents.js';
 import { getTargetRelays } from '../../utils/relaySelection.js';
@@ -429,9 +428,9 @@ export class NostrIntegration {
 
         // Idempotency-Guard: subscribeToNostrUpdates() wird an mehreren Stellen aufgerufen
         // (z.B. initializeNostr + loadBoard + UI). Wenn Board+User gleich bleiben, dürfen
-        // wir NICHT jedes Mal dispose+resubscribe ausführen, sonst gibt es mehrfaches
-        // ColumnOrderPatch subscribe + unnötige Catch-up Replays.
-        // maintainers are part of the key: they scope the deletion filter and the card/patch authorization
+        // wir NICHT jedes Mal dispose+resubscribe ausführen, sonst gibt es mehrfache
+        // Subscriptions + unnötige Catch-up Replays.
+        // maintainers are part of the key: they scope the deletion filter and the card authorization
         const maintainersKey = [...(currentBoard.maintainers || [])].sort().join(',');
         const subscriptionKey = `${pubkey}|${currentBoard.id}|${currentBoard.author || ''}|${maintainersKey}`;
         if (this.boardSubscription && this.activeBoardSubscriptionKey === subscriptionKey) {
@@ -469,7 +468,7 @@ export class NostrIntegration {
      * s-Tag: Column-Name (NIP-100 v2)
      * - rank: Position in der Spalte
      */
-    public async publishCard(board: Board, cardId: string): Promise<void> {
+    public async publishCard(board: Board, cardId: string, opts?: { archived?: boolean }): Promise<void> {
         if (!this.ready) return;
 
         try {
@@ -487,7 +486,7 @@ export class NostrIntegration {
             // ⚠️ FIX: boardRef muss Kind 30301 sein (nicht 30302!)
             const boardRef = `30301:${board.author || 'unknown'}:${board.id}`;
 
-            const event = cardToNostrEvent(card, column.name, rank, boardRef);
+            const event = cardToNostrEvent(card, column.name, rank, boardRef, opts);
             
             // ⚡ WICHTIG: Card erbt publishState vom Board!
             // Wenn Board öffentlich ist, soll Card auch auf öffentlichen Relays landen.
@@ -601,82 +600,6 @@ export class NostrIntegration {
         }
 
         return successCount;
-    }
-
-    /**
-     * Publiziert eine Column-Order Änderung als Patch-Event.
-     *
-     * Motivation:
-     * - Editors dürfen kein 30301 publizieren (würde Board-Adresse forken).
-     * - Trotzdem soll Column-Reihenfolge kollaborativ synchronisiert werden.
-     */
-    public async publishColumnPatch(
-        board: Board,
-        args: {
-            columnOrder?: string[];
-            columns?: Array<{ id: string; name?: string; color?: string }>;
-            deletedColumnIds?: string[];
-            deletedCardIds?: string[];
-        }
-    ): Promise<void> {
-        if (!this.ready) return;
-
-        const hasOrder = Array.isArray(args.columnOrder) && args.columnOrder.length > 0;
-        const hasColumns = Array.isArray(args.columns) && args.columns.length > 0;
-        const hasDeletes = Array.isArray(args.deletedColumnIds) && args.deletedColumnIds.length > 0;
-        const hasCardDeletes = Array.isArray(args.deletedCardIds) && args.deletedCardIds.length > 0;
-        if (!hasOrder && !hasColumns && !hasDeletes && !hasCardDeletes) return;
-
-        try {
-            if (!board.author) {
-                console.warn('[NostrIntegration] ⚠️ Cannot publish column patch: board.author missing');
-                return;
-            }
-
-            const event = createColumnOrderPatchEvent(
-                {
-                    boardId: board.id,
-                    boardAuthor: board.author,
-                    columnOrder: args.columnOrder,
-                    columns: args.columns,
-                    deletedColumnIds: args.deletedColumnIds,
-                    deletedCardIds: args.deletedCardIds,
-                    updatedAtMs: Date.now(),
-                }
-            );
-
-            console.log('[NostrIntegration] 🧩 publishColumnPatch', {
-                kind: event.kind,
-                boardId: board.id,
-                boardAuthor: board.author,
-                orderLen: Array.isArray(args.columnOrder) ? args.columnOrder.length : 0,
-                colsLen: Array.isArray(args.columns) ? args.columns.length : 0,
-                delLen: Array.isArray(args.deletedColumnIds) ? args.deletedColumnIds.length : 0,
-                delCardLen: Array.isArray(args.deletedCardIds) ? args.deletedCardIds.length : 0,
-            });
-
-            const publishState = board.publishState || 'private';
-            const normalizedState = publishState as
-                | 'published'
-                | 'private';
-
-            const targetRelays = getTargetRelays({
-                publishState: normalizedState,
-                privatePublishingMode: settingsStore.settings.privatePublishingMode,
-                relaysPublic: settingsStore.settings.relaysPublic,
-                relaysPrivate: settingsStore.settings.relaysPrivate,
-            });
-
-            const syncManager = getSyncManager();
-
-            await syncManager.publishOrQueue(event, 'board', 'normal', normalizedState, targetRelays);
-        } catch (error) {
-            console.error('❌ Error publishing column patch:', error);
-        }
-    }
-
-    public async publishColumnOrderPatch(board: Board, columnOrder: string[]): Promise<void> {
-        return this.publishColumnPatch(board, { columnOrder });
     }
 
     /**
