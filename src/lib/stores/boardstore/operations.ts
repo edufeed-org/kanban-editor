@@ -89,13 +89,15 @@ export class BoardOperations {
         result.column.deleteCard(cardId);
         console.log(`✅ Karte gelöscht: ${cardId}`);
         
-        // 2. Auf Nostr löschen (NIP-09 Deletion Event)
+        // 2. Eigene Kommentare per kind 5 löschen. Die Karte selbst löscht der Tombstone (kein kind 5:
+        //    das würde den eigenen Tombstone am selben Address wieder entfernen).
         if (nostrIntegration && result.card) {
             try {
-                await nostrIntegration.deleteCard(result.card);
-                console.log(`🛰️ Card deletion event published to Nostr`);
+                for (const comment of result.card.comments) {
+                    await nostrIntegration.deleteComment(comment, result.card);
+                }
             } catch (error) {
-                console.error('❌ Fehler beim Publizieren des Card-Deletion-Events:', error);
+                console.error('❌ Fehler beim Löschen der Kommentare auf Nostr:', error);
             }
         }
         

@@ -45,7 +45,7 @@ function makeBoard(id: string, author: string, maintainers: string[] = []) {
 
 describe('BoardStore audit fixes (2026-11)', () => {
 	let store: BoardStore;
-	let nostr: { publishBoard: any; publishCard: any; deleteBoard: any; deleteCard: any };
+	let nostr: { publishBoard: any; publishCard: any; deleteBoard: any; deleteComment: any };
 
 	function openBoard(board: Board) {
 		BoardStorage.saveBoard(board);
@@ -64,7 +64,7 @@ describe('BoardStore audit fixes (2026-11)', () => {
 			publishBoard: vi.fn(async () => 'event-id'),
 			publishCard: vi.fn(async () => {}),
 			deleteBoard: vi.fn(),
-			deleteCard: vi.fn(async () => {})
+			deleteComment: vi.fn(async () => {})
 		};
 		(store as any).nostrIntegration = nostr;
 	});
@@ -219,7 +219,7 @@ describe('BoardStore audit fixes (2026-11)', () => {
 		expect((nostr as any).deleteComment.mock.calls[0][0].eventId).toBe('ev-mine');
 	});
 
-	it('deleteCard publishes an archived tombstone with a fresh ts; kind 5 only for own cards', async () => {
+	it('deleteCard publishes an archived tombstone with a fresh ts; never a kind 5 for the card', async () => {
 		const board = makeBoard('board-del-1', OWNER, [OTHER]);
 		board.columns[0].addCard({ id: 'mine', heading: 'Mine', author: OWNER, updatedAt: '2020-01-01T00:00:00.000Z' });
 		const foreign = board.columns[0].cards[0];
@@ -236,13 +236,18 @@ describe('BoardStore audit fixes (2026-11)', () => {
 		expect(nostr.publishCard).toHaveBeenCalledWith(board, foreign.id, { archived: true });
 		expect(seen[0].present).toBe(true);
 		expect(Date.parse(seen[0].updatedAt!)).toBeGreaterThan(Date.parse('2020-01-01T00:00:00.000Z'));
-		expect(nostr.deleteCard).not.toHaveBeenCalled();
+		expect(nostr.deleteComment).not.toHaveBeenCalled();
 		expect(board.findCardAndColumn(foreign.id)).toBeNull();
 
-		await store.deleteCard('mine');
+		board.columns[0].addCard({ id: 'own', heading: 'Own', author: OWNER });
+		board.findCardAndColumn('own')!.card.addComment('hi', OWNER);
+		board.findCardAndColumn('own')!.card.comments[0].eventId = 'ev-c';
+		await store.deleteCard('own');
 
-		expect(nostr.publishCard).toHaveBeenLastCalledWith(board, 'mine', { archived: true });
-		expect(nostr.deleteCard).toHaveBeenCalledTimes(1);
-		expect(board.findCardAndColumn('mine')).toBeNull();
+		expect(nostr.publishCard).toHaveBeenLastCalledWith(board, 'own', { archived: true });
+		// only the tombstone is published for the card (no kind 5); own comments are still deleted
+		expect(nostr.publishCard).toHaveBeenCalledTimes(2);
+		expect(nostr.deleteComment).toHaveBeenCalledTimes(1);
+		expect(board.findCardAndColumn('own')).toBeNull();
 	});
 });

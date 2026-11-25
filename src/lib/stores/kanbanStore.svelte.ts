@@ -1641,7 +1641,7 @@ export class BoardStore {
         const result = this.board.findCardAndColumn(cardId);
         if (!result) return;
         const { card } = result;
-        // kind 5 only removes the signer's own version, so only send it for our own card
+        // own comments are deleted via kind 5 (comment events are the signer's own); the card itself never gets a kind 5
         const isMine = !!card.author && card.author === this.getCurrentUserPubkey();
 
         // Tombstone: republish as ["archived","1"] with a fresh ts so it wins LWW for every author's version.
@@ -1649,7 +1649,7 @@ export class BoardStore {
         card.update({});
         const tombstone = this.nostrIntegration.publishCard(this.board, cardId, { archived: true });
 
-        // Lösche Card lokal UND (eigene Karte) per NIP-09 auf Nostr
+        // Lösche Card lokal; eigene Kommentare auf Nostr
         const success = await BoardOperations.deleteCard(
             this.board,
             cardId,

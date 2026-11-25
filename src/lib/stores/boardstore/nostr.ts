@@ -24,7 +24,6 @@ import {
 import {
     publishBoard as publishBoardImpl,
     deleteBoard as deleteBoardImpl,
-    deleteCard as deleteCardImpl,
     publishSnapshot as publishSnapshotImpl
 } from './nostr/publish.js';
 import { subscribeToUpdates as subscribeToUpdatesImpl } from './nostr/subscriptions.js';
@@ -811,18 +810,6 @@ export class NostrIntegration {
             return;
         }
         return deleteBoardImpl(board);
-    }
-
-    /**
-     * Löscht eine Card auf Nostr durch Senden eines NIP-09 Deletion Events
-     * @param card - Card die gelöscht werden soll
-     */
-    public async deleteCard(card: Card): Promise<void> {
-        if (!this.ready) {
-            console.warn('[NostrIntegration] deleteCard: Nostr nicht initialisiert');
-            return;
-        }
-        return deleteCardImpl(card);
     }
 
     // ============================================================================
