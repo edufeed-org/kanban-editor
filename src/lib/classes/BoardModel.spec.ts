@@ -12,6 +12,11 @@ describe('Board.resolveColumn', () => {
     expect(at('Nope', 'Nope')).toBe('c-a');
     expect(at(undefined)).toBe('c-a');
   });
+  it("a miss keeps an existing card's column", () => {
+    const k = new Board({ name: 'K', columns: [{ id: 'c-a', name: 'A' }, { id: 'c-b', name: 'B', cards: [{ id: 'k1', heading: 'K' }] }] });
+    expect(k.resolveColumn({ id: 'k1', columnName: 'Unknown' }).id).toBe('c-b');
+    expect(k.resolveColumn({ id: 'new', columnName: 'Unknown' }).id).toBe('c-a');
+  });
   it('throws on a board without columns', () => {
     expect(() => new Board({ name: 'E', columns: [] }).resolveColumn({ columnName: 'x' })).toThrow();
   });

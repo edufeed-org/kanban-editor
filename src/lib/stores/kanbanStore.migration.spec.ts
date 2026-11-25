@@ -229,6 +229,21 @@ describe('BoardStore owner migration to NIP-100 v2', () => {
 		});
 	});
 
+	it('a loaded card whose column cannot be resolved keeps its local column', async () => {
+		const colB = (store as any).board.addColumn({ id: 'col-b', name: 'B' });
+		const local = colB.addCard({ id: 'c1', heading: 'old' });
+		local.updatedAt = new Date((now - 60) * 1000).toISOString();
+		BoardStorage.saveBoard((store as any).board);
+		const remote = v2Card('v1', 'c1', now - 30);
+		mockRelay([{ ...remote, tags: remote.tags.map((t) => (t[0] === 's' ? ['s', 'Unknown'] : t[0] === 'title' ? ['title', 'new'] : t)) }]);
+
+		await settle(() => store.loadBoard(BOARD, { skipLastAccessed: true }));
+
+		const found = (store as any).board.findCardAndColumn('c1');
+		expect(found.column.id).toBe('col-b');
+		expect(found.card.heading).toBe('new');
+	});
+
 	it('owner: legacy board with v2 cards republishes only the board event', async () => {
 		mockRelay([legacyBoardEvent, v2Card('v1', 'c1', now - 90)]);
 

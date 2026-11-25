@@ -493,11 +493,15 @@ export class Board {
         return shared ? column.id : column.name;
     }
 
-    /** Load paths: `s`, then the legacy `col_label`, else the first column. */
-    resolveColumn(card: { columnName?: string; legacyColumnName?: string }): Column {
+    /**
+     * Load paths: `s`, then the legacy `col_label`; on a miss an existing card keeps its column
+     * (e.g. a move under a name the owner just renamed), only a new card goes to the first column.
+     */
+    resolveColumn(card: { id?: string; columnName?: string; legacyColumnName?: string }): Column {
         if (this.columns.length === 0) throw new Error(`Board ${this.id} has no columns`);
         return this.findColumnByStatus(card.columnName)
             ?? this.findColumnByStatus(card.legacyColumnName)
+            ?? (card.id ? this.findCardAndColumn(card.id)?.column : undefined)
             ?? this.columns[0];
     }
 
