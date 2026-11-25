@@ -309,7 +309,7 @@ export class NostrIntegration {
      */
     public async loadCardsForBoard(
         board: Board,
-        onCardLoaded: (cardProps: any) => void
+        onCardLoaded: (cardProps: any) => boolean
     ): Promise<{ legacy: boolean }> {
         if (!this.ready) {
             console.log('[NostrIntegration] ℹ️ Nostr not initialized, skip loadCardsForBoard');
@@ -363,9 +363,10 @@ export class NostrIntegration {
                 (e) => !(board.author && e.pubkey && !board.isMaintainer(e.pubkey))
             );
 
-            // Only winning versions of shown cards count: a stale legacy version that lost the fold,
-            // or a hidden tombstone/tracker (never republished), must not re-trigger migration.
+            // Only winners the store accepted count: a stale legacy version that lost the fold, a hidden
+            // archive/tracker or a card the store rejects is never republished and would re-trigger migration.
             let legacy = false;
+            const legacyCards = new Set<object>();
 
             const processedCards = foldCardEvents(authorized).map((cardEvent) => {
                 try {
@@ -378,7 +379,7 @@ export class NostrIntegration {
                     // The newest version may be an archive tombstone or a tracker card: not shown
                     if (cardProps.archived || cardProps.isTracker) return null;
 
-                    legacy ||= isLegacyCardEvent(cardEvent);
+                    if (isLegacyCardEvent(cardEvent)) legacyCards.add(cardProps);
                     return cardProps;
                 } catch (err) {
                     console.error('[NostrIntegration] ❌ Failed to deserialize card event:', err);
@@ -399,7 +400,7 @@ export class NostrIntegration {
             
             let loadedCount = 0;
             for (const cardProps of validCards) {
-                onCardLoaded(cardProps);
+                if (onCardLoaded(cardProps) && legacyCards.has(cardProps)) legacy = true;
                 loadedCount++;
             }
 

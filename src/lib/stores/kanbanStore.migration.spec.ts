@@ -7,6 +7,8 @@ import { BoardStorage } from './boardstore/storage';
 import { NostrIntegration } from './boardstore/nostr';
 import { authStore } from './authStore.svelte';
 import { Board } from '$lib/classes/BoardModel';
+import { settingsStore } from './settingsStore.svelte';
+import { tombstoneCard } from './boardstore/deletedCards';
 
 const sm = vi.hoisted(() => ({ published: [] as any[], signer: '' }));
 
@@ -74,6 +76,18 @@ const legacyCards = [
 	legacyCard('l3', 'c2', M1, now - 80)
 ];
 
+// v2 shapes: empty content, no self p tag, no col_label
+const v2BoardEvent: NostrEvent = {
+	...legacyBoardEvent,
+	id: 'v2-board',
+	content: '',
+	tags: legacyBoardEvent.tags.filter((t) => !(t[0] === 'p' && t[1] === OWNER))
+};
+const v2Card = (id: string, d: string, created_at: number): NostrEvent => {
+	const e = legacyCard(id, d, OWNER, created_at);
+	return { ...e, content: '', tags: e.tags.filter((t) => t[0] !== 'col_label') };
+};
+
 function mockRelay(events: NostrEvent[]) {
 	vi.mocked(query).mockImplementation(async (f: any) => events.filter((e) => f.kinds?.includes(e.kind)));
 }
@@ -81,6 +95,7 @@ function mockRelay(events: NostrEvent[]) {
 describe('BoardStore owner migration to NIP-100 v2', () => {
 	let store: BoardStore;
 	let nostr: NostrIntegration;
+	const relaysPrivate = settingsStore.settings.relaysPrivate;
 
 	function loginAs(pubkey: string) {
 		sm.signer = pubkey;
@@ -113,6 +128,8 @@ describe('BoardStore owner migration to NIP-100 v2', () => {
 		vi.stubGlobal('window', { localStorage: storage });
 		vi.stubGlobal('localStorage', storage);
 		sm.published = [];
+		// the board is private: migration needs a private relay to publish to
+		settingsStore.settings.relaysPrivate = ['wss://private.test'];
 		loginAs(OWNER);
 		store = new BoardStore();
 		nostr = new NostrIntegration();
@@ -124,6 +141,7 @@ describe('BoardStore owner migration to NIP-100 v2', () => {
 	});
 
 	afterEach(() => {
+		settingsStore.settings.relaysPrivate = relaysPrivate;
 		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
 	});
@@ -188,5 +206,48 @@ describe('BoardStore owner migration to NIP-100 v2', () => {
 
 		expect(board).not.toHaveBeenCalled();
 		expect(batch).not.toHaveBeenCalled();
+	});
+
+	it('a legacy winner that is tombstoned locally does not trigger migration', async () => {
+		tombstoneCard(BOARD, 'c3');
+		mockRelay([v2BoardEvent, v2Card('v1', 'c1', now - 90), legacyCard('l9', 'c3', OWNER, now - 50)]);
+
+		const first = await settle(() => store.loadBoardsFromNostr());
+		const c1 = (store as any).board.columns[0].cards.find((c: any) => c.id === 'c1');
+		expect(c1).toBeDefined();
+		const before = c1.updatedAt;
+
+		const second = await settle(() => store.loadBoard(BOARD, { skipLastAccessed: true }));
+
+		expect((store as any).board.columns[0].cards.map((c: any) => c.id)).toEqual(['c1']);
+		for (const s of [first, second]) {
+			expect(s.board).not.toHaveBeenCalled();
+			expect(s.batch).not.toHaveBeenCalled();
+		}
+		expect((store as any).board.columns[0].cards[0].updatedAt).toBe(before);
+		expect(sm.published).toEqual([]);
+	});
+
+	it('a legacy board with no target relays: no publish, card updatedAt unchanged', async () => {
+		const mode = settingsStore.settings.privatePublishingMode;
+		settingsStore.settings.privatePublishingMode = 'local-only';
+		try {
+			mockRelay([v2Card('v1', 'c1', now - 90)]);
+			await settle(() => store.loadBoard(BOARD, { skipLastAccessed: true }));
+			const before = (store as any).board.columns[0].cards[0].updatedAt;
+
+			mockRelay([legacyBoardEvent, ...legacyCards]);
+			const { board, batch } = await settle(() => store.loadBoardsFromNostr());
+
+			expect(board).not.toHaveBeenCalled();
+			expect(batch).not.toHaveBeenCalled();
+			expect(sm.published).toEqual([]);
+			const c1 = (store as any).board.columns[0].cards.find((c: any) => c.id === 'c1');
+			expect(c1.updatedAt).not.toBe(undefined);
+			// c1's legacy version (now - 90) equals the loaded v2 one, so only a migration bump would change it
+			expect(c1.updatedAt).toBe(before);
+		} finally {
+			settingsStore.settings.privatePublishingMode = mode;
+		}
 	});
 });

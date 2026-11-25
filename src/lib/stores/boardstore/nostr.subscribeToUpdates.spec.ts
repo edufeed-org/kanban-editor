@@ -195,7 +195,7 @@ describe('NostrIntegration.loadCardsForBoard()', () => {
 		vi.spyOn(pool, 'request').mockReturnValue(from([mine, foreign]) as any);
 
 		const loaded: any[] = [];
-		await n.loadCardsForBoard(board, (c) => loaded.push(c));
+		await n.loadCardsForBoard(board, (c) => (loaded.push(c), true));
 
 		expect(loaded.map((c) => c.id)).toEqual(['card-mine']);
 	});

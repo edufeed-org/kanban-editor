@@ -24,6 +24,7 @@ import { showEditorPermissionToast } from '$lib/utils/permissionToast.js';
 import { toast } from 'svelte-sonner';
 import { clearAllBoardTombstones, clearBoardTombstone, isBoardTombstoned } from './boardstore/deletedBoards.js';
 import { tombstoneCard } from './boardstore/deletedCards.js';
+import { getTargetRelays } from '../utils/relaySelection.js';
 
 export type { CardItem, UIColumn };
 
@@ -955,22 +956,24 @@ export class BoardStore {
 
         const cardLoad = await this.nostrIntegration.loadCardsForBoard(board, (cardProps: any) => {
             // Tracker cards (any `k` tag) are skipped until the tracker spec ships
-            if (cardProps.isTracker) return;
+            if (cardProps.isTracker) return false;
 
             try {
                 // ⚠️ Wichtig: Card-Loads können asynchron eintreffen.
                 // Wenn der User inzwischen das Board gewechselt hat, dürfen wir NICHT in this.board schreiben.
                 if (this.board.id !== targetBoardId) {
                     this.upsertCardToBackgroundBoard(targetBoardId, cardProps);
-                    return;
+                    return false;
                 }
 
                 cardProps.columnId = this.board.resolveColumn(cardProps.columnName).id;
 
                 // Card via Secondary Action upserten (inkl. Preserve-Comments + Rank + LWW in BoardOperations)
-                BoardOperations.upsertCardFromNostr(this.board, cardProps);
+                // true = the card is on this.board (rejected e.g. when tombstoned locally)
+                return BoardOperations.upsertCardFromNostr(this.board, cardProps);
             } catch (error) {
                 console.error(`❌ Error loading card from Nostr:`, error);
+                return false;
             }
         });
 
@@ -994,8 +997,8 @@ export class BoardStore {
             this.triggerUpdate({ publish: false });
             console.log('✅ Alle Cards vom Relay geladen und synchronisiert');
             // The board flag is consumed here, so only the load that fetched the board event sees it
-            const legacyBoard = this.nostrIntegration.legacyBoardIds?.delete(targetBoardId) ?? false;
-            if (legacyBoard || cardLoad?.legacy) this.migrateLegacyBoard();
+            const legacyBoard = this.nostrIntegration.legacyBoardIds.delete(targetBoardId);
+            if (legacyBoard || cardLoad.legacy) this.migrateLegacyBoard();
         } else {
             console.log('ℹ️ Cards geladen, aber Board wurde gewechselt - kein UI-Update für altes Board');
         }
@@ -1009,9 +1012,14 @@ export class BoardStore {
         const me = authStore.getPubkey();
         if (!me || this.board.author !== me) return;
         if (!PermissionChecks.canPublishBoard(this.getCurrentUserRole(), this.board.id)) return;
+        // Local-only (no target relays): publishing is a no-op, so a bump would only churn edit times on every load
+        const { privatePublishingMode, relaysPublic, relaysPrivate } = settingsStore.settings;
+        const publishState = this.board.publishState || 'private';
+        if (getTargetRelays({ publishState, privatePublishingMode, relaysPublic, relaysPrivate }).length === 0) return;
 
         const cards = this.board.columns.flatMap(c => c.cards);
-        // Fresh ts: the v2 version must win the fold against every legacy version, incl. a maintainer's
+        // Fresh ts: the v2 version must win the fold against every legacy version, incl. a maintainer's.
+        // Known limit: a maintainer's legacy ts ahead of the owner's clock keeps winning until the clock passes it.
         for (const card of cards) card.update({});
         this.triggerUpdate({ publish: false });
 
