@@ -14,3 +14,16 @@ describe('Board.resolveColumn', () => {
     expect(() => new Board({ name: 'E', columns: [] }).resolveColumn('x')).toThrow();
   });
 });
+
+describe('Board.findColumnByStatus', () => {
+  const b = new Board({ name: 'B', columns: [{ id: 'c-a', name: 'To Do' }, { id: 'c-b', name: 'In Progress' }] });
+  it('matches by name, case-insensitive name and id', () => {
+    expect(b.findColumnByStatus('In Progress')?.id).toBe('c-b');
+    expect(b.findColumnByStatus('in progress')?.id).toBe('c-b');
+    expect(b.findColumnByStatus('c-b')?.id).toBe('c-b');
+  });
+  it('is undefined for unknown and undefined', () => {
+    expect(b.findColumnByStatus('Nope')).toBeUndefined();
+    expect(b.findColumnByStatus(undefined)).toBeUndefined();
+  });
+});

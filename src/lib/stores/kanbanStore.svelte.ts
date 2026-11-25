@@ -2116,15 +2116,17 @@ export class BoardStore {
     }
 
     private flushPendingCardsForColumn(columnId: string): boolean {
-        const pending = this.pendingCardEventsByColumn.get(columnId);
-        if (!pending || pending.length === 0) return false;
-
-        for (const cardProps of pending) {
-            BoardOperations.upsertCardFromNostr(this.board, cardProps);
+        // Queue keys are raw `s` values (column name, or legacy id)
+        let didFlush = false;
+        for (const [key, pending] of this.pendingCardEventsByColumn) {
+            if (this.board.findColumnByStatus(key)?.id !== columnId) continue;
+            for (const cardProps of pending) {
+                BoardOperations.upsertCardFromNostr(this.board, { ...cardProps, columnId });
+            }
+            this.pendingCardEventsByColumn.delete(key);
+            didFlush = didFlush || pending.length > 0;
         }
-
-        this.pendingCardEventsByColumn.delete(columnId);
-        return true;
+        return didFlush;
     }
 
     private flushAllPendingCardsForExistingColumns(): boolean {

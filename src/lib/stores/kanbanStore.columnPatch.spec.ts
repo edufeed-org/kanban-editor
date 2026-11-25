@@ -97,4 +97,18 @@ describe('BoardStore column names (NIP-100: s carries the name)', () => {
 
 		expect(batch).toHaveBeenCalledWith(col.cards.map((c: any) => c.id));
 	});
+
+	it('queues a live card with an unknown column and places it once the column arrives', () => {
+		store.upsertCardFromNostr({ id: 'late-card', heading: 'L', columnId: 'Later' } as any);
+		expect(board.findCardAndColumn('late-card')).toBeNull();
+
+		store.applyColumnOrderPatchFromNostr({
+			boardId: store.getCurrentBoardId(),
+			columnOrder: [],
+			columnUpdates: [{ id: 'col-later', namePresent: true, colorPresent: false, name: 'Later' }],
+			eventTimeMs: 1000,
+		});
+
+		expect(board.findCardAndColumn('late-card')?.column.id).toBe('col-later');
+	});
 });

@@ -477,14 +477,19 @@ export class Board {
         return this.columns.find(column => column.id === columnId);
     }
 
-    /** Column for a card's `s` tag: exact name, case-insensitive name, legacy column id, else first column. */
-    resolveColumn(s: string | undefined): Column {
-        if (this.columns.length === 0) throw new Error(`Board ${this.id} has no columns`);
-        const key = (s ?? '').toLowerCase();
+    /** Column for a card's `s` tag: exact name, case-insensitive name, legacy column id; undefined on a miss. */
+    findColumnByStatus(s: string | undefined): Column | undefined {
+        if (s === undefined) return undefined;
+        const key = s.toLowerCase();
         return this.columns.find(c => c.name === s)
             ?? this.columns.find(c => c.name.toLowerCase() === key)
-            ?? this.columns.find(c => c.id === s)
-            ?? this.columns[0];
+            ?? this.columns.find(c => c.id === s);
+    }
+
+    /** Like findColumnByStatus, but falls back to the first column (load paths). */
+    resolveColumn(s: string | undefined): Column {
+        if (this.columns.length === 0) throw new Error(`Board ${this.id} has no columns`);
+        return this.findColumnByStatus(s) ?? this.columns[0];
     }
 
     findCardAndColumn(cardId: string): { card: Card; column: Column } | null {

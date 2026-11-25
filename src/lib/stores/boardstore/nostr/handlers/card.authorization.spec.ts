@@ -49,7 +49,7 @@ function createBoard(overrides?: {
 			if (!pubkey) return false;
 			return pubkey === author || maintainers.includes(pubkey);
 		},
-		resolveColumn: () => ({ id: 'col-1' }),
+		findColumnByStatus: () => ({ id: 'col-1' }),
 		findCardAndColumn: vi.fn(() => {
 			if (overrides?.cardUpdatedAt) {
 				return {
@@ -314,5 +314,15 @@ describe('handleCardEvent Authorization Guard', () => {
 		await handleCardEvent(ctx as any, event as any, board as any, boardStore);
 
 		expect(boardStore.upsertCardFromNostr).not.toHaveBeenCalled();
+	});
+
+	it('hands a card with an unknown column to the store under its raw s (pending queue)', async () => {
+		const board = new Board({ id: 'board-1', name: 'B', author: OWNER_PUBKEY, columns: [{ id: 'c-a', name: 'To Do' }] });
+		const event = { id: 'ev-miss', kind: 30302, pubkey: OWNER_PUBKEY, created_at: Math.floor(Date.now() / 1000), content: '',
+			tags: [['d', 'card-8'], ['a', `30301:${OWNER_PUBKEY}:board-1`], ['title', 'K'], ['s', 'Later']] };
+
+		await handleCardEvent(ctx as any, event as any, board, boardStore);
+
+		expect(boardStore.upsertCardFromNostr).toHaveBeenCalledWith(expect.objectContaining({ id: 'card-8', columnId: 'Later' }));
 	});
 });
