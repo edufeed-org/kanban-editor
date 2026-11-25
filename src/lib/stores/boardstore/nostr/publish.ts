@@ -284,16 +284,9 @@ export async function deleteBoard(board: Board): Promise<void> {
 
 		const allCards = board.getAllCards();
 		for (const card of allCards) {
-			// NIP-09: Nur der ursprüngliche Autor kann sein Replaceable-Event löschen.
-			// Cards anderer Autoren zu löschen erzeugt nur Auth-Mismatch-Warnungen und wird am Relay abgelehnt.
-			if (card.author && currentPubkey && card.author !== currentPubkey) {
-				console.log(
-					`  ⏭️ Skip remote delete for card "${card.heading}" (author mismatch: ${card.author.slice(0, 16)}...)`
-				);
-				continue;
-			}
-
-			await deleteCard(card);
+			// NIP-09 only removes the signer's own version: address the deleter's copy (`card.author` is the
+			// original author, while the owner holds a version of every card after migration/edits)
+			await deleteCard(card, currentPubkey ?? card.author);
 			console.log(`  ✓ Deleted card: ${card.heading}`);
 		}
 
@@ -352,12 +345,12 @@ export async function deleteBoard(board: Board): Promise<void> {
  * Löscht eine Card auf Nostr durch Senden eines NIP-09 Deletion Events
  * @param card - Card die gelöscht werden soll
  */
-export async function deleteCard(card: Card): Promise<void> {
+export async function deleteCard(card: Card, versionPubkey = card.author): Promise<void> {
 	try {
 		const currentPubkey = authStore.getPubkey();
-		if (card.author && currentPubkey && card.author !== currentPubkey) {
+		if (versionPubkey && currentPubkey && versionPubkey !== currentPubkey) {
 			console.warn(
-				`[NostrIntegration] ⏭️ Skip remote card deletion: author mismatch (card.author=${card.author.slice(0, 16)}..., me=${currentPubkey.slice(0, 16)}...)`
+				`[NostrIntegration] ⏭️ Skip remote card deletion: author mismatch (version=${versionPubkey.slice(0, 16)}..., me=${currentPubkey.slice(0, 16)}...)`
 			);
 			return;
 		}
@@ -378,7 +371,7 @@ export async function deleteCard(card: Card): Promise<void> {
 
 		// 1. Bestimme die Event-ID des Card-Events
 		// Format für addressable events: "30302:<author-pubkey>:<d-tag>"
-		const cardEventIdentifier = `30302:${card.author || 'unknown'}:${card.id}`;
+		const cardEventIdentifier = `30302:${versionPubkey || 'unknown'}:${card.id}`;
 
 		console.log(`[NostrIntegration] 🗑️ Deleting card on Nostr: ${card.heading} (${cardEventIdentifier})`);
 
@@ -386,7 +379,7 @@ export async function deleteCard(card: Card): Promise<void> {
 		let actualEventId: string | undefined = undefined;
 		try {
 			const [existingEvent] = (
-				await query({ kinds: [30302], authors: [card.author || ''], '#d': [card.id] })
+				await query({ kinds: [30302], authors: [versionPubkey || ''], '#d': [card.id] })
 			).sort((a, b) => b.created_at - a.created_at);
 
 			if (existingEvent?.id) {
