@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { BoardStore } from './kanbanStore.svelte';
 import { BoardRole } from '../types/sharing.js';
+import { Column } from '$lib/classes/BoardModel';
 
 const sm = vi.hoisted(() => ({ published: [] as any[] }));
 vi.mock('./syncManager.svelte', async (orig) => ({
@@ -141,5 +142,73 @@ describe('BoardStore column edits are owner-only', () => {
 		expect(board.columns.map((c: any) => c.id)).toEqual(orderBefore);
 		expect(publishCard).toHaveBeenCalledWith(board, card.id);
 		expect(publishBoard).not.toHaveBeenCalled();
+	});
+});
+
+describe('BoardStore duplicate column names (pre-v2 boards)', () => {
+	let store: BoardStore;
+	let board: any;
+
+	function setColumns(names: string[]) {
+		board.columns = names.map((name, i) => new Column({ id: `col-${i}`, name, cards: [] }));
+		(store as any)._columnOrder = board.columns.map((c: any) => c.id);
+	}
+
+	beforeEach(() => {
+		(globalThis as any).fetch = vi.fn(async () => ({ ok: false, json: async () => ({}) }));
+		localStorage.clear();
+		store = new BoardStore();
+		board = (store as any).board;
+		board.id = 'dup-board';
+		(store as any).nostrIntegration.ready = true;
+		sm.published = [];
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+		localStorage.clear();
+	});
+
+	it('owner publish makes names unique first and republishes the renamed column cards', async () => {
+		vi.spyOn(store, 'getCurrentUserRole').mockReturnValue(BoardRole.OWNER);
+		const publishBoard = vi.spyOn((store as any).nostrIntegration, 'publishBoard').mockResolvedValue(null);
+		setColumns(['A', 'A', 'a ']);
+		const old = '2025-01-01T00:00:00.000Z';
+		const moved = board.columns[1].addCard({ heading: 'in second A', updatedAt: old });
+		board.columns[0].addCard({ heading: 'in first A', updatedAt: old });
+		const batch = vi.spyOn(store, 'publishCardsBatch');
+
+		await (store as any).publishBoardAsync();
+		await Promise.all(batch.mock.results.map((r) => r.value));
+
+		expect(board.columns.map((c: any) => c.name)).toEqual(['A', 'A 2', 'a 3']);
+		expect(publishBoard).toHaveBeenCalledTimes(1);
+		const cards = sm.published.filter((e) => e.kind === 30302);
+		expect(cards.map((e) => tag(e, 'd'))).toEqual([moved.id]);
+		expect(tag(cards[0], 's')).toBe('A 2');
+		expect(Number(tag(cards[0], 'ts'))).toBeGreaterThan(new Date(old).getTime());
+	});
+
+	it('a maintainer on a board with duplicate names writes the column id to s', async () => {
+		vi.spyOn(store, 'getCurrentUserRole').mockReturnValue(BoardRole.EDITOR);
+		setColumns(['A', 'A', 'B']);
+		const inSecond = board.columns[1].addCard({ heading: 'x' });
+		const inB = board.columns[2].addCard({ heading: 'y' });
+
+		await (store as any).nostrIntegration.publishCard(board, inSecond.id);
+		await (store as any).nostrIntegration.publishCard(board, inB.id);
+
+		expect(sm.published.map((e) => tag(e, 's'))).toEqual(['col-1', 'B']);
+	});
+
+	it('create and rename store trimmed names', () => {
+		vi.spyOn(store, 'getCurrentUserRole').mockReturnValue(BoardRole.OWNER);
+		vi.spyOn(store as any, 'publishBoardAsync').mockResolvedValue(undefined);
+		setColumns(['A']);
+
+		const id = store.createColumn('  New  ', undefined, { publish: false });
+		expect(board.findColumn(id).name).toBe('New');
+		store.updateColumn(id, { name: ' Renamed ' });
+		expect(board.findColumn(id).name).toBe('Renamed');
 	});
 });

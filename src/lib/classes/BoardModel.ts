@@ -486,6 +486,13 @@ export class Board {
             ?? this.columns.find(c => c.id === s);
     }
 
+    /** Value for a card's `s`: the column name, or its id while the name is not unique (pre-v2 boards). */
+    statusFor(column: Column): string {
+        const key = column.name.trim().toLowerCase();
+        const shared = this.columns.some(c => c !== column && c.name.trim().toLowerCase() === key);
+        return shared ? column.id : column.name;
+    }
+
     /** Like findColumnByStatus, but falls back to the first column (load paths). */
     resolveColumn(s: string | undefined): Column {
         if (this.columns.length === 0) throw new Error(`Board ${this.id} has no columns`);

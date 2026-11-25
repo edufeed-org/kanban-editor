@@ -506,7 +506,7 @@ export class NostrIntegration {
             // ⚠️ FIX: boardRef muss Kind 30301 sein (nicht 30302!)
             const boardRef = `30301:${board.author || 'unknown'}:${board.id}`;
 
-            const event = cardToNostrEvent(card, column.name, rank, boardRef, opts);
+            const event = cardToNostrEvent(card, board.statusFor(column), rank, boardRef, opts);
             
             // ⚡ WICHTIG: Card erbt publishState vom Board!
             // Wenn Board öffentlich ist, soll Card auch auf öffentlichen Relays landen.
@@ -592,7 +592,7 @@ export class NostrIntegration {
                     const rank = column.cards.indexOf(card);
                     const boardRef = `30301:${board.author || 'unknown'}:${board.id}`;
 
-                    const event = cardToNostrEvent(card, column.name, rank, boardRef);
+                    const event = cardToNostrEvent(card, board.statusFor(column), rank, boardRef);
 
                     const publishedEvent = await syncManager.publishOrQueue(
                         event,

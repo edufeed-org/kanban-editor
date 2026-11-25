@@ -1022,6 +1022,7 @@ export class BoardStore {
         const publishState = this.board.publishState || 'private';
         if (getTargetRelays({ publishState, privatePublishingMode, relaysPublic, relaysPrivate }).length === 0) return;
 
+        this.dedupeColumnNames();
         const cards = this.board.columns.flatMap(c => c.cards);
         // Fresh ts: the v2 version must win the fold against every legacy version, incl. a maintainer's.
         // Known limit: a maintainer's legacy ts ahead of the owner's clock keeps winning until the clock passes it.
@@ -1534,20 +1535,49 @@ export class BoardStore {
         // 🔒 Board-Events (Kind 30301) sind parametrized replaceable und werden unter der Signer-Pubkey adressiert.
         // Wenn ein Editor publisht, entsteht ein Fork-Board (30301:<editorPubkey>:<d>) und kann Maintainers/Meta „wegschreiben“.
         // Daher: Board-Publish nur als OWNER (oder Demo-Board).
-        const userRole = this.getCurrentUserRole();
-        const boardId = this.board.id;
-        if (!PermissionChecks.canPublishBoard(userRole, boardId)) return;
-
-        await this.nostrIntegration.publishBoard(this.board);
+        await this.publishBoardAndGetEventId();
     }
 
     /**
-     * Publiziert das aktuelle Board zu Nostr und gibt die Event-ID zurück
+     * Publiziert das aktuelle Board zu Nostr und gibt die Event-ID zurück.
+     * The one place the owner's board event is published: duplicate column names are made unique here.
      * @returns Event-ID des publizierten Events oder null bei Fehler
      */
     public async publishBoardAndGetEventId(): Promise<string | null> {
         if (!PermissionChecks.canPublishBoard(this.getCurrentUserRole(), this.board.id)) return null;
+        this.dedupeColumnNames();
         return await this.nostrIntegration.publishBoard(this.board);
+    }
+
+    /**
+     * Pre-v2 boards may have duplicate column names, but the name is the cards' `s` key. Renames each
+     * later duplicate (case-insensitive, trimmed) to "<Name> 2", "<Name> 3"… (first free) and republishes
+     * the renamed columns' cards. Returns whether anything changed.
+     */
+    public dedupeColumnNames(): boolean {
+        const key = (name: string) => name.trim().toLowerCase();
+        // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local scratch set, not UI state
+        const taken = new Set(this.board.columns.map(c => key(c.name)));
+        // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local scratch set, not UI state
+        const seen = new Set<string>();
+        const renamed: Column[] = [];
+        for (const column of this.board.columns) {
+            if (!seen.has(key(column.name))) {
+                seen.add(key(column.name));
+                continue;
+            }
+            const base = column.name.trim();
+            let n = 2;
+            while (taken.has(key(`${base} ${n}`))) n++;
+            column.update({ name: `${base} ${n}` });
+            taken.add(key(column.name));
+            seen.add(key(column.name));
+            renamed.push(column);
+        }
+        if (renamed.length === 0) return false;
+        for (const column of renamed) this.republishColumnCards(column);
+        this.triggerUpdate({ publish: false });
+        return true;
     }
 
     public publishBoardIfOwner(): void {
@@ -1708,6 +1738,7 @@ export class BoardStore {
             this.showPermissionDeniedToast('Du hast keine Berechtigung, Spalten zu erstellen.', userRole);
             return ''; // Silently fail - Permission denied message already shown
         }
+        name = name.trim();
         this.assertUniqueColumnName(name);
         
         const columnId = BoardOperations.createColumn(this.board, name, color);
@@ -1733,7 +1764,10 @@ export class BoardStore {
             this.showPermissionDeniedToast('Du hast keine Berechtigung, Spalten zu bearbeiten.', userRole);
             return; // Silently fail - Permission denied message already shown
         }
-        if (typeof updates.name === 'string') this.assertUniqueColumnName(updates.name, columnId);
+        if (typeof updates.name === 'string') {
+            updates = { ...updates, name: updates.name.trim() };
+            this.assertUniqueColumnName(updates.name!, columnId);
+        }
         const oldName = this.board.findColumn(columnId)?.name;
         
         if (BoardOperations.updateColumn(this.board, columnId, updates)) {
