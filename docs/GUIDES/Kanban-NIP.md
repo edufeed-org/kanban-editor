@@ -42,7 +42,7 @@ Published only by the board owner.
 
 - The owner is `event.pubkey`. It is never derived from a `p` tag; parsing drops any `p` equal to `event.pubkey` (legacy boards listed the owner as first `p`).
 - A board event carries no `a` tag (Kanbanstr would treat it as a legacy board and parse `content` as JSON).
-- Column names are unique within a board (case-insensitive), because the name is the key cards use.
+- Column names are unique within a board (case-insensitive, trimmed), because the name is the key cards use. Older boards may still have duplicates: before the owner publishes the board, later duplicates are renamed to "Name 2", "Name 3" (first free number) and their cards are republished. A maintainer on a board that still has duplicates writes the column id to the card's `s` for the affected columns.
 
 ### Card event (kind 30302)
 
@@ -73,13 +73,13 @@ Published by the owner or a maintainer.
 ```
 
 - **Identity** is the `d` tag across authors. Each maintainer's edit is its own addressable event (`30302:<their pubkey>:<d>`). The card's state is the newest version (`ts`, else `created_at`) among events signed by the owner or a maintainer. Every publish carries all fields forward.
-- **Column** is resolved from `s`: exact name, then case-insensitive name, then legacy column id, else the first column.
+- **Column** is resolved from `s`: exact name, then case-insensitive name, then legacy column id, then the legacy `col_label`. On a miss a card that already exists locally keeps its column; a new card goes to the first column.
 - **Board reference** is the `a` tag whose value starts with `30301:` (tracker cards may carry a second `a` tag).
 - **Tracker cards** (any `k` tag) are skipped by the loader for now.
 - **Delete** = republish with `["archived","1"]`; archived cards are hidden. No NIP-09 kind 5: an `a`-addressed deletion would also remove the tombstone just published at the same address, and other maintainers' older versions would resurface. Limit: Kanbanstr has no archive concept and keeps showing archived cards.
-- **Column rename** (owner only) republishes the board and every card in that column with the new `s`.
+- **Column rename** (owner only) republishes the board and every card in that column with the new `s` and a fresh `ts`.
 - Card `p` tags are assignees only (metadata), NOT edit permission. Only the board's `p` tags (maintainers) grant write permission.
-- Legacy tags are still read, never written: `col_label`, `label`, `r` (links), `comment-count`, role element on `p`.
+- Legacy tags are still read, never written: `col_label` (column fallback), `label`, `r` (links), `comment-count`, role element on `p`.
 
 ### Comment event (kind 1111, NIP-22)
 
@@ -104,7 +104,7 @@ The project-private column order patch event is no longer published or subscribe
 
 ### Migration
 
-When the owner opens their own board while logged in, the client republishes the board and all cards in v2 if the board event or any winning card version is legacy (board: owner in `p`, non-empty `content`, multi-value `t`; card: `col_label`, `label` or `r`). This is silent and resets the cards' `updatedAt`. The check looks only at winning versions, so it is idempotent.
+When the owner opens their own board while logged in, the client republishes in v2 only what is still legacy: the board event if it is legacy (owner in `p`, non-empty `content`, multi-value `t`), and each card whose winning version is legacy (`col_label`, `label` or `r`), with a fresh `ts`. Cards already in v2 are left alone. This is silent and resets `updatedAt` only of the migrated cards. A legacy card whose column cannot be resolved (`s` and `col_label` both miss) is shown in the first column and not republished. Duplicate column names are made unique first. The check looks only at winning versions, so it is idempotent.
 
 ### Tracker Card Event
 
@@ -305,7 +305,7 @@ This is the event that gets published to relays.
         ["p", "<member1-pubkey>"],
         ["t", "8c8a..."] // The context hash for efficient filtering
     ],
-    "content": "    "content": "<encrypted JSON of the inner kind: 1 event>"
+    "content": "<encrypted JSON of the inner kind: 1111 event>"
 }
 ```
 
@@ -508,6 +508,6 @@ Again, the wrapper uses the same board context hash.
         ["p", "<member1-pubkey>"],
         ["t", "8c8a..."] // The SAME context hash
     ],
-    "content": "<encrypted JSON of the inner kind: 1 event>"
+    "content": "<encrypted JSON of the inner kind: 1111 event>"
 }
 ```

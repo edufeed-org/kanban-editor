@@ -4,12 +4,13 @@
  *
  * Mappt zwischen:
  * - BoardModel Klassen (Board, Column, Card) ← Internal Model
- * - Nostr Events (Kind 30301, 30302, 1) ← External (Nostr Relays)
+ * - Nostr Events (Kind 30301, 30302, 1111) ← External (Nostr Relays), NIP-100 v2
  *
  * Event Kinds:
  * - 30301: Board Event (Parametrized Replaceable)
  * - 30302: Card Event (Parametrized Replaceable)
- * - 1: Comment Event (Regular Note)
+ * - 1111: Comment Event (NIP-22); legacy kind 1 comments are still read
+ * - 30303: Board Snapshot (addressable, unique `d` per snapshot)
  * - 5: Event Deletion (NIP-09)
  *
  * Status: Phase 1.1 ROADMAP (Nostr Publishing)
@@ -29,7 +30,7 @@ import type { BoardProps, CardProps, ColumnProps } from '../classes/BoardModel.j
 export const EVENT_KINDS = {
   BOARD: 30301, // Board definition (replaceable)
   CARD: 30302, // Card definition (replaceable)
-  SNAPSHOT: 30303, // Board snapshot/version (non-replaceable) - Phase 1.5
+  SNAPSHOT: 30303, // Board snapshot (addressable; unique `d` per snapshot)
   SHORTLINK: 30491, // URL shortener redirect (addressable) - maps slug → naddr
   COMMENT: 1111, // NIP-22 comment
   LEGACY_COMMENT: 1, // kind 1 text note with `a` tag, read-only

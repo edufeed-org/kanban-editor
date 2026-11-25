@@ -393,7 +393,7 @@ Die Klassenstruktur wird auf Nostr Events gemäß **Kanban-NIP** (NIP-30301/3030
 | `Comment` | 1111 | Regular | NIP-22 Comment mit `A`/`a`-Referenz auf die Card (Legacy Kind 1 wird weiter gelesen) |
 | `publishState` | - | Custom Tag | `["state", "draft|published|archived"]` |
 
-**Spalten-Regel (Owner-only):** Spalten anlegen, umbenennen, umsortieren und löschen darf nur der Board-Owner (geht über das Board-Event). Maintainer können Karten verschieben und bearbeiten, aber die Spaltenmenge nicht ändern; die UI-Controls sind für Nicht-Owner ausgeblendet, die KI verweigert Spalten-Erstellung für Maintainer. Spaltennamen sind pro Board eindeutig. Kind 8571 (Column Order Patch) existiert nicht mehr. Board-Owner ist `event.pubkey` (kein `p`-Tag für den Owner), `content` ist leer. Wire-Format: [`docs/GUIDES/Kanban-NIP.md`](./docs/GUIDES/Kanban-NIP.md).
+**Spalten-Regel (Owner-only):** Spalten anlegen, umbenennen, umsortieren und löschen darf nur der Board-Owner (geht über das Board-Event). Maintainer können Karten verschieben und bearbeiten, aber die Spaltenmenge nicht ändern; die UI-Controls sind für Nicht-Owner ausgeblendet, die KI verweigert Spalten-Erstellung für Maintainer. Spaltennamen sind pro Board eindeutig (case-insensitiv, getrimmt); doppelte Namen aus älteren Boards werden vor dem Board-Publish des Owners zu "Name 2", "Name 3" umbenannt. Die Owner-Migration publiziert nur Events neu, die noch legacy sind; `col_label` wird als Legacy-Fallback für die Spalte gelesen. Kind 8571 (Column Order Patch) existiert nicht mehr. Board-Owner ist `event.pubkey` (kein `p`-Tag für den Owner), `content` ist leer. Wire-Format: [`docs/GUIDES/Kanban-NIP.md`](./docs/GUIDES/Kanban-NIP.md).
 
 ### Event-Serialisierung
 

@@ -10,7 +10,6 @@ import { BoardStorage } from '../storage.js';
 
 import {
 	boardToNostrEvent,
-	cardToNostrEvent,
 	createCommentEvent,
 	createDeletionEvent
 } from '$lib/utils/nostrEvents.js';
@@ -78,64 +77,6 @@ export async function publishBoard(board: Board): Promise<string | null> {
 	} catch (error) {
 		console.error(`❌ Error publishing board:`, error);
 		return null;
-	}
-}
-
-/**
- * Publiziert Card zu Nostr
- *
- * s-Tag: Column-Name (NIP-100 v2)
- * - rank: Position in der Spalte
- */
-export async function publishCard(board: Board, cardId: string): Promise<void> {
-	try {
-		const result = board.findCardAndColumn(cardId);
-		if (!result) {
-			console.warn(`⚠️ Card ${cardId} not found for publishing`);
-			return;
-		}
-
-		const { card, column } = result;
-
-		// ⚠️ FIX: rank ist die Position der Karte IN der Spalte (nicht columnIndex!)
-		const rank = column.cards.indexOf(card);
-
-		// ⚠️ FIX: boardRef muss Kind 30301 sein (nicht 30302!)
-		const boardRef = `30301:${board.author || 'unknown'}:${board.id}`;
-
-		const event = cardToNostrEvent(card, column.name, rank, boardRef);
-
-		const publishState = card.publishState || 'private';
-		const normalizedState = publishState as
-			| 'published'
-			| 'private';
-
-		const targetRelays = getTargetRelays({
-			publishState: normalizedState,
-			privatePublishingMode: settingsStore.settings.privatePublishingMode,
-			relaysPublic: settingsStore.settings.relaysPublic,
-			relaysPrivate: settingsStore.settings.relaysPrivate
-		});
-
-		const syncManager = getSyncManager();
-		const publishedEvent = await syncManager.publishOrQueue(
-			event,
-			'card',
-			'normal',
-			normalizedState,
-			targetRelays
-		);
-
-		// ⚡ NEU: Event-ID erfassen nach erfolgreichem Publish!
-		if (publishedEvent?.id) {
-			card.eventId = publishedEvent.id;
-
-			// ⚡ KRITISCH: Speichere eventId SOFORT zu localStorage!
-			const { BoardStorage } = await import('../storage.js');
-			await BoardStorage.saveBoard(board);
-		}
-	} catch (error) {
-		console.error(`❌ Error publishing card ${cardId}:`, error);
 	}
 }
 
