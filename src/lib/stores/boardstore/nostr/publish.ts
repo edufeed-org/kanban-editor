@@ -460,6 +460,8 @@ export async function publishSnapshot(
 			kind: 30303,
 			created_at: timestamp,
 			tags: [
+				// shortcut: two snapshots of one board in the same second share a d and replace each other, add a counter if auto-snapshots ever fire that fast
+				['d', `${board.id}:${timestamp}`], // 30303 is addressable: unique d keeps every snapshot
 				['a', `30301:${boardAuthor}:${board.id}`], // Reference to board
 				['v', label], // User label/description
 				['r', reason], // Snapshot reason
