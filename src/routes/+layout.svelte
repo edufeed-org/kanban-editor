@@ -13,18 +13,25 @@
 
   const { children } = $props();
 
-  // ✅ FIX: Relay-URLs dynamisch aus settingsStore laden (public + private + edufeed für vollständige Konnektivität)
-  // ⚡ IMPORTANT: Edufeed relays MUST be included from the start for NIP-42 AUTH to work!
-  const allRelays = [
+  // Default-Relays erst nach dem Merge von config.json setzen: vorher stehen die eingebauten
+  // oeffentlichen Relays in den Settings (E2E-/Dev-Events landeten sonst dort). Danach folgen sie den Settings.
+  const relayUrls = () => [...new Set([
     ...settingsStore.settings.relaysPublic,
     ...settingsStore.settings.relaysPrivate,
-    ...settingsStore.settings.relaysEdufeed  // ← NEU: Edufeed-Relays für AMB publishing
-  ].filter((url, index, arr) => arr.indexOf(url) === index); // Deduplizieren
-  
-  setDefaultRelays(allRelays);
+    ...settingsStore.settings.relaysEdufeed  // Edufeed-Relays fuer AMB publishing und NIP-42 AUTH
+  ])];
+  let configLoaded = $state(false);
+  $effect(() => {
+    if (configLoaded) setDefaultRelays(relayUrls());
+  });
+
   const authStore = initializeAuth();
 
   onMount(async () => {
+    await settingsStore.configReady;
+    setDefaultRelays(relayUrls());
+    configLoaded = true;
+
     // Apply theme (system/light/dark) on initial load
     settingsStore.applyTheme();
     // 🔑 SECOND: Initialize SyncManager (before AuthStore restores session)

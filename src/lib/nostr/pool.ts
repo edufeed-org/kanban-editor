@@ -7,6 +7,9 @@ import { currentSigner, sign } from './signer.svelte';
 
 export const pool = new RelayPool();
 
+/** One silent relay must not stall a query or publish for applesauce's default 30 s (AUTH pauses the clock). */
+const RELAY_TIMEOUT_MS = 10_000;
+
 let relays: string[] = [];
 export const defaultRelays = (): string[] => relays;
 /** Replaces the default relays; for addRelay pass the old list plus the new url. */
@@ -55,11 +58,11 @@ export async function query(
 	filters: Filter | Filter[],
 	opts: { relays?: string[]; timeoutMs?: number } = {}
 ): Promise<NostrEvent[]> {
-	const { relays: urls = relays, timeoutMs } = opts;
+	const { relays: urls = relays, timeoutMs = RELAY_TIMEOUT_MS } = opts;
 	if (!urls.length) return [];
 	const events = await lastValueFrom(
 		pool
-			.request(urls, filters, { ...authOpts(), ...(timeoutMs ? { timeout: timeoutMs } : {}) })
+			.request(urls, filters, { ...authOpts(), timeout: timeoutMs })
 			.pipe(
 				// before toArray: events received so far survive a timeout or relay failure
 				catchError((err) => {
@@ -89,7 +92,7 @@ export async function publish(
 	urls: string[] = relays
 ): Promise<{ event: NostrEvent; acceptedBy: string[] }> {
 	const signed = 'sig' in event ? event : await sign(event);
-	const results = await pool.publish(urls, signed, authOpts());
+	const results = await pool.publish(urls, signed, { ...authOpts(), timeout: RELAY_TIMEOUT_MS });
 	const acceptedBy = results.filter((r) => r.ok).map((r) => r.from);
 	if (!acceptedBy.length)
 		throw new Error(

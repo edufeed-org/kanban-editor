@@ -18,7 +18,7 @@ AUTH bekommen nur konfigurierte Relays (`defaultRelays()`, URL-normalisiert); je
 
 ## query / publish
 
-- `query(filters, { relays?, timeoutMs? })`: `pool.request` -> `eventStore` -> zurueck kommt, was der Store haelt. Events, die nicht zu den Filtern passen (`matchFilters`), werden verworfen. Ein langsamer/fehlerhafter Relay ergibt `[]` statt eines Fehlers. Einzelevent: `(await query(f))[0] ?? null`.
+- `query(filters, { relays?, timeoutMs? })`: `pool.request` -> `eventStore` -> zurueck kommt, was der Store haelt. Events, die nicht zu den Filtern passen (`matchFilters`), werden verworfen. Ein langsamer/fehlerhafter Relay ergibt `[]` statt eines Fehlers. `query` und `publish` brechen pro Relay nach 10 s ab (`RELAY_TIMEOUT_MS`, applesauce-Default waere 30 s). Die Default-Relays setzt `+layout.svelte` erst nach dem Merge von `config.json` (`settingsStore.configReady`) und danach bei jeder Aenderung der Relay-Settings. Einzelevent: `(await query(f))[0] ?? null`.
 - `publish(eventOrTemplate, relays?)`: Templates werden via `sign` signiert; wirft, wenn kein Relay `ok` meldet; `{ event, acceptedBy }`.
 
 ## Publish-Pfad (SyncManager)

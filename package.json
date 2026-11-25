@@ -7,7 +7,7 @@
     "build": "vite build",
     "preview": "pnpm run build:site && sirv build --single --host 127.0.0.1 --port 4173",
     "preview:ci": "pnpm run build:site && sirv build --single --host 0.0.0.0 --port 4173",
-    "prepare": "svelte-kit sync || echo ''",
+    "prepare": "svelte-kit sync && husky || echo ''",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "lint": "eslint .",

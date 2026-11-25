@@ -214,25 +214,15 @@
 	);
 
 	/**
-	 * Handles comment submission
-	 * 
-	 * 🚀 Author-Fallback-Kette:
-	 * 1. getUserName() → Nostr profile.name (z.B. "Alice")
-	 * 2. getDisplayName() → "Nostr Nutzer" (wenn kein Name im Profil)
-	 * 3. getPubkey() → Hex pubkey (wenn nicht eingeloggt)
-	 * 4. 'anonymous' → Last resort
+	 * Handles comment submission.
+	 * Der Store setzt author = Pubkey und authorName = Anzeigename (Pubkey wird fuer Loeschrechte gebraucht).
 	 */
 	async function handleAddComment() {
 		if (!commentText.trim()) return;
 
 		try {
 			isSubmitting = true;
-			// 🎯 Bessere Fallback-Kette: Name → Display → Pubkey → anonymous
-			const author = authStore.getUserName() 
-						|| authStore.getDisplayName() 
-						|| authStore.getPubkey() 
-						|| 'anonymous';
-			boardStore.addComment(card.id as string, commentText.trim(), author);
+			boardStore.addComment(card.id as string, commentText.trim());
 			commentText = '';
 		} catch (error) {
 			console.error('❌ Fehler beim Hinzufügen des Kommentars:', error);
@@ -250,19 +240,9 @@
 			const comment = displayComments.find(c => c.id === commentId);
 			if (!comment) return;
 			
-			// Re-publish by adding it again (will trigger publish in addComment)
-			// 🎯 Same fallback chain as handleAddComment
-			const author = comment.author 
-						|| authStore.getUserName() 
-						|| authStore.getDisplayName() 
-						|| authStore.getPubkey() 
-						|| 'anonymous';
-			
-			// Delete the failed comment first
+			// Delete the failed comment first, then re-add it (this will trigger publish)
 			boardStore.deleteComment(String(cardId), commentId);
-			
-			// Re-add it (this will trigger publish)
-			boardStore.addComment(String(cardId), comment.text, author);
+			boardStore.addComment(String(cardId), comment.text);
 			
 			console.log('✅ Comment retry initiated');
 		} catch (error) {

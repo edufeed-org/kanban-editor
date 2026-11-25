@@ -27,6 +27,11 @@ export default defineConfig({
 
 		video: 'retain-on-failure',
 		
+		// Testdaten duerfen nie oeffentliche Relays erreichen: nur localhost ist aufloesbar (lokaler Relay :7000)
+		launchOptions: {
+			args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1']
+		},
+
 		actionTimeout: 10000,
 		navigationTimeout: 30000,
 	},

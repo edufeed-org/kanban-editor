@@ -17,6 +17,9 @@
     "relaysPrivate": [
       "ws://localhost:7000"
     ],
+    "relaysEdufeed": [
+      "ws://localhost:7000"
+    ],
     "$comment": "⚠️ Development: Verwende 'ws://localhost:7000' nur wenn lokaler Docker-Relay läuft! Production: Nutze öffentliche wss:// Relays.",
     "$comment_localhost": "Lokaler Relay für Tests: ws://localhost:7000 (erfordert: docker-compose up -d)"
   },

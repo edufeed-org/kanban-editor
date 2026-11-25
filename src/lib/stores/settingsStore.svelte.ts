@@ -223,6 +223,8 @@ export class SettingsStore {
   public settings = $state<SettingsState>(this.loadSettings());
   // UI-only dialog state (nicht persistent)
   public nostrSettingsDialogOpen = $state(false);
+  /** Erfuellt, sobald config.json gemerged ist (oder fehlschlug); vorher keine Relays verwenden */
+  public configReady: Promise<void> = Promise.resolve();
 
   // Derived Values (automatisch berechnet)
   public isDarkMode = $derived(
@@ -247,7 +249,9 @@ export class SettingsStore {
     
     // 4. Wenn im Browser: lade config.json asynchron
     if (typeof window !== 'undefined') {
-      this.initializeConfig();
+      this.configReady = this.initializeConfig().catch((error) => {
+        console.error('❌ Config-Initialisierung fehlgeschlagen:', error);
+      });
     }
   }
 
