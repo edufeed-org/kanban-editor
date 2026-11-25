@@ -90,8 +90,11 @@ multi-letter, so relays do not index them.
   cards may carry a second `a` tag).
 - **Tracker cards** (any `k` tag) are skipped by the loader until the
   tracker spec ships.
-- **Delete** = republish with `["archived","1"]`, plus a NIP-09 kind 5 for
-  the deleter's own version. Archived cards are hidden.
+- **Delete** = republish with `["archived","1"]`. Archived cards are
+  hidden. No NIP-09 kind 5: an `a`-addressed deletion would also remove the
+  tombstone just published at the same address and let other maintainers'
+  older versions resurface. The tombstone already replaces the deleter's own
+  previous version.
 - **Column rename** (owner only) republishes the board and every card in
   that column with the new `s`.
 - Dropped tags: `col_label`, `label`, `r` (links), `comment-count`, role
