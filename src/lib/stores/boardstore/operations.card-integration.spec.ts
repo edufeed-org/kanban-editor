@@ -63,8 +63,7 @@ async function publishCardEvent(
   
   const template = cardToNostrEvent(
     cardProps as any, // Card instance, wird vom Helper konvertiert
-    columnId,
-    'Test Column', // columnName für col_label tag
+    columnId, // legacy-style s value; the store resolves ids too
     rank,
     boardRef
   );

@@ -84,9 +84,7 @@ export async function publishBoard(board: Board): Promise<string | null> {
 /**
  * Publiziert Card zu Nostr
  *
- * ⚠️ WICHTIG: Sendet Column-ID UND Name (laut Kanban-NIP)
- * - s-Tag: Column-ID (PRIMARY)
- * - col_label-Tag: Column-Name (SECONDARY)
+ * s-Tag: Column-Name (NIP-100 v2)
  * - rank: Position in der Spalte
  */
 export async function publishCard(board: Board, cardId: string): Promise<void> {
@@ -105,14 +103,7 @@ export async function publishCard(board: Board, cardId: string): Promise<void> {
 		// ⚠️ FIX: boardRef muss Kind 30301 sein (nicht 30302!)
 		const boardRef = `30301:${board.author || 'unknown'}:${board.id}`;
 
-		// ⚠️ GEÄNDERT: Jetzt columnId UND columnName übergeben
-		const event = cardToNostrEvent(
-			card,
-			column.id, // ⚠️ Column-ID (nicht Name!)
-			column.name, // ⚠️ Column-Name (für Display)
-			rank, // ⚠️ Position in Spalte
-			boardRef
-		);
+		const event = cardToNostrEvent(card, column.name, rank, boardRef);
 
 		const publishState = card.publishState || 'private';
 		const normalizedState = publishState as

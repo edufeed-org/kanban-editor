@@ -362,233 +362,123 @@ export function nostrEventToBoard(event: NostrEvent): BoardProps {
 // ============================================================================
 
 /**
- * Konvertiert eine Card zu einem Nostr Event (Kind 30302)
+ * Konvertiert eine Card zu einem Nostr Event (Kind 30302), NIP-100 Wire format v2
+ * (docs/superpowers/specs/2026-11-25-nip100-interop-design.md).
  *
- * Event Structure:
- * ```
- * {
- *   kind: 30302,
- *   tags: [
- *     ["d", "card-id"],  // d-tag: unique identifier
- *     ["a", "30301:board-author:board-id"],  // Reference to board
- *     ["s", "column-id"],  // PRIMARY: Column-ID (laut Kanban-NIP)
- *     ["col_label", "Column Name"],  // SECONDARY: Human-readable name
- *     ["title", "Card Title"],
- *     ["description", "..."],
- *     ["state", "private|published"],
- *     ["rank", "0"],  // Position in column
- *     ["image", "https://..."],  // Optional image
- *     ["p", "author-pubkey"],  // Card author
- *     ["label", "tag1", "tag2"],  // Card labels
- *   ],
- *   content: "", // Full description as markdown
- * }
- * ```
- * 
- * ⚠️ WICHTIG: columnId UND columnName müssen übergeben werden!
- * - columnId → s-Tag (PRIMARY, für eindeutige Zuordnung)
- * - columnName → col_label-Tag (SECONDARY, für Anzeige)
+ * `s` trägt den Spalten-NAMEN; `content` ist leer, die Beschreibung steht im `description`-Tag.
+ * `opts.archived` schreibt den Tombstone `["archived","1"]`.
  */
 export function cardToNostrEvent(
   card: Card,
-  columnId: string,    // ⚠️ GEÄNDERT: War vorher columnName
-  columnName: string,  // ⚠️ NEU: Für col_label Tag
+  columnName: string,
   rank: number,
-  boardRef: string // Format: "30301:author-pubkey:board-id"
+  boardRef: string, // Format: "30301:owner-pubkey:board-id"
+  opts?: { archived?: boolean }
 ): EventTemplate {
-  const event: EventTemplate = { kind: EVENT_KINDS.CARD, created_at: Math.floor(Date.now() / 1000), tags: [], content: '' };
-
   // Millisecond-precision timestamp for deterministic LWW under same-second created_at ties.
   // We store it as a custom tag because Nostr created_at is seconds resolution.
-  // NOTE: created_at is still set/normalized by the signer/publish pipeline.
   const parsedUpdatedAtMs = card.updatedAt ? new Date(card.updatedAt).getTime() : 0;
   const updatedAtMs = Number.isFinite(parsedUpdatedAtMs) && parsedUpdatedAtMs > 0 ? parsedUpdatedAtMs : Date.now();
 
   const tags: string[][] = [
     ['d', card.id],
-    ['a', boardRef], // Reference to board
-    ['s', columnId], // PRIMARY: Column-ID (laut Kanban-NIP!)
-    ['col_label', columnName], // SECONDARY: Human-readable name
+    ['a', boardRef],
     ['title', card.heading],
+    ['alt', `Kanban card: ${card.heading}`],
+    ['s', columnName],
     ['rank', String(rank)],
     ['ts', String(updatedAtMs)], // Milliseconds timestamp for deterministic LWW (client-side)
   ];
 
-  // Optional fields
-  if (card.content) {
-    tags.push(['description', card.content]);
-  }
+  if (card.content) tags.push(['description', card.content]);
+  if (card.publishState) tags.push(['state', card.publishState]);
+  if (card.color) tags.push(['color', card.color]);
+  if (card.image) tags.push(['image', card.image]);
+  if (card.author) tags.push(['author', card.author]);
+  if (card.authorName) tags.push(['name', card.authorName]);
+  for (const attendee of card.attendees ?? []) tags.push(['p', attendee]);
+  for (const label of card.labels ?? []) tags.push(['t', label]);
+  for (const link of card.links ?? []) tags.push(['u', link.url, link.title || '']);
+  if (opts?.archived) tags.push(['archived', '1']);
 
-  if (card.publishState) {
-    tags.push(['state', card.publishState]);
-  }
-
-  if (card.color) {
-    tags.push(['color', card.color]);
-  }
-
-  // Image (Kartenbild-URL)
-  if (card.image) {
-    tags.push(['image', card.image]);
-  }
-
-  // Author (p-tag mit Role)
-  if (card.author) {
-    tags.push(['p', card.author, '', 'author']);
-  }
-
-  // Author Display Name (NIP-39 Pattern)
-  if (card.authorName) {
-    tags.push(['name', card.authorName]);
-  }
-
-  // Attendees (p-tags mit Role)
-  if (card.attendees && card.attendees.length > 0) {
-    card.attendees.forEach(attendee => {
-      if (attendee !== card.author) {  // Nicht doppeln
-        tags.push(['p', attendee, '', 'attendee']);
-      }
-    });
-  }
-
-  // Labels
-  if (card.labels && card.labels.length > 0) {
-    card.labels.forEach(label => {
-      tags.push(['label', label]);
-    });
-  }
-
-  // Links
-  if (card.links && card.links.length > 0) {
-    card.links.forEach(link => {
-      tags.push(['r', link.url, link.title || '']);
-    });
-  }
-
-  // Comments count (informational)
-  if (card.comments && card.comments.length > 0) {
-    tags.push(['comment-count', String(card.comments.length)]);
-  }
-
-  event.tags = tags;
-  event.content = card.content || ''; // Markdown description
-
-  // Keep created_at aligned to updatedAtMs (seconds precision). This reduces the chance of
-  // local timestamps being ahead of incoming events when updates occur quickly.
-  event.created_at = Math.floor(updatedAtMs / 1000);
-
-  return event;
+  return {
+    kind: EVENT_KINDS.CARD,
+    // Keep created_at aligned to updatedAtMs (seconds precision).
+    created_at: Math.floor(updatedAtMs / 1000),
+    tags,
+    content: '',
+  };
 }
 
+export type ParsedCard = CardProps & {
+  columnName?: string;
+  archived: boolean;
+  isTracker: boolean;
+  updatedAtMs?: number;
+};
+
 /**
- * Konvertiert ein Nostr Event zurück zu CardProps
- * 
- * ⚠️ WICHTIG: Gibt auch Nostr-Metadaten zurück (rank, columnId, boardRef)
- * Diese sind KRITISCH für Echtzeit-Synchronisation!
+ * Konvertiert ein Nostr Event (v2 oder Legacy) zurück zu CardProps plus Sync-Metadaten
+ * (`columnName` = Wert von `s`, `rank`, `boardRef`, `archived`, `isTracker`).
  */
-export function nostrEventToCard(event: NostrEvent): CardProps {
+export function nostrEventToCard(event: NostrEvent): ParsedCard {
   const tags = event.tags || [];
+  const tag = (name: string) => tags.find(t => t[0] === name)?.[1];
 
-  // Extract d-tag
-  const dTag = tags.find(t => t[0] === 'd');
-  const id = dTag ? dTag[1] : event.id || '';
+  const id = tag('d') ?? event.id ?? '';
+  const heading = tag('title') ?? 'Untitled';
+  // Legacy events carry the description in content
+  const content = tag('description') ?? event.content ?? '';
+  const publishState = (tag('state') ?? 'private') as any;
 
-  // Extract title
-  const titleTag = tags.find(t => t[0] === 'title');
-  const heading = titleTag ? titleTag[1] : 'Untitled';
+  const author = tag('author') ?? event.pubkey;
 
-  // Extract description
-  const descTag = tags.find(t => t[0] === 'description');
-  const content = descTag ? descTag[1] : event.content || '';
+  // Assignees: every p-tag except the legacy author-role one
+  const attendees = [...new Set(tags.filter(t => t[0] === 'p' && t[3] !== 'author').map(t => t[1]))];
 
-  // Extract state
-  const stateTag = tags.find(t => t[0] === 'state');
-  const publishState = stateTag ? (stateTag[1] as any) : 'private';
+  // `t` (v2) plus legacy `label`
+  const labels = tags.filter(t => t[0] === 't' || t[0] === 'label').map(t => t[1]);
 
-  // Extract color
-  const colorTag = tags.find(t => t[0] === 'color');
-  const color = colorTag ? colorTag[1] : undefined;
+  // `u` (v2) plus legacy `r`. Nur http(s)-Links übernehmen (verhindert javascript:/data: URLs aus fremden Events)
+  const links = tags
+    .filter(t => (t[0] === 'u' || t[0] === 'r') && /^https?:/i.test(t[1] ?? ''))
+    .map(t => ({ id: `link-${t[1]}`, url: t[1], title: t[2] || '' }));
 
-  // Extract image
-  const imageTag = tags.find(t => t[0] === 'image');
-  const image = imageTag ? imageTag[1] : undefined;
+  // Tracker cards may carry a second `a` tag; the board ref is the 30301 one
+  const boardRef = tags.find(t => t[0] === 'a' && t[1]?.startsWith('30301:'))?.[1];
 
-  // Extract author (primary creator)
-  const author = event.pubkey;
-
-  // Extract author display name (NIP-39)
-  const nameTag = tags.find(t => t[0] === 'name');
-  const authorName = nameTag ? nameTag[1] : undefined;
-
-  // Extract attendees (all p-tags with 'attendee' role, excluding author)
-  const pTags = tags.filter(t => t[0] === 'p');
-  const attendees = pTags
-    .filter(t => t[3] === 'attendee')  // Nur attendee-Role
-    .map(t => t[1]);
-
-  // Extract labels
-  const labelTags = tags.filter(t => t[0] === 'label');
-  const labels = labelTags.map(t => t[1]);
-
-  // Extract links
-  // Nur http(s)-Links übernehmen (verhindert javascript:/data: URLs aus fremden Events)
-  const linkTags = tags.filter(t => t[0] === 'r' && /^https?:/i.test(t[1] ?? ''));
-  const links = linkTags.map(t => ({
-    id: `link-${t[1]}`, // Generate ID
-    url: t[1],
-    title: t[2] || '',
-  }));
-
-  // ⚠️ NEU: Extract Nostr-Metadaten für Synchronisation
-  // Board-Referenz (Format: "30301:pubkey:board-id")
-  const aTag = tags.find(t => t[0] === 'a');
-  const boardRef = aTag ? aTag[1] : undefined;
-
-  // Column-ID (MUSS Column-ID sein, NICHT Name!)
-  const sTag = tags.find(t => t[0] === 's');
-  const columnId = sTag ? sTag[1] : undefined;
-  
-  // Column-Name (Fallback für Spalten-Matching wenn ID nicht passt)
-  const colLabelTag = tags.find(t => t[0] === 'col_label');
-  const columnName = colLabelTag ? colLabelTag[1] : undefined;
-
-  // Position in der Spalte
-  const rankTag = tags.find(t => t[0] === 'rank');
-  const rank = rankTag ? parseInt(rankTag[1], 10) : undefined;
+  const rankRaw = tag('rank');
+  const rank = rankRaw !== undefined ? parseInt(rankRaw, 10) : undefined;
 
   // Millisecond timestamp (custom tag) for deterministic LWW.
-  const tsTag = tags.find(t => t[0] === 'ts');
-  const updatedAtMsRaw = tsTag ? parseInt(tsTag[1], 10) : NaN;
+  const updatedAtMsRaw = parseInt(tag('ts') ?? '', 10);
   const updatedAtMs = Number.isFinite(updatedAtMsRaw) && updatedAtMsRaw > 0 ? updatedAtMsRaw : undefined;
 
   return {
     id,
-    eventId: event.id, // ← NEU: Actual event ID from Nostr
+    eventId: event.id,
     heading,
     content,
-    color,
-    image, // ← NEU: Kartenbild-URL
-    authorName, // ← NEU: Display Name
+    color: tag('color'),
+    image: tag('image'),
+    authorName: tag('name'),
     labels: labels.length > 0 ? labels : undefined,
     links: links.length > 0 ? links : undefined,
-    attendees: attendees.length > 0 ? attendees : undefined, // ← NEU: Zugeordnete User
+    attendees: attendees.length > 0 ? attendees : undefined,
     publishState,
     author,
-    // ⚠️ NOSTR-METADATEN: Für Echtzeit-Sync
     boardRef,
-    columnId,
+    columnName: tag('s'),
     rank,
-    // ⚡ v4.3: Extract timestamps from Nostr event for LWW and Merge-System
-    createdAt: event.created_at,  // Unix timestamp (number)
+    archived: tag('archived') === '1',
+    isTracker: tags.some(t => t[0] === 'k'),
+    createdAt: event.created_at,
     updatedAt: updatedAtMs
       ? new Date(updatedAtMs).toISOString()
       : (event.created_at
-        ? new Date(event.created_at * 1000).toISOString()  // ISO string for comparison
-        : new Date().toISOString()),  // Fallback to NOW if no timestamp
-    // @ts-ignore - updatedAtMs is not in CardProps, but is used by LWW in handlers
+        ? new Date(event.created_at * 1000).toISOString()
+        : new Date().toISOString()),
     updatedAtMs,
-    // @ts-ignore - columnName ist nicht in CardProps, aber wir brauchen es für Fallback-Matching
-    columnName,
   };
 }
 
@@ -719,16 +609,7 @@ export function createSoftLockEvent(
  * Format: "30301:author-pubkey:board-id"
  */
 export function extractBoardRef(cardEvent: NostrEvent): string | null {
-  const aTag = cardEvent.tags?.find(t => t[0] === 'a');
-  return aTag ? aTag[1] : null;
-}
-
-/**
- * Extrahiert die Column/Sektion aus einem Card-Event
- */
-export function extractColumnName(cardEvent: NostrEvent): string | null {
-  const sTag = cardEvent.tags?.find(t => t[0] === 's');
-  return sTag ? sTag[1] : null;
+  return cardEvent.tags?.find(t => t[0] === 'a' && t[1]?.startsWith('30301:'))?.[1] ?? null;
 }
 
 /**

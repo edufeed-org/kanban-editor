@@ -84,7 +84,7 @@ describe('NostrIntegration.subscribeToUpdates()', () => {
 
 		const card = new Card({ id: 'card-1', heading: 'Live card' });
 		const event = finalizeEvent(
-			cardToNostrEvent(card, 'col-a', 'A', 0, `30301:${me}:board-c`),
+			cardToNostrEvent(card, 'A', 0, `30301:${me}:board-c`),
 			sk
 		);
 		// the card filter is the one with '#a' and kind 30302
@@ -102,7 +102,7 @@ describe('NostrIntegration.subscribeToUpdates()', () => {
 		n.subscribeToUpdates(makeBoard('board-d'), boardStore);
 
 		const card = new Card({ id: 'card-2', heading: 'Forged' });
-		const event = finalizeEvent(cardToNostrEvent(card, 'col-a', 'A', 0, `30301:${me}:board-d`), sk);
+		const event = finalizeEvent(cardToNostrEvent(card, 'A', 0, `30301:${me}:board-d`), sk);
 		const idx = vi
 			.mocked(pool.subscription)
 			.mock.calls.findIndex(([, f]: any) => f?.kinds?.[0] === 30302);
@@ -153,7 +153,7 @@ describe('NostrIntegration.subscribeToUpdates()', () => {
 		const onEvent = vi.fn();
 		liveEvents({ kinds: [30302], '#a': ['30301:x:wanted'] }, onEvent);
 		const card = new Card({ id: 'card-3', heading: 'Injected' });
-		const injected = finalizeEvent(cardToNostrEvent(card, 'col-a', 'A', 0, `30301:${me}:other`), sk);
+		const injected = finalizeEvent(cardToNostrEvent(card, 'A', 0, `30301:${me}:other`), sk);
 		subjects[0].next(injected);
 		await new Promise((r) => setTimeout(r, 20));
 		expect(onEvent).not.toHaveBeenCalled();
@@ -259,9 +259,9 @@ describe('NostrIntegration.loadCardsForBoard()', () => {
 		const n = integration();
 		const board = makeBoard('board-load');
 		const ref = `30301:${me}:board-load`;
-		const mine = finalizeEvent(cardToNostrEvent(new Card({ id: 'card-mine', heading: 'm' }), 'col-a', 'A', 0, ref), sk);
+		const mine = finalizeEvent(cardToNostrEvent(new Card({ id: 'card-mine', heading: 'm' }), 'A', 0, ref), sk);
 		const foreign = finalizeEvent(
-			cardToNostrEvent(new Card({ id: 'card-foreign', heading: 'f' }), 'col-a', 'A', 1, ref),
+			cardToNostrEvent(new Card({ id: 'card-foreign', heading: 'f' }), 'A', 1, ref),
 			generateSecretKey()
 		);
 		vi.spyOn(pool, 'request').mockReturnValue(from([mine, foreign]) as any);

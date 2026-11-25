@@ -40,7 +40,6 @@ describe('nostrEvents - Card Serialization', () => {
             
             const event = cardToNostrEvent(
                 card,
-                'column-id',
                 'Column Name',
                 0,
                 '30301:author:board-id'
@@ -59,7 +58,6 @@ describe('nostrEvents - Card Serialization', () => {
             
             const event = cardToNostrEvent(
                 card,
-                'column-id',
                 'Column Name',
                 0,
                 '30301:author:board-id'
@@ -68,59 +66,6 @@ describe('nostrEvents - Card Serialization', () => {
             const nameTag = event.tags.find(t => t[0] === 'name');
             expect(nameTag).toBeDefined();
             expect(nameTag?.[1]).toBe('Johan Amos Comenius');
-        });
-        
-        it('should include p-tags with roles for author and attendees', () => {
-            const card = new Card({
-                heading: 'Test Card',
-                author: 'author-pubkey',
-                attendees: ['attendee1', 'attendee2']
-            });
-            
-            const event = cardToNostrEvent(
-                card,
-                'column-id',
-                'Column Name',
-                0,
-                '30301:author:board-id'
-            );
-            
-            const pTags = event.tags.filter(t => t[0] === 'p');
-            
-            // Should have author + 2 attendees
-            expect(pTags.length).toBe(3);
-            
-            // Author should have 'author' role
-            const authorTag = pTags.find(t => t[1] === 'author-pubkey');
-            expect(authorTag?.[3]).toBe('author');
-            
-            // Attendees should have 'attendee' role
-            const attendee1Tag = pTags.find(t => t[1] === 'attendee1');
-            expect(attendee1Tag?.[3]).toBe('attendee');
-        });
-        
-        it('should not duplicate author in attendees', () => {
-            const card = new Card({
-                heading: 'Test Card',
-                author: 'author-pubkey',
-                attendees: ['author-pubkey', 'attendee1']  // Author auch in attendees
-            });
-            
-            const event = cardToNostrEvent(
-                card,
-                'column-id',
-                'Column Name',
-                0,
-                '30301:author:board-id'
-            );
-            
-            const pTags = event.tags.filter(t => t[0] === 'p');
-            
-            // Should only have author + attendee1 (no duplicate)
-            expect(pTags.length).toBe(2);
-            
-            const authorTags = pTags.filter(t => t[1] === 'author-pubkey');
-            expect(authorTags.length).toBe(1);  // Nur einmal
         });
     });
     
@@ -147,7 +92,6 @@ describe('nostrEvents - Card Serialization', () => {
             
             const event = cardToNostrEvent(
                 card,
-                'column-id',
                 'Column Name',
                 0,
                 '30301:author:board-id'
@@ -169,7 +113,6 @@ describe('nostrEvents - Card Serialization', () => {
             
             const event = cardToNostrEvent(
                 card,
-                'column-id',
                 'Column Name',
                 0,
                 '30301:author:board-id'
@@ -191,7 +134,6 @@ describe('nostrEvents - Card Serialization', () => {
             
             const event = cardToNostrEvent(
                 card,
-                'column-id',
                 'Column Name',
                 0,
                 '30301:author:board-id'
@@ -758,5 +700,44 @@ describe('nostrEvents - Board event v2', () => {
       tags: [['d', 'b1'], ['title', 'N'], ['col', 'todo', 'To Do', '0']] });
     expect(p.author).toBe(OWNER);
     expect(p.maintainers).toEqual([]);
+  });
+});
+
+describe('nostrEvents - Card event v2', () => {
+  const OWNER = 'a'.repeat(64);
+  const A1 = 'c'.repeat(64);
+  const A2 = 'd'.repeat(64);
+  it('card v2 tags', () => {
+    const c = new Card({ id: 'c1', heading: 'H', content: 'body', author: A1, attendees: [A2], labels: ['l1'],
+      links: [{ id: 'x', url: 'https://e.org', title: 'T' }] });
+    const e = cardToNostrEvent(c, 'In Progress', 3, `30301:${OWNER}:b1`);
+    expect(e.content).toBe('');
+    for (const t of [['s', 'In Progress'], ['alt', 'Kanban card: H'], ['u', 'https://e.org', 'T'],
+                     ['p', A2], ['t', 'l1'], ['author', A1], ['description', 'body']])
+      expect(e.tags).toContainEqual(t);
+    for (const name of ['col_label', 'label', 'r', 'comment-count'])
+      expect(e.tags.some(t => t[0] === name)).toBe(false);
+    expect(e.tags.filter(t => t[0] === 'p').every(t => t.length === 2)).toBe(true);
+  });
+  it('card v2 archived tombstone', () => {
+    const e = cardToNostrEvent(new Card({ id: 'c1', heading: 'H' }), 'Done', 0, `30301:${OWNER}:b1`, { archived: true });
+    expect(e.tags).toContainEqual(['archived', '1']);
+    expect(nostrEventToCard({ ...e, pubkey: OWNER, id: 'i', sig: 's' }).archived).toBe(true);
+  });
+  it('parses a Kanbanstr card', () => {
+    const p = nostrEventToCard({ kind: 30302, pubkey: A1, created_at: 5, id: 'i', sig: 's', content: '',
+      tags: [['d', 'c9'], ['title', 'K'], ['description', 'd'], ['s', 'To Do'], ['rank', '10'],
+             ['u', 'https://a.b'], ['p', A2], ['zap', A2], ['t', 'bug'], ['a', `30301:${OWNER}:b1`]] });
+    expect(p).toMatchObject({ id: 'c9', heading: 'K', columnName: 'To Do', rank: 10, author: A1,
+      attendees: [A2], labels: ['bug'], archived: false, isTracker: false, boardRef: `30301:${OWNER}:b1` });
+    expect(p.links?.[0].url).toBe('https://a.b');
+  });
+  it('parses a legacy card and picks the 30301 a-tag', () => {
+    const p = nostrEventToCard({ kind: 30302, pubkey: A1, created_at: 5, id: 'i', sig: 's', content: 'old body',
+      tags: [['d', 'c1'], ['title', 'L'], ['a', '30142:x:y'], ['a', `30301:${OWNER}:b1`], ['s', 'col-uuid'],
+             ['col_label', 'Doing'], ['label', 'l1'], ['r', 'https://e.org', 'T'], ['p', A1, '', 'author'], ['k', '30142']] });
+    expect(p).toMatchObject({ columnName: 'col-uuid', labels: ['l1'], boardRef: `30301:${OWNER}:b1`,
+      content: 'old body', isTracker: true });
+    expect(p.links?.[0]).toMatchObject({ url: 'https://e.org', title: 'T' });
   });
 });

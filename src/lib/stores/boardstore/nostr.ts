@@ -464,9 +464,7 @@ export class NostrIntegration {
     /**
      * Publiziert Card zu Nostr
      * 
-     * ⚠️ WICHTIG: Sendet Column-ID UND Name (laut Kanban-NIP)
-     * - s-Tag: Column-ID (PRIMARY)
-     * - col_label-Tag: Column-Name (SECONDARY)
+     * s-Tag: Column-Name (NIP-100 v2)
      * - rank: Position in der Spalte
      */
     public async publishCard(board: Board, cardId: string): Promise<void> {
@@ -487,14 +485,7 @@ export class NostrIntegration {
             // ⚠️ FIX: boardRef muss Kind 30301 sein (nicht 30302!)
             const boardRef = `30301:${board.author || 'unknown'}:${board.id}`;
 
-            // ⚠️ GEÄNDERT: Jetzt columnId UND columnName übergeben
-            const event = cardToNostrEvent(
-                card, 
-                column.id,      // ⚠️ Column-ID (nicht Name!)
-                column.name,    // ⚠️ Column-Name (für Display)
-                rank,           // ⚠️ Position in Spalte
-                boardRef
-            );
+            const event = cardToNostrEvent(card, column.name, rank, boardRef);
             
             // ⚡ WICHTIG: Card erbt publishState vom Board!
             // Wenn Board öffentlich ist, soll Card auch auf öffentlichen Relays landen.
@@ -580,13 +571,7 @@ export class NostrIntegration {
                     const rank = column.cards.indexOf(card);
                     const boardRef = `30301:${board.author || 'unknown'}:${board.id}`;
 
-                    const event = cardToNostrEvent(
-                        card,
-                        column.id,
-                        column.name,
-                        rank,
-                        boardRef
-                    );
+                    const event = cardToNostrEvent(card, column.name, rank, boardRef);
 
                     const publishedEvent = await syncManager.publishOrQueue(
                         event,
