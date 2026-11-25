@@ -228,6 +228,49 @@ describe('BoardStore owner migration to NIP-100 v2', () => {
 		expect(sm.published).toEqual([]);
 	});
 
+	describe('card load applies tombstones to existing local cards', () => {
+		const tombstone = (id: string, created_at: number): NostrEvent => {
+			const e = v2Card(id, 'c1', created_at);
+			return { ...e, pubkey: M1, tags: [...e.tags, ['archived', '1']] };
+		};
+		function withLocalC1(updatedAtSec: number) {
+			const card = (store as any).board.columns[0].addCard({ id: 'c1', heading: 'c1' });
+			card.updatedAt = new Date(updatedAtSec * 1000).toISOString();
+			BoardStorage.saveBoard((store as any).board);
+		}
+		const ids = () => (store as any).board.columns.flatMap((c: any) => c.cards.map((x: any) => x.id));
+
+		it("a maintainer's tombstone newer than the local card removes it", async () => {
+			withLocalC1(now - 60);
+			mockRelay([v2BoardEvent, v2Card('v1', 'c1', now - 90), tombstone('t1', now - 50)]);
+
+			await settle(() => store.loadBoard(BOARD, { skipLastAccessed: true }));
+
+			expect(ids()).toEqual([]);
+			expect(BoardStorage.loadBoard(BOARD)?.findCardAndColumn('c1')).toBeNull();
+			expect(sm.published).toEqual([]);
+		});
+
+		it('a tombstone older than the local card leaves it', async () => {
+			withLocalC1(now - 60);
+			mockRelay([v2BoardEvent, v2Card('v1', 'c1', now - 90), tombstone('t1', now - 70)]);
+
+			await settle(() => store.loadBoard(BOARD, { skipLastAccessed: true }));
+
+			expect(ids()).toEqual(['c1']);
+		});
+
+		it('a background board loses the card the same way', () => {
+			withLocalC1(now - 60);
+			(store as any).board = new Board({ id: 'other', name: 'Other', author: OWNER, columns: [{ id: 'x', name: 'X', cards: [] }] });
+			(store as any).boardIds = [BOARD, 'other'];
+
+			store.upsertCardToBackgroundBoard(BOARD, { id: 'c1', heading: 'c1', archived: true, updatedAt: new Date((now - 50) * 1000).toISOString(), eventId: 't1' } as any);
+
+			expect(BoardStorage.loadBoard(BOARD)?.findCardAndColumn('c1')).toBeNull();
+		});
+	});
+
 	it('a legacy board with no target relays: no publish, card updatedAt unchanged', async () => {
 		const mode = settingsStore.settings.privatePublishingMode;
 		settingsStore.settings.privatePublishingMode = 'local-only';

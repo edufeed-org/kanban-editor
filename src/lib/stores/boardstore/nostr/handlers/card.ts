@@ -141,10 +141,9 @@ export async function handleCardEvent(
 
 			// Archive tombstone: a newer archived version deletes the card; it never creates one
 			if (cardProps.archived) {
-				if (result) {
-					ctx.cardDeletionTimestamps.set(cardProps.id!, eventTimeMs);
-					boardStore.deleteCardFromNostr(cardProps.id!);
-				}
+				// Remember it even without a local card: replays arrive in any order, an older version must not recreate it
+				ctx.cardDeletionTimestamps.set(cardProps.id!, Math.max(eventTimeMs, deleteTime ?? 0));
+				if (result) boardStore.deleteCardFromNostr(cardProps.id!);
 				return;
 			}
 

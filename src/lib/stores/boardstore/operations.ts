@@ -7,6 +7,9 @@ import type { CardItem, UIColumn } from './types.js';
 import type { NostrIntegration } from './nostr.js';
 import { BoardStorage } from './storage.js';
 import { isCardTombstoned } from './deletedCards.js';
+import { unknownTimestampToMs } from './nostr/time.js';
+import { nostrEventToCard, visibleCardEvents } from '../../utils/nostrEvents.js';
+import type { NostrEvent } from 'nostr-tools';
 
 export type SyncBoardStateStrategy = 'defensive-merge' | 'hard-fail';
 
@@ -757,6 +760,51 @@ export class BoardOperations {
         
         console.warn(`⚠️ Card ${cardId} not found in any column`);
         return false;
+    }
+
+    /**
+     * A loaded archive tombstone removes the local card unless the local version is newer
+     * (LWW as in handlers/card.ts). On a tie the tombstone wins unless the local event id is larger:
+     * a card rebuilt from the tombstone itself carries the same time and id.
+     */
+    public static applyCardTombstone(board: Board, tombstone: CardProps): boolean {
+        const local = board.findCardAndColumn(tombstone.id!);
+        if (!local) return false;
+        const incomingMs = unknownTimestampToMs(tombstone.updatedAt);
+        const localMs = unknownTimestampToMs(local.card.updatedAt);
+        if (incomingMs < localMs) return false;
+        if (incomingMs === localMs && (local.card.eventId ?? '') > (tombstone.eventId ?? '')) return false;
+        local.column.deleteCard(tombstone.id!);
+        return true;
+    }
+
+    /**
+     * Share-link and demo loaders: author filter, fold and tombstones (visibleCardEvents), then each
+     * winner is placed once, in rank order. `overrides` is applied to every card (demo copy).
+     */
+    public static addCardsFromNostrEvents(
+        board: Board,
+        events: NostrEvent[],
+        isAllowedAuthor: (pubkey: string) => boolean,
+        overrides: Partial<CardProps> = {}
+    ): void {
+        for (const event of visibleCardEvents(events, isAllowedAuthor).visible) {
+            try {
+                const cardProps = nostrEventToCard(event);
+                // Spalte über `s` auflösen (Name, Legacy-ID, sonst erste); ohne Spalten eine anlegen
+                const column = board.columns.length > 0
+                    ? board.resolveColumn(cardProps.columnName)
+                    : board.addColumn({ name: cardProps.columnName || 'To Do' });
+                // Push directly: addCard() reassigns the array, which breaks before the board is in the store
+                column.cards.push(new Card({ ...cardProps, ...overrides }));
+            } catch (error) {
+                console.warn('⚠️ Fehler beim Verarbeiten von Card Event:', error);
+            }
+        }
+        // query() liefert Events ohne garantierte Reihenfolge → nach rank sortieren
+        for (const column of board.columns) {
+            column.cards.sort((a: any, b: any) => (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER));
+        }
     }
 
     /**

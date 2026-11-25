@@ -357,6 +357,22 @@ export function foldCardEvents(events: NostrEvent[]): NostrEvent[] {
 }
 
 /**
+ * Every card loader: author filter (before the fold, so a stranger cannot shadow a real version),
+ * fold, then split the winners. `visible` = live, non-tracker cards; `archived` = tombstone winners.
+ */
+export function visibleCardEvents(
+  events: NostrEvent[],
+  isAllowedAuthor: (pubkey: string) => boolean
+): { visible: NostrEvent[]; archived: NostrEvent[] } {
+  const isArchived = (e: NostrEvent) => e.tags.some(t => t[0] === 'archived' && t[1] === '1');
+  const winners = foldCardEvents(events.filter(e => isAllowedAuthor(e.pubkey)));
+  return {
+    visible: winners.filter(e => !isArchived(e) && !e.tags.some(t => t[0] === 'k')),
+    archived: winners.filter(isArchived),
+  };
+}
+
+/**
  * Konvertiert ein Nostr Event (v2 oder Legacy) zurück zu CardProps plus Sync-Metadaten
  * (`columnName` = Wert von `s`, `rank`, `boardRef`, `archived`, `isTracker`).
  */

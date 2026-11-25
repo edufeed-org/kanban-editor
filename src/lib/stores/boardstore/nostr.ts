@@ -306,6 +306,7 @@ export class NostrIntegration {
      * Lädt alle Cards für ein bestimmtes Board vom Relay
      * 
      * ⚠️ WICHTIG: Wird beim initialen Board-Load aufgerufen, um alle existierenden Cards zu laden
+     * Tombstone winners reach `onCardLoaded` too, with `archived: true`, after the live cards.
      */
     public async loadCardsForBoard(
         board: Board,
@@ -355,12 +356,12 @@ export class NostrIntegration {
             console.log('[NostrIntegration] 🃏 Found', cardEvents.length, 'card(s) on relay for board:', board.name);
 
             // ⚡ RELAY FILTERT GELÖSCHTE CARDS: Keine lokale Deletion-Tracking mehr nötig!
-            const { nostrEventToCard, foldCardEvents, isLegacyCardEvent } = await import('../../utils/nostrEvents.js');
+            const { nostrEventToCard, visibleCardEvents, isLegacyCardEvent } = await import('../../utils/nostrEvents.js');
 
-            // 🔒 Same rule as the live card handler: only owner + maintainers.
-            // Must run BEFORE the fold, or a stranger's newer version would shadow a real one.
-            const authorized = cardEvents.filter(
-                (e) => !(board.author && e.pubkey && !board.isMaintainer(e.pubkey))
+            // 🔒 Same rule as the live card handler: only owner + maintainers (applied before the fold)
+            const { visible, archived } = visibleCardEvents(
+                cardEvents,
+                (pk) => !board.author || !pk || board.isMaintainer(pk)
             );
 
             // Only winners the store accepted count: a stale legacy version that lost the fold, a hidden
@@ -368,23 +369,21 @@ export class NostrIntegration {
             let legacy = false;
             const legacyCards = new Set<object>();
 
-            const processedCards = foldCardEvents(authorized).map((cardEvent) => {
+            const parse = (cardEvent: NostrEvent) => {
                 try {
                     const cardProps = nostrEventToCard(cardEvent);
-
                     // Validiere dass Card zum Board gehört (akzeptiere beide möglichen boardRefs)
-                    if (!cardProps.boardRef || !boardRefs.includes(cardProps.boardRef)) {
-                        return null;
-                    }
-                    // The newest version may be an archive tombstone or a tracker card: not shown
-                    if (cardProps.archived || cardProps.isTracker) return null;
-
-                    if (isLegacyCardEvent(cardEvent)) legacyCards.add(cardProps);
-                    return cardProps;
+                    return cardProps.boardRef && boardRefs.includes(cardProps.boardRef) ? cardProps : null;
                 } catch (err) {
                     console.error('[NostrIntegration] ❌ Failed to deserialize card event:', err);
                     return null;
                 }
+            };
+
+            const processedCards = visible.map((cardEvent) => {
+                const cardProps = parse(cardEvent);
+                if (cardProps && isLegacyCardEvent(cardEvent)) legacyCards.add(cardProps);
+                return cardProps;
             });
 
             // ⚡ CRITICAL: Sortiere Cards nach rank VOR dem Einfügen!
@@ -402,6 +401,15 @@ export class NostrIntegration {
             for (const cardProps of validCards) {
                 if (onCardLoaded(cardProps) && legacyCards.has(cardProps)) legacy = true;
                 loadedCount++;
+            }
+
+            // Tombstone winners go to the store, which removes an older local copy. The deletion time
+            // also makes the live subscription skip older versions it replays.
+            for (const tombstone of archived.map(parse)) {
+                if (!tombstone) continue;
+                const ms = unknownTimestampToMs(tombstone.updatedAt);
+                if (ms > (this.cardDeletionTimestamps.get(tombstone.id!) ?? 0)) this.cardDeletionTimestamps.set(tombstone.id!, ms);
+                onCardLoaded(tombstone);
             }
 
             console.log('[NostrIntegration] ✅ Finished loading cards for board:', board.name, `(${loadedCount} loaded in parallel)`);

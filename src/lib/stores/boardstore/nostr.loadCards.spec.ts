@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { NostrEvent } from 'nostr-tools';
 import { query } from '$lib/nostr/pool';
 import { Board } from '$lib/classes/BoardModel';
-import { foldCardEvents } from '$lib/utils/nostrEvents';
+import { foldCardEvents, visibleCardEvents } from '$lib/utils/nostrEvents';
 import { NostrIntegration } from './nostr';
 
 const OWNER = 'o'.repeat(64);
@@ -45,6 +45,28 @@ describe('foldCardEvents', () => {
 	});
 });
 
+describe('visibleCardEvents', () => {
+	const card = (id: string, pubkey: string, d: string, created_at: number, extra: string[][] = []) =>
+		ev({ id, pubkey, created_at, tags: [['d', d], ...extra] });
+	const allowed = (pk: string) => pk === OWNER || pk === M1;
+
+	it('filters authors before the fold, splits archived winners off, drops trackers', () => {
+		const { visible, archived } = visibleCardEvents(
+			[
+				card('e1', OWNER, 'c1', 10),
+				card('e2', M1, 'c1', 20),
+				card('e3', STRANGER, 'c1', 30), // newest, but not allowed: must not shadow e2
+				card('e4', OWNER, 'c2', 10),
+				card('e5', M1, 'c2', 20, [['archived', '1']]),
+				card('e6', OWNER, 'c3', 10, [['k', '30023']])
+			],
+			allowed
+		);
+		expect(visible.map((e) => e.id)).toEqual(['e2']);
+		expect(archived.map((e) => e.id)).toEqual(['e5']);
+	});
+});
+
 describe('NostrIntegration.loadCardsForBoard() folding', () => {
 	it('newest maintainer version wins, non-maintainer and archived are dropped', async () => {
 		const board = new Board({
@@ -70,7 +92,7 @@ describe('NostrIntegration.loadCardsForBoard() folding', () => {
 		const loaded: any[] = [];
 		await n.loadCardsForBoard(board, (c) => (loaded.push(c), true));
 
-		expect(loaded).toHaveLength(1);
+		expect(loaded.map((c) => [c.id, c.archived])).toEqual([['c1', false], ['c2', true]]);
 		expect(loaded[0].heading).toBe('new');
 	});
 
@@ -84,10 +106,12 @@ describe('NostrIntegration.loadCardsForBoard() folding', () => {
 		const n = new NostrIntegration();
 		(n as any).ready = true;
 
-		const onCardLoaded = vi.fn();
+		const onCardLoaded = vi.fn<(c: any) => boolean>(() => false);
 		await n.loadCardsForBoard(board, onCardLoaded);
 
-		expect(onCardLoaded).not.toHaveBeenCalled();
+		// only the tombstone reaches the store, which removes an older local copy
+		expect(onCardLoaded).toHaveBeenCalledTimes(1);
+		expect(onCardLoaded.mock.calls[0][0]).toMatchObject({ id: 'c1', archived: true, eventId: 'e2' });
 	});
 
 	describe('legacy flag', () => {

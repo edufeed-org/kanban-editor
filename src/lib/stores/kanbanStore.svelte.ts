@@ -1,4 +1,4 @@
-import { Board, Card, type CardProps, type ColumnProps, type BoardProps } from '../classes/BoardModel.js';
+import { Board, type CardProps, type ColumnProps, type BoardProps } from '../classes/BoardModel.js';
 import { BoardRole, type BoardShare } from '../types/sharing.js';
 import { authStore } from './authStore.svelte.js';
 import { settingsStore } from './settingsStore.svelte.js';
@@ -963,6 +963,11 @@ export class BoardStore {
                 // Wenn der User inzwischen das Board gewechselt hat, dürfen wir NICHT in this.board schreiben.
                 if (this.board.id !== targetBoardId) {
                     this.upsertCardToBackgroundBoard(targetBoardId, cardProps);
+                    return false;
+                }
+
+                if (cardProps.archived) {
+                    BoardOperations.applyCardTombstone(this.board, cardProps);
                     return false;
                 }
 
@@ -2904,7 +2909,7 @@ export class BoardStore {
     private async loadBoardFromSourceAddress(naddrOrId: string): Promise<Board | null> {
         // Import nostr utilities
         const nip19 = await import('nostr-tools/nip19');
-        const { nostrEventToBoard, nostrEventToCard } = await import('$lib/utils/nostrEvents.js');
+        const { nostrEventToBoard } = await import('$lib/utils/nostrEvents.js');
         
         let pubkey: string;
         let identifier: string;
@@ -2988,55 +2993,14 @@ export class BoardStore {
         
         if (cardEventArray.length === 0) return board;
 
-        // ⚠️ CRITICAL: Reuse exact logic from working [naddr]/+page.svelte
-        // DON'T use addCard() - it does array reassignment which doesn't work before board is in store!
-        // Instead: Create Card instance and push directly to column.cards array
-        for (const cardEvent of cardEventArray) {
-            try {
-                const cardProps = nostrEventToCard(cardEvent);
-                if (!cardProps.id || cardProps.isTracker) continue;
-
-                // Spalte über `s` auflösen (Name, Legacy-ID, sonst erste); ohne Spalten eine anlegen
-                const column = board.columns.length > 0
-                    ? board.resolveColumn(cardProps.columnName)
-                    : board.addColumn({ name: cardProps.columnName || 'To Do' });
-
-                // Prüfe ob Card bereits existiert
-                const existingCard = column.findCard(cardProps.id);
-                if (existingCard) {
-                    // Update existierende Card (LWW)
-                    const existingTime = existingCard.updatedAt ? new Date(existingCard.updatedAt).getTime() : 0;
-                    const newTime = cardProps.updatedAt ? new Date(cardProps.updatedAt).getTime() : 0;
-                    
-                    if (newTime > existingTime) {
-                        existingCard.update(cardProps);
-                    }
-                } else {
-                    // ⚠️ CRITICAL: Use same pattern as [naddr]/+page.svelte
-                    // Create Card and push to array directly (NOT addCard which does reassignment)
-                    const card = new Card({
-                        ...cardProps,
-                        author: '0000000000000000000000000000000000000000000000000000000000000000',
-                        authorName: 'Demo User'
-                    });
-                    column.cards.push(card);
-                }
-            } catch (error) {
-                console.warn('⚠️ Fehler beim Verarbeiten von Card Event:', error);
-            }
-        }
-
-        // ⚡ CRITICAL: Sortiere Cards nach Rank pro Spalte!
-        // query() liefert Events ohne garantierte Reihenfolge.
-        // Ohne Sortierung hängt die Card-Reihenfolge davon ab, welcher Relay
-        // zuerst antwortet → unterschiedliche Reihenfolge auf verschiedenen Browsern.
-        for (const column of board.columns) {
-            column.cards.sort((a: any, b: any) => {
-                const rankA = a.rank ?? Number.MAX_SAFE_INTEGER;
-                const rankB = b.rank ?? Number.MAX_SAFE_INTEGER;
-                return rankA - rankB;
-            });
-        }
+        // Allowed authors: the board event's pubkey plus its maintainers (p tags)
+        const demoAuthor = '0000000000000000000000000000000000000000000000000000000000000000';
+        BoardOperations.addCardsFromNostrEvents(
+            board,
+            cardEventArray,
+            (pk) => pk === pubkey || (boardProps.maintainers ?? []).includes(pk),
+            { author: demoAuthor, authorName: 'Demo User' }
+        );
         
         console.log(`✅ Demo-Board erstellt mit ${board.columns.length} Spalten und ${board.columns.reduce((sum, col) => sum + col.cards.length, 0)} Karten`);
         
@@ -3340,10 +3304,14 @@ export class BoardStore {
             
             // 2. Rekonstruiere Board-Instanz (ohne Reaktivität!)
             const tempBoard = BoardStorage.reconstructBoard(boardData);
-            cardProps.columnId = tempBoard.resolveColumn(cardProps.columnName).id;
-            
-            // 3. Füge/Update Card in tempBoard
-            BoardOperations.upsertCardFromNostr(tempBoard, cardProps);
+
+            // 3. Füge/Update Card in tempBoard (a tombstone removes an older stored copy)
+            if (cardProps.archived) {
+                if (!BoardOperations.applyCardTombstone(tempBoard, cardProps)) return;
+            } else {
+                cardProps.columnId = tempBoard.resolveColumn(cardProps.columnName).id;
+                BoardOperations.upsertCardFromNostr(tempBoard, cardProps);
+            }
             
             // 4. Speichere Board zurück zu localStorage
             BoardStorage.saveBoard(tempBoard);

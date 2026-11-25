@@ -18,8 +18,9 @@
     import { boardStore } from '$lib/stores/kanbanStore.svelte.js';
     import { authStore } from '$lib/stores/authStore.svelte.js';
     import { followBoardState } from '$lib/stores/followBoardState.svelte.js';
-    import { Board, Card, Column } from '$lib/classes/BoardModel.js';
+    import { Board } from '$lib/classes/BoardModel.js';
     import { BoardStorage } from '$lib/stores/boardstore/storage.js';
+    import { BoardOperations } from '$lib/stores/boardstore/operations.js';
     import * as nip19 from 'nostr-tools/nip19';
     import { hintRelays, query } from '$lib/nostr/pool';
     import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
@@ -142,50 +143,8 @@
 
         if (cardEvents.length === 0) return;
 
-        // Konvertiere Events zu Cards und füge sie dem Board hinzu
-        const { nostrEventToCard } = await import('$lib/utils/nostrEvents.js');
-        
-        for (const event of cardEvents) {
-            try {
-                const cardProps = nostrEventToCard(event);
-                if (!cardProps.id || cardProps.isTracker) continue;
-
-                // Spalte über `s` auflösen (Name, Legacy-ID, sonst erste); ohne Spalten eine anlegen
-                const column = board.columns.length > 0
-                    ? board.resolveColumn(cardProps.columnName)
-                    : board.addColumn({ name: cardProps.columnName || 'To Do' });
-
-                // Prüfe ob Card bereits existiert
-                const existingCard = column.findCard(cardProps.id);
-                if (existingCard) {
-                    // Update existierende Card (LWW)
-                    const existingTime = existingCard.updatedAt ? new Date(existingCard.updatedAt).getTime() : 0;
-                    const newTime = cardProps.updatedAt ? new Date(cardProps.updatedAt).getTime() : 0;
-                    
-                    if (newTime > existingTime) {
-                        existingCard.update(cardProps);
-                    }
-                } else {
-                    // Füge neue Card hinzu
-                    const card = new Card(cardProps);
-                    column.cards.push(card);
-                }
-            } catch (error) {
-                console.warn('⚠️ Fehler beim Verarbeiten von Card Event:', error);
-            }
-        }
-
-        // ⚡ CRITICAL: Sortiere Cards nach Rank pro Spalte!
-        // query() liefert Events ohne garantierte Reihenfolge.
-        // Ohne Sortierung hängt die Card-Reihenfolge davon ab, welcher Relay
-        // zuerst antwortet → unterschiedliche Reihenfolge auf verschiedenen Browsern.
-        for (const column of board.columns) {
-            column.cards.sort((a: any, b: any) => {
-                const rankA = a.rank ?? Number.MAX_SAFE_INTEGER;
-                const rankB = b.rank ?? Number.MAX_SAFE_INTEGER;
-                return rankA - rankB;
-            });
-        }
+        // Fold, tombstones and author filter: owner (board event pubkey) plus maintainers (p tags)
+        BoardOperations.addCardsFromNostrEvents(board, cardEvents, (pk) => board.isMaintainer(pk));
     }
 
     /**

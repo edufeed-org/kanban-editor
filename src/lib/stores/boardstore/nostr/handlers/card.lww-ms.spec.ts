@@ -103,3 +103,27 @@ describe('handleCardEvent LWW (ms ts tag)', () => {
 		expect(boardStore.upsertCardFromNostr).toHaveBeenCalledTimes(1);
 	});
 });
+
+describe('handleCardEvent tombstone for a card not on the board', () => {
+	it('remembers the deletion, so an older version replayed afterwards does not create the card', async () => {
+		const board = { id: 'board-1', findColumnByStatus: () => ({ id: 'col-1' }), findCardAndColumn: () => null };
+		const boardStore = { upsertCardFromNostr: vi.fn(), deleteCardFromNostr: vi.fn() };
+		const ctx = {
+			processedEvents: new Set<string>(),
+			cardDeletionTimestamps: new Map<string, number>(),
+			syncManager: { isMyEvent: () => false, clearMyEvent: () => {} },
+		};
+		const event = (id: string, ts: number, extra: string[][] = []) => ({
+			id,
+			kind: 30302,
+			created_at: Math.floor(ts / 1000),
+			tags: [['d', 'card-1'], ['a', '30301:pubkey:board-1'], ['s', 'col-1'], ['ts', String(ts)], ...extra],
+			content: '',
+		});
+
+		await handleCardEvent(ctx as any, event('tomb', 2_000_000, [['archived', '1']]) as any, board as any, boardStore as any);
+		await handleCardEvent(ctx as any, event('old', 1_000_000) as any, board as any, boardStore as any);
+
+		expect(boardStore.upsertCardFromNostr).not.toHaveBeenCalled();
+	});
+});
