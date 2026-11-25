@@ -332,12 +332,7 @@ export interface ExecutionContext {
         deleteCard: (cardId: string) => Promise<void>;
         moveCard: (cardId: string, fromColumnId: string, toColumnId: string) => void;
         updateBoardMeta: (updates: { name?: string; description?: string; tags?: string[] }) => void;
-        publishColumnPatchBatch?: (args: {
-            columns?: Array<{ id: string; name?: string; color?: string }>;
-            deletedColumnIds?: string[];
-            columnOrder?: string[];
-            cardIdsToPublish?: string[];
-        }) => void;
+        publishCardsBatch?: (cardIds: string[]) => Promise<void>;
         publishBoardIfOwner?: () => void;
     };
     triggerUpdate: () => void;
@@ -495,7 +490,6 @@ async function executePopulateBoard(args: any, ctx: ExecutionContext): Promise<T
         if (description) ctx.board.description = description;
         
         const createdColumns: string[] = [];
-        const createdColumnMeta: Array<{ id: string; name?: string; color?: string }> = [];
         const createdCards: { column: string; heading: string }[] = [];
         const createdCardIds: string[] = [];
         const usedColumnNames: string[] = []; // Track welche Spalten genutzt werden
@@ -524,11 +518,6 @@ async function executePopulateBoard(args: any, ctx: ExecutionContext): Promise<T
                     }
                     if (column) {
                         createdColumns.push(column.name);
-                        createdColumnMeta.push({
-                            id: column.id,
-                            name: column.name,
-                            color: column.color
-                        });
                     }
                 }
                 
@@ -574,7 +563,6 @@ async function executePopulateBoard(args: any, ctx: ExecutionContext): Promise<T
         
         // 3. Ungenutzte Spalten löschen (wenn angefordert)
         const deletedColumns: string[] = [];
-        const deletedColumnIds: string[] = [];
         if (effectiveRemoveUnusedColumns && usedColumnNames.length > 0) {
             // Sammle Spalten die nicht in usedColumnNames sind
             const columnsToDelete = ctx.board.columns.filter(
@@ -589,18 +577,12 @@ async function executePopulateBoard(args: any, ctx: ExecutionContext): Promise<T
                     BoardOperations.deleteColumn(ctx.board, col.id);
                 }
                 deletedColumns.push(col.name);
-                deletedColumnIds.push(col.id);
             }
         }
 
-        // 3b. Batch Column-Patch publish (reduces race/loss for maintainer boards)
-        if (ctx.boardStore?.publishColumnPatchBatch) {
-            await ctx.boardStore.publishColumnPatchBatch({
-                columns: createdColumnMeta,
-                deletedColumnIds,
-                columnOrder: ctx.board.columns.map((c) => c.id),
-                cardIdsToPublish: createdCardIds
-            });
+        // 3b. Publish the created cards (columns go out with the owner's board event)
+        if (ctx.boardStore?.publishCardsBatch && createdCardIds.length > 0) {
+            await ctx.boardStore.publishCardsBatch(createdCardIds);
         }
 
         // 4. Board-Metadaten persistieren (inkl. Nostr)

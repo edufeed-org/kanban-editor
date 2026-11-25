@@ -94,11 +94,29 @@ describe('BoardStore column edits are owner-only', () => {
 		expect(publishCard).not.toHaveBeenCalled();
 	});
 
-	it('a maintainer cannot reorder columns by drag (syncBoardState)', () => {
-		const ui = (store as any).uiData.map((c: any) => ({ ...c })).reverse();
-		const before = board.columns.map((c: any) => c.id);
+	it('a maintainer card move survives a stale/different column order: card moves, order stays, no board event', async () => {
+		vi.useFakeTimers();
+		const [colA, colB] = board.columns;
+		const card = colA.addCard({ heading: 'Move me' });
+		const publishCard = vi.spyOn((store as any).nostrIntegration, 'publishCard').mockResolvedValue(undefined);
+		const orderBefore = [...(store as any)._columnOrder];
 
-		expect(store.syncBoardState(ui)).toBe(false);
-		expect(board.columns.map((c: any) => c.id)).toEqual(before);
+		const ui = (store as any).uiData.map((c: any) => ({ ...c, items: [...c.items] }));
+		const a = ui.find((c: any) => c.id === colA.id);
+		const b = ui.find((c: any) => c.id === colB.id);
+		const moved = a.items.find((i: any) => i.id === card.id);
+		a.items = a.items.filter((i: any) => i.id !== card.id);
+		b.items = [...b.items, moved];
+		ui.reverse();
+
+		expect(store.syncBoardState(ui)).toBe(true);
+		await vi.advanceTimersByTimeAsync(700);
+		vi.useRealTimers();
+
+		expect(board.findCardAndColumn(card.id)?.column.id).toBe(colB.id);
+		expect((store as any)._columnOrder).toEqual(orderBefore);
+		expect(board.columns.map((c: any) => c.id)).toEqual(orderBefore);
+		expect(publishCard).toHaveBeenCalledWith(board, card.id);
+		expect(publishBoard).not.toHaveBeenCalled();
 	});
 });

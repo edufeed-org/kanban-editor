@@ -331,8 +331,7 @@ Antworte NUR mit der Markdown-Zusammenfassung, ohne zusätzliche Erklärungen.`;
             deleteCard: (cardId: string) => boardStore.deleteCard(cardId),
             moveCard: (cardId: string, fromColumnId: string, toColumnId: string) => boardStore.moveCard(cardId, fromColumnId, toColumnId),
             updateBoardMeta: (updates: { name?: string; description?: string; tags?: string[] }) => boardStore.updateCurrentBoardMeta(updates),
-            publishColumnPatchBatch: (args: { columns?: Array<{ id: string; name?: string; color?: string }>; deletedColumnIds?: string[]; columnOrder?: string[]; cardIdsToPublish?: string[] }) =>
-              boardStore.publishColumnPatchBatch(args),
+            publishCardsBatch: (cardIds: string[]) => boardStore.publishCardsBatch(cardIds),
             publishBoardIfOwner: () => boardStore.publishBoardIfOwner()
           },
           triggerUpdate: () => console.warn('[AIPanel] triggerUpdate called - use boardStore API methods instead'),

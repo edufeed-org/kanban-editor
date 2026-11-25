@@ -1739,21 +1739,6 @@ export class BoardStore {
         }
     }
 
-    /**
-     * Publish the cards of a batched column change (AI populate / bulk ops).
-     * Column changes themselves go out with the owner's board event (30301).
-     */
-    public async publishColumnPatchBatch(args: {
-        columns?: Array<{ id: string; name?: string; color?: string }>;
-        deletedColumnIds?: string[];
-        columnOrder?: string[];
-        cardIdsToPublish?: string[];
-    }): Promise<void> {
-        if (Array.isArray(args.cardIdsToPublish) && args.cardIdsToPublish.length > 0) {
-            await this.publishCardsBatch(args.cardIdsToPublish);
-        }
-    }
-
     public async publishCardsBatch(cardIds: string[]): Promise<void> {
         if (!Array.isArray(cardIds) || cardIds.length === 0) return;
 
@@ -1837,15 +1822,12 @@ export class BoardStore {
             return false;
         }
 
-        // Column order lives in the owner's board event: a non-owner drag that reorders columns is rejected
-        const uiOrder = uiColumns.map(c => c.id);
-        if (
-            (uiOrder.length !== this._columnOrder.length || uiOrder.some((id, i) => id !== this._columnOrder[i])) &&
-            !PermissionChecks.canEditColumn(userRole, boardId)
-        ) {
-            this.dndSyncAbortToken++;
-            this.showPermissionDeniedToast('Du hast keine Berechtigung, Spalten zu verschieben.', userRole);
-            return false;
+        // Column order lives in the owner's board event: for a non-owner keep the store's order (a stale
+        // on-screen order must not drop the card move) and sync only the card positions
+        if (!PermissionChecks.canPublishBoard(userRole, boardId)) {
+            const pos = new Map(this._columnOrder.map((id, i) => [id, i]));
+            const rank = (id: string) => pos.get(id) ?? Number.MAX_SAFE_INTEGER;
+            uiColumns = [...uiColumns].sort((a, b) => rank(a.id) - rank(b.id));
         }
 
         // Sofort anwenden: Folge-Moves (z.B. Tastatur) lesen sonst einen veralteten uiData-Stand.
