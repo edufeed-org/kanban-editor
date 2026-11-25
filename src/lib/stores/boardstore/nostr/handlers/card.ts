@@ -150,7 +150,8 @@ export async function handleCardEvent(
 			}
 
 			// On a miss the raw `s` becomes the key: the store queues the card until that column arrives
-			cardProps.columnId = currentBoard.findColumnByStatus(cardProps.columnName)?.id ?? cardProps.columnName;
+			cardProps.columnId = (currentBoard.findColumnByStatus(cardProps.columnName)
+				?? currentBoard.findColumnByStatus(cardProps.legacyColumnName))?.id ?? cardProps.columnName;
 			console.log(`✅ Card ${cardProps.id} ist für aktuelles Board - normale Verarbeitung`);
 			boardStore.upsertCardFromNostr(cardProps);
 		} else {

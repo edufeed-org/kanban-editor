@@ -793,7 +793,7 @@ export class BoardOperations {
                 const cardProps = nostrEventToCard(event);
                 // Spalte über `s` auflösen (Name, Legacy-ID, sonst erste); ohne Spalten eine anlegen
                 const column = board.columns.length > 0
-                    ? board.resolveColumn(cardProps.columnName)
+                    ? board.resolveColumn(cardProps)
                     : board.addColumn({ name: cardProps.columnName || 'To Do' });
                 // Push directly: addCard() reassigns the array, which breaks before the board is in the store
                 column.cards.push(new Card({ ...cardProps, ...overrides }));

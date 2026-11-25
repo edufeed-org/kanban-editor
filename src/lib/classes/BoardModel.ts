@@ -493,10 +493,12 @@ export class Board {
         return shared ? column.id : column.name;
     }
 
-    /** Like findColumnByStatus, but falls back to the first column (load paths). */
-    resolveColumn(s: string | undefined): Column {
+    /** Load paths: `s`, then the legacy `col_label`, else the first column. */
+    resolveColumn(card: { columnName?: string; legacyColumnName?: string }): Column {
         if (this.columns.length === 0) throw new Error(`Board ${this.id} has no columns`);
-        return this.findColumnByStatus(s) ?? this.columns[0];
+        return this.findColumnByStatus(card.columnName)
+            ?? this.findColumnByStatus(card.legacyColumnName)
+            ?? this.columns[0];
     }
 
     findCardAndColumn(cardId: string): { card: Card; column: Column } | null {

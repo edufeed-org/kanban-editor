@@ -320,6 +320,8 @@ export function cardToNostrEvent(
 
 export type ParsedCard = CardProps & {
   columnName?: string;
+  /** legacy `col_label`: column fallback when `s` misses */
+  legacyColumnName?: string;
   archived: boolean;
   isTracker: boolean;
   updatedAtMs?: number;
@@ -424,6 +426,7 @@ export function nostrEventToCard(event: NostrEvent): ParsedCard {
     author,
     boardRef,
     columnName: tag('s'),
+    legacyColumnName: tag('col_label'),
     rank,
     archived: tag('archived') === '1',
     isTracker: tags.some(t => t[0] === 'k'),

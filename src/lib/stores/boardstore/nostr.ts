@@ -382,7 +382,9 @@ export class NostrIntegration {
 
             const processedCards = visible.map((cardEvent) => {
                 const cardProps = parse(cardEvent);
-                if (cardProps && isLegacyCardEvent(cardEvent)) legacyCards.add(cardProps);
+                // A legacy card placed only by the first-column fallback is shown but never migrated there
+                const resolved = cardProps && (board.findColumnByStatus(cardProps.columnName) ?? board.findColumnByStatus(cardProps.legacyColumnName));
+                if (resolved && isLegacyCardEvent(cardEvent)) legacyCards.add(cardProps);
                 return cardProps;
             });
 

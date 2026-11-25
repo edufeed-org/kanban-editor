@@ -971,7 +971,7 @@ export class BoardStore {
                     return false;
                 }
 
-                cardProps.columnId = this.board.resolveColumn(cardProps.columnName).id;
+                cardProps.columnId = this.board.resolveColumn(cardProps).id;
 
                 // Card via Secondary Action upserten (inkl. Preserve-Comments + Rank + LWW in BoardOperations)
                 // true = the card is on this.board (rejected e.g. when tombstoned locally)
@@ -3354,7 +3354,7 @@ export class BoardStore {
             if (cardProps.archived) {
                 if (!BoardOperations.applyCardTombstone(tempBoard, cardProps)) return;
             } else {
-                cardProps.columnId = tempBoard.resolveColumn(cardProps.columnName).id;
+                cardProps.columnId = tempBoard.resolveColumn(cardProps).id;
                 BoardOperations.upsertCardFromNostr(tempBoard, cardProps);
             }
             

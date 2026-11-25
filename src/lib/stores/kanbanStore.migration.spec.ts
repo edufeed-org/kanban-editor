@@ -196,6 +196,39 @@ describe('BoardStore owner migration to NIP-100 v2', () => {
 		expect(sm.published.map((e) => e.tags.find((t: string[]) => t[0] === 'd')[1])).toEqual(['c2']);
 	});
 
+	describe('legacy column resolution by col_label', () => {
+		beforeEach(() => {
+			(store as any).board.addColumn({ id: 'col-2', name: 'Doing' });
+			BoardStorage.saveBoard((store as any).board);
+		});
+		const withS = (e: NostrEvent, s: string, colLabel: string): NostrEvent => ({
+			...e,
+			tags: e.tags.map((t) => (t[0] === 's' ? ['s', s] : t[0] === 'col_label' ? ['col_label', colLabel] : t))
+		});
+		const columnOf = (id: string) => (store as any).board.findCardAndColumn(id)?.column.name;
+
+		it("a legacy card whose s misses is placed by col_label and migrated with that column's name", async () => {
+			mockRelay([withS(legacyCard('l1', 'c1', OWNER, now - 90), 'gone-id', 'Doing')]);
+
+			const { batch } = await settle(() => store.loadBoard(BOARD, { skipLastAccessed: true }));
+
+			expect(columnOf('c1')).toBe('Doing');
+			expect(batch.mock.calls[0][0]).toEqual(['c1']);
+			const e = sm.published.find((x) => x.kind === 30302);
+			expect(e.tags.find((t: string[]) => t[0] === 's')[1]).toBe('Doing');
+		});
+
+		it('a legacy card whose s and col_label both miss is shown in the first column and not republished', async () => {
+			mockRelay([withS(legacyCard('l1', 'c1', OWNER, now - 90), 'gone-id', 'Gone')]);
+
+			const { batch } = await settle(() => store.loadBoard(BOARD, { skipLastAccessed: true }));
+
+			expect(columnOf('c1')).toBe('Todo');
+			expect(batch).not.toHaveBeenCalled();
+			expect(sm.published).toEqual([]);
+		});
+	});
+
 	it('owner: legacy board with v2 cards republishes only the board event', async () => {
 		mockRelay([legacyBoardEvent, v2Card('v1', 'c1', now - 90)]);
 

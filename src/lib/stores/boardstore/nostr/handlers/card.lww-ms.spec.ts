@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { handleCardEvent } from './card';
+import { Board } from '../../../../classes/BoardModel.js';
 
 function createBoardMock(overrides?: {
 	updatedAt?: string;
@@ -125,5 +126,18 @@ describe('handleCardEvent tombstone for a card not on the board', () => {
 		await handleCardEvent(ctx as any, event('old', 1_000_000) as any, board as any, boardStore as any);
 
 		expect(boardStore.upsertCardFromNostr).not.toHaveBeenCalled();
+	});
+});
+
+describe('handleCardEvent legacy col_label', () => {
+	it('resolves a missed s by col_label before queueing', async () => {
+		const board = new Board({ id: 'board-1', name: 'B', columns: [{ id: 'col-doing', name: 'Doing', cards: [] }] });
+		const boardStore = { upsertCardFromNostr: vi.fn() };
+		const ctx = { processedEvents: new Set<string>(), cardDeletionTimestamps: new Map<string, number>(), syncManager: { isMyEvent: () => false, clearMyEvent: () => {} } };
+		const event = { id: 'e1', kind: 30302, created_at: 1000, content: '', tags: [['d', 'c1'], ['a', '30301:pk:board-1'], ['s', 'gone-id'], ['col_label', 'Doing']] };
+
+		await handleCardEvent(ctx as any, event as any, board as any, boardStore as any);
+
+		expect(boardStore.upsertCardFromNostr.mock.calls[0][0].columnId).toBe('col-doing');
 	});
 });
