@@ -2,6 +2,8 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { 
+    boardToNostrEvent,
+    nostrEventToBoard,
     cardToNostrEvent, 
     createCommentEvent, 
     createColumnOrderPatchEvent, 
@@ -21,7 +23,7 @@ import {
     cacheShortlink,
     EVENT_KINDS
 } from './nostrEvents.js';
-import { Card } from '../classes/BoardModel.js';
+import { Card, Board } from '../classes/BoardModel.js';
 import { query } from '$lib/nostr/pool';
 import * as nip19 from 'nostr-tools/nip19';
 
@@ -729,4 +731,32 @@ describe('nostrEvents - builders return unsigned templates', () => {
         expect(ev).not.toHaveProperty('id');
         expect(ev.tags).toContainEqual(['e', 'evt-1']);
     });
+});
+
+describe('nostrEvents - Board event v2', () => {
+  const OWNER = 'a'.repeat(64);
+  const M1 = 'b'.repeat(64);
+  it('board v2: empty content, alt, one t per tag, no owner p-tag', () => {
+    const b = new Board({ id: 'b1', name: 'N', description: 'desc', author: OWNER, maintainers: [M1], tags: ['x', 'y'] });
+    const e = boardToNostrEvent(b);
+    expect(e.content).toBe('');
+    expect(e.tags).toContainEqual(['alt', 'Kanban board: N']);
+    expect(e.tags.filter(t => t[0] === 't')).toEqual([['t', 'x'], ['t', 'y']]);
+    expect(e.tags.filter(t => t[0] === 'p')).toEqual([['p', M1]]);
+    expect(e.tags.some(t => t[0] === 'a')).toBe(false);
+  });
+  it('board parse: owner is event.pubkey; legacy owner p-tag and multi-value t are tolerated', () => {
+    const p = nostrEventToBoard({ kind: 30301, pubkey: OWNER, created_at: 1, id: 'i', sig: 's', content: 'legacy desc',
+      tags: [['d', 'b1'], ['title', 'N'], ['p', OWNER], ['p', M1], ['t', 'x', 'y'], ['t', 'z']] });
+    expect(p.author).toBe(OWNER);
+    expect(p.maintainers).toEqual([M1]);
+    expect(p.tags).toEqual(['x', 'y', 'z']);
+    expect(p.description).toBe('legacy desc');
+  });
+  it('board parse: foreign board without p-tags has owner pubkey and no maintainers', () => {
+    const p = nostrEventToBoard({ kind: 30301, pubkey: OWNER, created_at: 1, id: 'i', sig: 's', content: '',
+      tags: [['d', 'b1'], ['title', 'N'], ['col', 'todo', 'To Do', '0']] });
+    expect(p.author).toBe(OWNER);
+    expect(p.maintainers).toEqual([]);
+  });
 });

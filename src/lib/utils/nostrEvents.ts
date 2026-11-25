@@ -229,6 +229,7 @@ export function boardToNostrEvent(board: Board): EventTemplate {
   const tags: string[][] = [
     ['d', board.id],
     ['title', board.name],
+    ['alt', `Kanban board: ${board.name}`],
   ];
 
   // Optional fields
@@ -251,12 +252,8 @@ export function boardToNostrEvent(board: Board): EventTemplate {
     ]);
   });
 
-  // Add author (p-tag) - only if available
+  // Owner = event.pubkey (no p-tag); p-tags are maintainers only
   const owner = board.author;
-  if (owner) {
-    // Convert display name to hex pubkey if needed (TODO: implement if storing names)
-    tags.push(['p', owner]);
-  }
 
   // Add maintainers (co-editors) – never include owner (sonst Owner erscheint als Editor)
   if (board.maintainers && board.maintainers.length > 0) {
@@ -270,7 +267,7 @@ export function boardToNostrEvent(board: Board): EventTemplate {
 
   // Add board tags
   if (board.tags && board.tags.length > 0) {
-    tags.push(['t', ...board.tags]);
+    board.tags.forEach(t => tags.push(['t', t]));
   }
 
   // Add CC License
@@ -279,7 +276,6 @@ export function boardToNostrEvent(board: Board): EventTemplate {
   }
 
   event.tags = tags;
-  event.content = board.description || ''; // Optional markdown description
 
   return event;
 }
@@ -309,24 +305,17 @@ export function nostrEventToBoard(event: NostrEvent): BoardProps {
   const stateTag = tags.find(t => t[0] === 'state');
   const publishState = stateTag ? (stateTag[1] as any) : 'private';
 
-  // p-tags (NIP-51 compliant): First p-tag is always the canonical owner (author)
-  // Remaining p-tags are maintainers/editors
-  // 🔴 CRITICAL FIX: Do NOT use event.pubkey as author, because when an editor
-  // publishes an update, event.pubkey would be the editor, causing ownership to shift!
-  const pTags = tags
-    .filter(t => t[0] === 'p')
-    .map(t => t[1])
-    .filter((p): p is string => typeof p === 'string' && p.length > 0);
-
-  const author = pTags.length > 0 ? pTags[0] : event.pubkey; // First p-tag is canonical owner
-  const hasPTags = pTags.length > 0;
-
-  // Maintainers = all p-tags except the first one (which is the owner)
-  // Normalize: de-dup und Owner entfernen (Owner darf nicht in maintainers stehen)
+  // Owner is event.pubkey; p-tags are maintainers (a legacy owner p-tag is dropped)
+  const author = event.pubkey;
   const maintainers = Array.from(
-    new Set(pTags.slice(1).filter(p => p !== author))
+    new Set(
+      tags
+        .filter(t => t[0] === 'p')
+        .map(t => t[1])
+        .filter((p): p is string => typeof p === 'string' && p.length > 0 && p !== author)
+    )
   );
-  
+
   // NOTE: Followers (viewers) come from separate Kind 30000 Follow Set events (NIP-51)
   // They should NOT be in the Kind 30301 event p-tags
   const followers: string[] = [];
@@ -341,8 +330,7 @@ export function nostrEventToBoard(event: NostrEvent): BoardProps {
   }));
 
   // Board tags
-  const tTag = tags.find(t => t[0] === 't');
-  const boardTags = tTag ? tTag.slice(1) : [];
+  const boardTags = tags.filter(t => t[0] === 't').flatMap(t => t.slice(1));
 
   // License
   const licenseTag = tags.find(t => t[0] === 'license');
@@ -360,9 +348,7 @@ export function nostrEventToBoard(event: NostrEvent): BoardProps {
     columns,
     publishState,
     author,
-    // ⚡ CRITICAL: If p-tags are present, empty maintainers MUST clear local editors
-    // (e.g., owner-only p-tags after editor removal)
-    maintainers: hasPTags ? maintainers : undefined,
+    maintainers,
     followers: followers.length > 0 ? followers : undefined, // Populated from Kind 30000 Follow Set
     tags: boardTags,
     ccLicense,
