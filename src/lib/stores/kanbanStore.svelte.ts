@@ -6,6 +6,7 @@ import { defaultRelays, hintRelays, query } from '$lib/nostr/pool';
 import { initializeSyncManager } from './syncManager.svelte.js';
 import { generateDTag } from '../utils/idGenerator.js';
 import type { Filter, NostrEvent } from 'nostr-tools';
+import type { ParsedCard } from '../utils/nostrEvents.js';
 import {
     BoardStorage,
     NostrIntegration,
@@ -953,7 +954,8 @@ export class BoardStore {
         const targetBoardId = board.id;
 
         await this.nostrIntegration.loadCardsForBoard(board, (cardProps: any) => {
-            console.log('🃏 Card vom Relay geladen:', cardProps.id, 'für Spalte:', cardProps.columnId);
+            // Tracker cards (any `k` tag) are skipped until the tracker spec ships
+            if (cardProps.isTracker) return;
 
             try {
                 // ⚠️ Wichtig: Card-Loads können asynchron eintreffen.
@@ -963,31 +965,7 @@ export class BoardStore {
                     return;
                 }
 
-                // Finde Zielspalte im AKTUELLEN Board (das ist hier garantiert targetBoardId)
-                let targetColumn = this.board.findColumn((cardProps as any).columnId);
-
-                // Fallback: Name-basiertes Matching
-                if (!targetColumn && (cardProps as any).columnName) {
-                    targetColumn = this.board.columns.find(
-                        (col) => col.name.toLowerCase() === String((cardProps as any).columnName || '').toLowerCase()
-                    );
-                    if (targetColumn) {
-                        console.log(`✅ Column matched by name: "${(cardProps as any).columnName}"`);
-                        (cardProps as any).columnId = targetColumn.id;
-                    }
-                }
-
-                // Letzter Fallback: Erste Spalte
-                if (!targetColumn && this.board.columns.length > 0) {
-                    targetColumn = this.board.columns[0];
-                    console.log(`⚠️ Using first column as fallback: "${targetColumn.name}"`);
-                    (cardProps as any).columnId = targetColumn.id;
-                }
-
-                if (!targetColumn) {
-                    console.error(`❌ No column found for card ${cardProps.id}`);
-                    return;
-                }
+                cardProps.columnId = this.board.resolveColumn(cardProps.columnName).id;
 
                 // Card via Secondary Action upserten (inkl. Preserve-Comments + Rank + LWW in BoardOperations)
                 BoardOperations.upsertCardFromNostr(this.board, cardProps);
@@ -1695,6 +1673,7 @@ export class BoardStore {
             this.showPermissionDeniedToast('Du hast keine Berechtigung, Spalten zu erstellen.', userRole);
             return ''; // Silently fail - Permission denied message already shown
         }
+        this.assertUniqueColumnName(name);
         
         const columnId = BoardOperations.createColumn(this.board, name, color);
         
@@ -1733,6 +1712,8 @@ export class BoardStore {
             this.showPermissionDeniedToast('Du hast keine Berechtigung, Spalten zu bearbeiten.', userRole);
             return; // Silently fail - Permission denied message already shown
         }
+        if (typeof updates.name === 'string') this.assertUniqueColumnName(updates.name, columnId);
+        const oldName = this.board.findColumn(columnId)?.name;
         
         if (BoardOperations.updateColumn(this.board, columnId, updates)) {
             // Wir publizieren hier manuell (Owner: 30301, Editor: Column-Patch), daher publish=false.
@@ -1740,6 +1721,11 @@ export class BoardStore {
 
             if (PermissionChecks.canPublishBoard(userRole, boardId)) {
                 void this.publishBoardAsync();
+                // Cards carry the column NAME in `s`, so a rename must republish them
+                const column = this.board.findColumn(columnId);
+                if (column && column.name !== oldName && column.cards.length > 0) {
+                    void this.publishCardsBatch(column.cards.map(c => c.id));
+                }
             } else {
                 const namePatch = typeof updates.name === 'string' ? updates.name.trim() : '';
                 const colorPatch = typeof updates.color === 'string' ? updates.color : '';
@@ -1752,6 +1738,14 @@ export class BoardStore {
                     void this.publishColumnPatchAsync({ columns: [patchEntry] });
                 }
             }
+        }
+    }
+
+    /** Column names are the cards' `s` key, so they must be unique (case-insensitive, trimmed). */
+    private assertUniqueColumnName(name: string, exceptColumnId?: string): void {
+        const key = name.trim().toLowerCase();
+        if (this.board.columns.some(c => c.id !== exceptColumnId && c.name.trim().toLowerCase() === key)) {
+            throw new Error('Column name already exists');
         }
     }
 
@@ -3291,18 +3285,13 @@ export class BoardStore {
         // Instead: Create Card instance and push directly to column.cards array
         for (const cardEvent of cardEventArray) {
             try {
-                const cardProps = nostrEventToCard(cardEvent) as CardProps & { columnName?: string };
-                if (!cardProps.id) continue;
+                const cardProps = nostrEventToCard(cardEvent);
+                if (!cardProps.id || cardProps.isTracker) continue;
 
-                // Finde oder erstelle Spalte (columnName kommt via @ts-ignore aus nostrEventToCard)
-                const columnName = cardProps.columnName || 'To Do';
-                let column = board.columns.find(c => c.name === columnName);
-                
-                if (!column) {
-                    // Spalte existiert nicht im Board Event, erstelle sie
-                    column = board.addColumn({ name: columnName });
-                    console.log(`📁 Spalte erstellt: ${columnName}`);
-                }
+                // Spalte über `s` auflösen (Name, Legacy-ID, sonst erste); ohne Spalten eine anlegen
+                const column = board.columns.length > 0
+                    ? board.resolveColumn(cardProps.columnName)
+                    : board.addColumn({ name: cardProps.columnName || 'To Do' });
 
                 // Prüfe ob Card bereits existiert
                 const existingCard = column.findCard(cardProps.id);
@@ -3620,7 +3609,7 @@ export class BoardStore {
      * KEIN Publish zu Nostr (publish: false)
      * KEIN triggerUpdate (kein UI-Update, da Board nicht geöffnet)
      */
-    public upsertCardToBackgroundBoard(boardId: string, cardProps: CardProps): void {
+    public upsertCardToBackgroundBoard(boardId: string, cardProps: ParsedCard): void {
         // console.log(`📦 upsertCardToBackgroundBoard: Board ${boardId}, Card ${cardProps.id}`);
         
         // ⚡ FIX: Prüfe ob Board noch in boardIds existiert (nicht gelöscht!)
@@ -3643,6 +3632,7 @@ export class BoardStore {
             
             // 2. Rekonstruiere Board-Instanz (ohne Reaktivität!)
             const tempBoard = BoardStorage.reconstructBoard(boardData);
+            cardProps.columnId = tempBoard.resolveColumn(cardProps.columnName).id;
             
             // 3. Füge/Update Card in tempBoard
             BoardOperations.upsertCardFromNostr(tempBoard, cardProps);

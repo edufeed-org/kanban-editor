@@ -336,9 +336,13 @@
 				boardStore.updateColumn(columnId, { name: editName });
 			} catch (error) {
 				console.error('❌ Fehler beim Umbenennen:', error);
-				showEditorPermissionToast(
-					'Du brauchst Editorrechte, um Spalten umzubenennen.'
-				);
+				if (error instanceof Error && error.message === 'Column name already exists') {
+					toast.error('Eine Spalte mit diesem Namen gibt es schon.');
+				} else {
+					showEditorPermissionToast(
+						'Du brauchst Editorrechte, um Spalten umzubenennen.'
+					);
+				}
 				// Setze den Namen zurück
 				editName = name;
 			}

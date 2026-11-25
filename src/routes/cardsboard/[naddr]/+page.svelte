@@ -18,7 +18,7 @@
     import { boardStore } from '$lib/stores/kanbanStore.svelte.js';
     import { authStore } from '$lib/stores/authStore.svelte.js';
     import { followBoardState } from '$lib/stores/followBoardState.svelte.js';
-    import { Board, Card, Column, type CardProps } from '$lib/classes/BoardModel.js';
+    import { Board, Card, Column } from '$lib/classes/BoardModel.js';
     import { BoardStorage } from '$lib/stores/boardstore/storage.js';
     import * as nip19 from 'nostr-tools/nip19';
     import { hintRelays, query } from '$lib/nostr/pool';
@@ -147,18 +147,13 @@
         
         for (const event of cardEvents) {
             try {
-                const cardProps = nostrEventToCard(event) as CardProps & { columnName?: string };
-                if (!cardProps.id) continue;
+                const cardProps = nostrEventToCard(event);
+                if (!cardProps.id || cardProps.isTracker) continue;
 
-                // Finde oder erstelle Spalte (columnName kommt via @ts-ignore aus nostrEventToCard)
-                const columnName = cardProps.columnName || 'To Do';
-                let column = board.columns.find(c => c.name === columnName);
-                
-                if (!column) {
-                    // Spalte existiert nicht im Board Event, erstelle sie
-                    column = board.addColumn({ name: columnName });
-                    console.log(`📁 Spalte erstellt: ${columnName}`);
-                }
+                // Spalte über `s` auflösen (Name, Legacy-ID, sonst erste); ohne Spalten eine anlegen
+                const column = board.columns.length > 0
+                    ? board.resolveColumn(cardProps.columnName)
+                    : board.addColumn({ name: cardProps.columnName || 'To Do' });
 
                 // Prüfe ob Card bereits existiert
                 const existingCard = column.findCard(cardProps.id);

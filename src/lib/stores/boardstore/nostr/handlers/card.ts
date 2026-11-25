@@ -48,11 +48,13 @@ export async function handleCardEvent(
 		// Deserialisiere Card-Event
 		const { nostrEventToCard } = await import('../../../../utils/nostrEvents.js');
 		const cardProps = nostrEventToCard(cardEvent);
+		// Tracker cards (any `k` tag) are skipped until the tracker spec ships
+		if (cardProps.isTracker) return;
 
 		// Prefer ms timestamp from custom tag (ts) for deterministic LWW.
 		// Fallback to created_at (seconds) when not present.
 		const eventTimeMs = (() => {
-			const ms = (cardProps as any).updatedAtMs;
+			const ms = cardProps.updatedAtMs;
 			if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) return ms;
 			return unixSecondsToMs(cardEvent.created_at);
 		})();
@@ -116,12 +118,6 @@ export async function handleCardEvent(
 			);
 		}
 
-		// columnId ist KRITISCH - ohne geht nichts!
-		if (!cardProps.columnId) {
-			console.error(`❌ Card ${cardProps.id} hat keine columnId!`);
-			return;
-		}
-
 		// 🔒 Authorization Guard: Nur Owner + Maintainers dürfen Card-Events anwenden
 		const eventPubkey = typeof cardEvent.pubkey === 'string' ? cardEvent.pubkey : '';
 
@@ -143,6 +139,7 @@ export async function handleCardEvent(
 				}
 			}
 
+			cardProps.columnId = currentBoard.resolveColumn(cardProps.columnName).id;
 			console.log(`✅ Card ${cardProps.id} ist für aktuelles Board - normale Verarbeitung`);
 			boardStore.upsertCardFromNostr(cardProps);
 		} else {

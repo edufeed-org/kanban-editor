@@ -76,7 +76,11 @@
 		pendingScrollToNewColumn = true;
 
 		try {
-			boardStore.createColumn('Neue Spalte');
+			// Column names must be unique: "Neue Spalte", "Neue Spalte 2", …
+			const taken = new Set(columns.map((c) => c.name.trim().toLowerCase()));
+			let name = 'Neue Spalte';
+			for (let i = 2; taken.has(name.toLowerCase()); i++) name = `Neue Spalte ${i}`;
+			boardStore.createColumn(name);
 		} catch (error) {
 			pendingScrollToNewColumn = false;
 			console.error('❌ Fehler beim Erstellen der Spalte:', error);

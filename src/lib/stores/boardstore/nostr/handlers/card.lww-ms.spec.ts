@@ -17,6 +17,7 @@ function createBoardMock(overrides?: {
 		id: 'board-1',
 		author: 'pubkey',
 		__card: card,
+		resolveColumn: () => column,
 		findCardAndColumn: vi.fn(() => ({ card, column })),
 	};
 }

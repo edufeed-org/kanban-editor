@@ -14,6 +14,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { handleCardEvent } from './card';
+import { Board } from '../../../../classes/BoardModel.js';
 
 const OWNER_PUBKEY = 'owner-pubkey-hex-0000';
 const EDITOR_PUBKEY = 'editor-pubkey-hex-1111';
@@ -48,6 +49,7 @@ function createBoard(overrides?: {
 			if (!pubkey) return false;
 			return pubkey === author || maintainers.includes(pubkey);
 		},
+		resolveColumn: () => ({ id: 'col-1' }),
 		findCardAndColumn: vi.fn(() => {
 			if (overrides?.cardUpdatedAt) {
 				return {
@@ -288,6 +290,29 @@ describe('handleCardEvent Authorization Guard', () => {
 		await handleCardEvent(ctx as any, event as any, board as any, boardStore);
 
 		// Even though owner is authorized, LWW rejects because local is newer
+		expect(boardStore.upsertCardFromNostr).not.toHaveBeenCalled();
+	});
+
+	// --- NIP-100 v2: column by name, tracker cards skipped ---
+
+	it('places a v2 card by column name (no ext tags)', async () => {
+		const board = new Board({ id: 'board-1', name: 'B', author: OWNER_PUBKEY,
+			columns: [{ id: 'c-a', name: 'To Do' }, { id: 'c-b', name: 'In Progress' }] });
+		const event = { id: 'ev-v2', kind: 30302, pubkey: OWNER_PUBKEY, created_at: Math.floor(Date.now() / 1000), content: '',
+			tags: [['d', 'card-9'], ['a', `30301:${OWNER_PUBKEY}:board-1`], ['title', 'K'], ['s', 'In Progress']] };
+
+		await handleCardEvent(ctx as any, event as any, board, boardStore);
+
+		expect(boardStore.upsertCardFromNostr).toHaveBeenCalledWith(expect.objectContaining({ id: 'card-9', columnId: 'c-b' }));
+	});
+
+	it('ignores tracker cards (k tag)', async () => {
+		const board = createBoard();
+		const event = createCardEvent(OWNER_PUBKEY);
+		event.tags.push(['k', '30142']);
+
+		await handleCardEvent(ctx as any, event as any, board as any, boardStore);
+
 		expect(boardStore.upsertCardFromNostr).not.toHaveBeenCalled();
 	});
 });

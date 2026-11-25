@@ -477,6 +477,16 @@ export class Board {
         return this.columns.find(column => column.id === columnId);
     }
 
+    /** Column for a card's `s` tag: exact name, case-insensitive name, legacy column id, else first column. */
+    resolveColumn(s: string | undefined): Column {
+        if (this.columns.length === 0) throw new Error(`Board ${this.id} has no columns`);
+        const key = (s ?? '').toLowerCase();
+        return this.columns.find(c => c.name === s)
+            ?? this.columns.find(c => c.name.toLowerCase() === key)
+            ?? this.columns.find(c => c.id === s)
+            ?? this.columns[0];
+    }
+
     findCardAndColumn(cardId: string): { card: Card; column: Column } | null {
         for (const column of this.columns) {
             const card = column.findCard(cardId);
