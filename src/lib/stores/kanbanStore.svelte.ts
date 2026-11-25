@@ -1003,17 +1003,18 @@ export class BoardStore {
             console.log('✅ Alle Cards vom Relay geladen und synchronisiert');
             // The board flag is consumed here, so only the load that fetched the board event sees it
             const legacyBoard = this.nostrIntegration.legacyBoardIds.delete(targetBoardId);
-            if (legacyBoard || cardLoad.legacy) this.migrateLegacyBoard();
+            if (legacyBoard || cardLoad.legacyCardIds.length > 0) this.migrateLegacyBoard(legacyBoard, cardLoad.legacyCardIds);
         } else {
             console.log('ℹ️ Cards geladen, aber Board wurde gewechselt - kein UI-Update für altes Board');
         }
     }
 
     /**
-     * Owner migration (spec "Migration"): republish a legacy board and all its cards in NIP-100 v2.
-     * Runs once per active-board load, after the card load; idempotent because the next load's fold sees v2.
+     * Owner migration (spec "Migration"): republish the board event if it is legacy, and only the cards
+     * whose winning version is legacy. Runs once per active-board load, after the card load; idempotent
+     * because the next load's fold sees v2.
      */
-    private migrateLegacyBoard(): void {
+    private migrateLegacyBoard(legacyBoard: boolean, legacyCardIds: string[]): void {
         const me = authStore.getPubkey();
         if (!me || this.board.author !== me) return;
         if (!PermissionChecks.canPublishBoard(this.getCurrentUserRole(), this.board.id)) return;
@@ -1022,16 +1023,19 @@ export class BoardStore {
         const publishState = this.board.publishState || 'private';
         if (getTargetRelays({ publishState, privatePublishingMode, relaysPublic, relaysPrivate }).length === 0) return;
 
-        this.dedupeColumnNames();
-        const cards = this.board.columns.flatMap(c => c.cards);
+        // Renamed duplicates change the board and republish those columns' cards themselves
+        const renamed = this.dedupeColumnNames();
+        const cards = legacyCardIds
+            .map(id => this.board.findCardAndColumn(id)?.card)
+            .filter((c): c is NonNullable<typeof c> => !!c);
         // Fresh ts: the v2 version must win the fold against every legacy version, incl. a maintainer's.
         // Known limit: a maintainer's legacy ts ahead of the owner's clock keeps winning until the clock passes it.
         for (const card of cards) card.update({});
         this.triggerUpdate({ publish: false });
 
-        console.log(`🔁 Migrating legacy board ${this.board.id} to NIP-100 v2 (${cards.length} cards)`);
-        this.publishBoardIfOwner();
-        void this.publishCardsBatch(cards.map(c => c.id));
+        console.log(`🔁 Migrating board ${this.board.id} to NIP-100 v2 (board: ${legacyBoard || renamed}, ${cards.length} cards)`);
+        if (legacyBoard || renamed) this.publishBoardIfOwner();
+        if (cards.length > 0) void this.publishCardsBatch(cards.map(c => c.id));
     }
 
     /**

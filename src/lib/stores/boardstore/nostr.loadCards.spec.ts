@@ -114,7 +114,7 @@ describe('NostrIntegration.loadCardsForBoard() folding', () => {
 		expect(onCardLoaded.mock.calls[0][0]).toMatchObject({ id: 'c1', archived: true, eventId: 'e2' });
 	});
 
-	describe('legacy flag', () => {
+	describe('legacy card ids', () => {
 		const board = () => new Board({ id: 'b1', name: 'b1', author: OWNER, maintainers: [M1], columns: [{ id: 'col-a', name: 'A', cards: [] }] });
 		const legacy = (id: string, d: string, extra: string[][] = []) =>
 			ev({ id, pubkey: OWNER, created_at: 10, content: 'body', tags: [['d', d], ['a', `30301:${OWNER}:b1`], ['title', d], ['s', 'A'], ['col_label', 'A'], ...extra] });
@@ -127,12 +127,12 @@ describe('NostrIntegration.loadCardsForBoard() folding', () => {
 
 		it('archived and tracker winners that are legacy-shaped do not count', async () => {
 			const r = await load([legacy('e1', 'c1', [['archived', '1']]), legacy('e2', 'c2', [['k', '30023']])], () => true);
-			expect(r).toEqual({ legacy: false });
+			expect(r).toEqual({ legacyCardIds: [] });
 		});
 
 		it('only counts legacy winners the callback accepted', async () => {
-			expect(await load([legacy('e1', 'c1')], () => false)).toEqual({ legacy: false });
-			expect(await load([legacy('e1', 'c1')], () => true)).toEqual({ legacy: true });
+			expect(await load([legacy('e1', 'c1')], () => false)).toEqual({ legacyCardIds: [] });
+			expect(await load([legacy('e1', 'c1'), legacy('e2', 'c2'), ev({ id: 'e3', pubkey: OWNER, created_at: 10, tags: [['d', 'c3'], ['a', `30301:${OWNER}:b1`], ['s', 'A']] })], () => true)).toEqual({ legacyCardIds: ['c1', 'c2'] });
 		});
 	});
 });

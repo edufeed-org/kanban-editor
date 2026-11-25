@@ -311,17 +311,17 @@ export class NostrIntegration {
     public async loadCardsForBoard(
         board: Board,
         onCardLoaded: (cardProps: any) => boolean
-    ): Promise<{ legacy: boolean }> {
+    ): Promise<{ legacyCardIds: string[] }> {
         if (!this.ready) {
             console.log('[NostrIntegration] ℹ️ Nostr not initialized, skip loadCardsForBoard');
-            return { legacy: false };
+            return { legacyCardIds: [] };
         }
 
         const pubkey = getCurrentPubkeyOrNull();
 
         if (!pubkey) {
             console.log('[NostrIntegration] ℹ️ No pubkey, skip loadCardsForBoard');
-            return { legacy: false };
+            return { legacyCardIds: [] };
         }
 
         // Cards referenzieren Boards via `a`-Tag: `30301:<author>:<d>`.
@@ -335,7 +335,7 @@ export class NostrIntegration {
 
         if (boardRefAuthors.length === 0) {
             console.log('[NostrIntegration] ℹ️ No boardRef authors available, skip loadCardsForBoard');
-            return { legacy: false };
+            return { legacyCardIds: [] };
         }
 
         try {
@@ -350,7 +350,7 @@ export class NostrIntegration {
 
             if (cardEvents.length === 0) {
                 console.log('[NostrIntegration] ℹ️ No cards found on Nostr for board:', board.id);
-                return { legacy: false };
+                return { legacyCardIds: [] };
             }
 
             console.log('[NostrIntegration] 🃏 Found', cardEvents.length, 'card(s) on relay for board:', board.name);
@@ -366,7 +366,7 @@ export class NostrIntegration {
 
             // Only winners the store accepted count: a stale legacy version that lost the fold, a hidden
             // archive/tracker or a card the store rejects is never republished and would re-trigger migration.
-            let legacy = false;
+            const legacyCardIds: string[] = [];
             const legacyCards = new Set<object>();
 
             const parse = (cardEvent: NostrEvent) => {
@@ -399,7 +399,7 @@ export class NostrIntegration {
             
             let loadedCount = 0;
             for (const cardProps of validCards) {
-                if (onCardLoaded(cardProps) && legacyCards.has(cardProps)) legacy = true;
+                if (onCardLoaded(cardProps) && legacyCards.has(cardProps)) legacyCardIds.push(cardProps.id!);
                 loadedCount++;
             }
 
@@ -415,10 +415,10 @@ export class NostrIntegration {
             }
 
             console.log('[NostrIntegration] ✅ Finished loading cards for board:', board.name, `(${loadedCount} loaded in parallel)`);
-            return { legacy };
+            return { legacyCardIds };
         } catch (error) {
             console.error('[NostrIntegration] ❌ Error while loading cards from Nostr:', error);
-            return { legacy: false };
+            return { legacyCardIds: [] };
         }
     }
 

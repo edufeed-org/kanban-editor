@@ -178,8 +178,32 @@ describe('BoardStore owner migration to NIP-100 v2', () => {
 
 		const { board, batch } = await settle(() => store.loadBoard(BOARD, { skipLastAccessed: true }));
 
-		expect(board).toHaveBeenCalledTimes(1);
+		// the board event was not seen as legacy, so only the cards are republished
+		expect(board).not.toHaveBeenCalled();
 		expect([...batch.mock.calls[0][0]].sort()).toEqual(['c1', 'c2']);
+	});
+
+	it('owner: v2 board with one legacy card republishes only that card', async () => {
+		mockRelay([v2BoardEvent, v2Card('v1', 'c1', now - 90), legacyCard('l2', 'c2', OWNER, now - 95)]);
+
+		const { board, batch } = await settle(() => store.loadBoardsFromNostr());
+
+		const c1 = (store as any).board.columns[0].cards.find((c: any) => c.id === 'c1');
+		expect(c1.updatedAt).toBe(new Date((now - 90) * 1000).toISOString());
+		expect(board).not.toHaveBeenCalled();
+		expect(batch).toHaveBeenCalledTimes(1);
+		expect(batch.mock.calls[0][0]).toEqual(['c2']);
+		expect(sm.published.map((e) => e.tags.find((t: string[]) => t[0] === 'd')[1])).toEqual(['c2']);
+	});
+
+	it('owner: legacy board with v2 cards republishes only the board event', async () => {
+		mockRelay([legacyBoardEvent, v2Card('v1', 'c1', now - 90)]);
+
+		const { board, batch } = await settle(() => store.loadBoardsFromNostr());
+
+		expect(board).toHaveBeenCalledTimes(1);
+		expect(batch).not.toHaveBeenCalled();
+		expect(sm.published.map((e) => e.kind)).toEqual([30301]);
 	});
 
 	it('maintainer: a legacy board is not migrated', async () => {
