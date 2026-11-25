@@ -383,15 +383,17 @@ Der aktuelle Stand der Codebase zeigt folgende Struktur:
 
 ### Event-Mapping
 
-Die Klassenstruktur wird auf Nostr Events gemäß **Kanban-NIP** (NIP-30301/30302) abgebildet:
+Die Klassenstruktur wird auf Nostr Events gemäß **Kanban-NIP** (NIP-30301/30302, Wire-Format v2 wie Kanbanstr/NoorNote) abgebildet:
 
 | Klasse/Konzept | Nostr Event Kind | Event-Typ | Beschreibung |
 |----------------|------------------|-----------|--------------|
 | `Board` | 30301 | Parametrized Replaceable | Board-Definition mit Spalten |
-| `Column` | - | Tag in 30301 | `["col", "id", "name", "order"]` |
-| `Card` | 30302 | Parametrized Replaceable | Einzelne Karte mit Status |
-| `Comment` | 1 | Regular | Text Note mit `a`-tag Referenz |
+| `Column` | - | Tag in 30301 | `["col", "id", "name", "order", "color"]` (Karten referenzieren die Spalte per **Name** im `s`-Tag) |
+| `Card` | 30302 | Parametrized Replaceable | Einzelne Karte; Löschen = Tombstone `["archived","1"]` (kein Kind 5) |
+| `Comment` | 1111 | Regular | NIP-22 Comment mit `A`/`a`-Referenz auf die Card (Legacy Kind 1 wird weiter gelesen) |
 | `publishState` | - | Custom Tag | `["state", "draft|published|archived"]` |
+
+**Spalten-Regel (Owner-only):** Spalten anlegen, umbenennen, umsortieren und löschen darf nur der Board-Owner (geht über das Board-Event). Maintainer können Karten verschieben und bearbeiten, aber die Spaltenmenge nicht ändern; die UI-Controls sind für Nicht-Owner ausgeblendet, die KI verweigert Spalten-Erstellung für Maintainer. Spaltennamen sind pro Board eindeutig. Kind 8571 (Column Order Patch) existiert nicht mehr. Board-Owner ist `event.pubkey` (kein `p`-Tag für den Owner), `content` ist leer. Wire-Format: [`docs/GUIDES/Kanban-NIP.md`](./docs/GUIDES/Kanban-NIP.md).
 
 ### Event-Serialisierung
 
@@ -434,6 +436,8 @@ Das `publishState` Feld wird als **Custom Tag** im Nostr Event gespeichert:
 ["state", "draft"]
 ```
 
+Davon getrennt ist der Lösch-Tombstone einer Karte: `["archived","1"]` (Kind 30302), siehe Event-Mapping. `publishState: 'archived'` ist ein Veröffentlichungsstatus und löscht die Karte nicht.
+
 **Wichtig:** Nicht alle Nostr-Clients werden dieses Tag unterstützen. Draft-Events sollten optional gar nicht publiziert werden (nur lokal speichern).
 
 ## VII. Kommentar-System Spezifikation
@@ -441,7 +445,7 @@ Das `publishState` Feld wird als **Custom Tag** im Nostr Event gespeichert:
 ### 7.1 Architektur
 
 
-Kommentare werden als **separate Nostr Events** (Kind 1 - Text Notes) gespeichert, die auf die Card referenzieren.
+Kommentare werden als **separate Nostr Events** (Kind 1111, NIP-22 Comments; Legacy Kind 1 wird nur noch gelesen) gespeichert, die auf die Card referenzieren.
 
 **Vorteile:**
 - ✅ Standard Nostr-Kommentare (kompatibel mit anderen Clients)
@@ -453,18 +457,18 @@ Kommentare werden als **separate Nostr Events** (Kind 1 - Text Notes) gespeicher
 
 ```typescript
 {
-  kind: 1,
+  kind: 1111,
   created_at: <unix-timestamp>,
   tags: [
-    ["e", "<card-event-id>", "", "reply"],      // Reply auf Card-Event
-    ["p", "<card-author-pubkey>"],              // Erwähnung des Card-Autors
-    ["a", "30302:<author>:<card-d-tag>", ""],   // Referenz zum replaceablen Event
+    ["A", "30302:<card-version-pubkey>:<card-d-tag>"], ["K", "30302"], ["P", "<card-version-pubkey>"],
+    ["a", "30302:<card-version-pubkey>:<card-d-tag>"], ["e", "<card-event-id>"],
+    ["k", "30302"], ["p", "<card-version-pubkey>"],
   ],
   content: "Das ist mein Kommentar zur Karte."
 }
 ```
 
-**Alternative (NIP-22):** Kind 42 (Channel Messages) könnte ebenfalls verwendet werden, hat aber weniger Client-Support.
+Eine Karte hat pro Maintainer, der sie bearbeitet hat, eine eigene Adresse; beim Lesen werden alle Adressen (Owner, Maintainer, Card-`author`) per `#A` abgefragt, zusaetzlich Legacy Kind 1 per `#a`. Kommentare bleiben flach (keine Threads). Details: [`docs/GUIDES/Kanban-NIP.md`](./docs/GUIDES/Kanban-NIP.md).
 
 ### 7.3 / 7.4 Card- und BoardStore-Integration
 

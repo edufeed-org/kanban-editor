@@ -111,7 +111,7 @@ export function clearShortlinkCache(): void {
 /**
  * Konvertiert ein Board zu einem Nostr Event (Kind 30301)
  *
- * Event Structure:
+ * Event Structure (NIP-100 v2; owner = event pubkey, signed by the owner only):
  * ```
  * {
  *   kind: 30301,
@@ -119,13 +119,14 @@ export function clearShortlinkCache(): void {
  *     ["d", "board-id"],  // d-tag: unique identifier
  *     ["title", "Board Name"],
  *     ["description", "..."],
+ *     ["alt", "Kanban board: Board Name"],
  *     ["state", "private|published"],
  *     ["col", "col-id", "Column Name", "order", "color"],
  *     ["col", "col-id-2", "Column Name 2", "order", "color"],
- *     ["p", "maintainer-pubkey"],  // co-editors (NIP-51)
- *     ["t", "tag1", "tag2"],  // tags for categorization
+ *     ["p", "maintainer-pubkey"],  // co-editors, never the owner
+ *     ["t", "tag1"], ["t", "tag2"],  // one t tag per value
  *   ],
- *   content: "", // Empty or markdown description
+ *   content: "", // always empty (Kanbanstr JSON.parses it)
  * }
  * ```
  */

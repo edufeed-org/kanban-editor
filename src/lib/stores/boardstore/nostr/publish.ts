@@ -455,7 +455,7 @@ export async function publishSnapshot(
 
 		// Build tags according to BOARD-VERSIONING.md spec
 		const boardData = board.getContextData(true); // full = true for all details
-		// Kind 30303 is non-replaceable - each snapshot is a unique record
+		// Kind 30303 is addressable - the unique d tag below keeps each snapshot a separate record
 		const snapshotEvent: EventTemplate = {
 			kind: 30303,
 			created_at: timestamp,

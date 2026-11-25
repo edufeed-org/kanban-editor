@@ -190,7 +190,7 @@ export async function loadComments(
 
 		console.debug(`[NostrIntegration] 📥 Loading comments for: ${card.heading}`);
 
-		// 4. Fetch Kind 1 (text note) events with #a tag referencing this card
+		// 4. Fetch comments: kind 1111 (#A) plus legacy kind 1 (#a) for all card addresses
 		const events = refs.length ? await query(commentFilters(refs)) : [];
 
 		if (events.length === 0) {
@@ -242,7 +242,7 @@ export async function loadComments(
 }
 
 /**
- * Subscribes to live Kind 1 comment events for a card.
+ * Subscribes to live comment events for a card (kind 1111 via #A, legacy kind 1 via #a).
  *
  * Behavior parity with the previous inline implementation in NostrIntegration:
  * - Retries up to 5x if the card isn't found yet
@@ -335,7 +335,7 @@ export function subscribeToComments(
 		commentSubscriptions.delete(cardId);
 	}
 
-	// 7. Live-Subscription für Kind 1 events mit #a tag filter
+	// 7. Live-Subscription für Kommentare (Kind 1111 #A + Legacy Kind 1 #a)
 	const sub = liveEvents(commentFilters(refs), async (event) => {
 		try {
 			if (processedEvents.has(event.id)) {

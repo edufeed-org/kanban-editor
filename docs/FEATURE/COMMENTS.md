@@ -15,7 +15,7 @@
 | **Phase A** | ✅ DONE | UI-Formular mit Kommentar-Input |
 | **Phase B** | ✅ DONE | Bug-Fix: triggerUpdate() Integration |
 | **Phase C** | ⏳ PLANNED | AuthStore Integration (ersetze 'anonymous') |
-| **Phase D** | ✅ DONE | Nostr Kind 1 Events Publishing + Live-Subscriptions (Filter `#a`) |
+| **Phase D** | ✅ DONE | Nostr Kind 1111 Events (NIP-22) Publishing + Live-Subscriptions (Filter `#A`, Legacy Kind 1 per `#a`) |
 | **Phase E** | ⏳ PLANNED | Offline-First Sync (IndexedDB Queue) |
 | **Build** | ✅ OK | pnpm run check: 0 errors, 0 warnings |
 | **Compliance** | ✅ OK | 15/15 copilot-instructions Regeln erfüllt |
@@ -142,10 +142,9 @@ public deleteComment(cardId: string, commentId: string): void {
 
 ### Filter- und Tag-Schema
 
-- Kommentare sind **Kind 1** Events.
-- Live-Subscribe und Load nutzen den gleichen `#a` Filter-Wert (Card-Koordinate):
-  - Format: `30302:<card-author-pubkey>:<card-d-tag>`
-  - Wichtig: Publisher und Subscriber müssen exakt denselben String verwenden.
+- Kommentare werden als **Kind 1111** (NIP-22) geschrieben; Legacy-Kommentare als Kind 1 werden weiter gelesen.
+- Live-Subscribe und Load fragen `{kinds:[1111], "#A":[…]}` plus `{kinds:[1], "#a":[…]}` ab. Die Liste enthaelt die Card-Koordinate `30302:<pubkey>:<card-d-tag>` fuer jeden Pubkey aus Owner, Maintainern und Card-`author` (jeder Maintainer, der die Karte bearbeitet, erzeugt eine eigene Koordinate).
+  - Beim Schreiben nur eine gueltige (hex) Koordinate verwenden; nie an eine Nicht-Hex-Adresse schreiben.
 - Beim Publish wird – falls vorhanden – der `e`-Tag auf die echte Card-Event-ID gesetzt (`card.eventId`), nicht auf das `d`-Tag.
 
 
@@ -410,7 +409,7 @@ const author = authStore.currentUser?.pubkey || 'anonymous';
 
 ### Phase D: Nostr Events ✅
 
-**Ziel:** Kommentare als Kind 1 Events publizieren  
+**Ziel:** Kommentare als Kind 1111 Events (NIP-22) publizieren  
 **Geschätzter Aufwand:** 2-3 Stunden  
 **Abhängig von:** NDK.md, Kanban-NIP.md
 
@@ -424,13 +423,11 @@ export function createCommentEvent(
   ndk: NDK
 ): NDKEvent {
   const event = new NDKEvent(ndk);
-  event.kind = 1;         // Text Note
+  event.kind = 1111;      // NIP-22 Comment
   event.content = text;
   event.tags = [
-    ["a", cardRef, ""],             // Filter-Anchor für Subscriber (#a)
-    ["p", "<card-author-pubkey>"],  // Mention des Card-Autors (aus cardRef abgeleitet)
-    // optional, wenn cardEventId bekannt:
-    ["e", cardEventId, "", "reply"]
+    ["A", cardRef], ["K", "30302"], ["P", "<card-version-pubkey>"],  // Root-Scope (Filter #A)
+    ["a", cardRef], ["e", cardEventId], ["k", "30302"], ["p", "<card-version-pubkey>"]
   ];
   return event;
 }
@@ -438,14 +435,13 @@ export function createCommentEvent(
 
 **Event-Schema (NIP-30302):**
 ```
-Kind 1: Comment on Card
+Kind 1111 (NIP-22): Comment on Card
 Tags:
-- ["a", "30302:author:d-tag"]  → Referenzen zu Card Event
-- ["e", "event-id", "", "reply"] → Reply-Marker
-- ["p", "author-pubkey"]       → Mention des Autors
+- ["A", "30302:pubkey:d-tag"], ["K", "30302"], ["P", "pubkey"]  → Root-Scope (Card)
+- ["a", "30302:pubkey:d-tag"], ["e", "card-event-id"], ["k", "30302"], ["p", "pubkey"]  → Parent (flach: gleich Root)
 ```
 
-**Status:** Implementiert inkl. Live-Subscriptions (Board-weit) via `#a`.
+**Status:** Implementiert inkl. Live-Subscriptions (Board-weit) via `#A` (+ Legacy `#a`). Format-Details: `docs/GUIDES/Kanban-NIP.md`.
 
 ---
 
@@ -582,7 +578,7 @@ Performance:
 
 **ROADMAP.md Meilenstein 1.3: Kommentar-System Grundlagen**
 
-- ✅ Kommentare werden als Nostr Kind 1 Events gespeichert (lokal: Phase A+B ✅, Nostr: Phase D ✅)
+- ✅ Kommentare werden als Nostr Kind 1111 Events (NIP-22) gespeichert (lokal: Phase A+B ✅, Nostr: Phase D ✅)
 - ✅ Card-Klasse erweitert mit Comment-Methoden (BoardModel.ts)
 - ✅ BoardStore erweitert mit addComment() + deleteComment()
 - ✅ Tests durchgeführt und bestanden

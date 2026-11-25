@@ -9,7 +9,7 @@
 
 ## 📋 Übersicht
 
-Das Board Versioning Feature ermöglicht es Benutzern, **manuelle Snapshots** ihrer Kanban-Boards zu erstellen und bei Bedarf zu früheren Versionen zurückzukehren. Snapshots werden als **Kind 30303 Nostr Events** gespeichert (non-replaceable).
+Das Board Versioning Feature ermöglicht es Benutzern, **manuelle Snapshots** ihrer Kanban-Boards zu erstellen und bei Bedarf zu früheren Versionen zurückzukehren. Snapshots werden als **Kind 30303 Nostr Events** gespeichert (addressable; jeder Snapshot hat ein eindeutiges `d`-Tag, daher ueberschreiben sie sich nicht).
 
 ---
 
@@ -42,8 +42,9 @@ Das Board Versioning Feature ermöglicht es Benutzern, **manuelle Snapshots** ih
 
 ```javascript
 {
-    kind: 30303,  // Non-replaceable - jeder Snapshot ist permanent
+    kind: 30303,  // Addressable - das eindeutige d-Tag macht jeden Snapshot permanent
     tags: [
+        ["d", "<board-id>:<unix-sekunden>"],   // ohne eindeutiges d behielte das Relay nur den neuesten Snapshot pro Autor
         ["a", "30301:<author>:<board-id>"],  // Referenz zum Board
         ["v", "User-Label"],                   // Benutzer-Beschreibung
         ["r", "manual"],                       // Grund (manual|auto_save|before_import|before_restore)
