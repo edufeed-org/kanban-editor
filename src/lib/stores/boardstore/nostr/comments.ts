@@ -1,7 +1,8 @@
 import type { Subscription } from 'rxjs';
-import type { Board, Comment } from '$lib/classes/BoardModel.js';
+import type { Board, Card, Comment } from '$lib/classes/BoardModel.js';
 import { query } from '$lib/nostr/pool';
 
+import { EVENT_KINDS } from '$lib/utils/nostrEvents.js';
 import { generateDTag } from '$lib/utils/idGenerator.js';
 
 import { BoardStorage } from '../storage.js';
@@ -117,7 +118,7 @@ export function stopAllCommentSubscriptions(commentSubscriptions: Map<string, Co
 }
 
 /**
-	* Builds the addressable card reference used for Kind 1 comment filtering.
+	* Builds the addressable card reference used when publishing a comment.
 	*
 	* IMPORTANT: The exact string must match between publisher and subscriber.
 	* Format: "30302:<card-author-pubkey>:<card-d-tag>"
@@ -126,6 +127,23 @@ export function buildCardRef(board: Board, cardId: string, cardAuthor?: string):
 	const author = cardAuthor || board.author || 'unknown';
 	return `30302:${author}:${cardId}`;
 }
+
+const HEX_PK = /^[0-9a-f]{64}$/;
+
+/**
+ * Every address under which a comment on this card may live: each editor publishes
+ * the card under their own pubkey, and a comment points at the one its writer saw.
+ */
+export function buildCardRefs(board: Board, card: Card): string[] {
+	const pks = new Set([board.author, ...(board.maintainers ?? []), card.author]);
+	return [...pks].filter((pk): pk is string => !!pk && HEX_PK.test(pk)).map((pk) => `30302:${pk}:${card.id}`);
+}
+
+// kind 1111 (NIP-22, '#A') plus legacy kind 1 ('#a')
+const commentFilters = (refs: string[]) => [
+	{ kinds: [EVENT_KINDS.COMMENT], '#A': refs },
+	{ kinds: [EVENT_KINDS.LEGACY_COMMENT], '#a': refs }
+];
 
 /**
  * Loads comments for a specific card from Nostr relays and merges with cached/local comments.
@@ -167,15 +185,12 @@ export async function loadComments(
 		}
 
 		// 3. Build card reference for Nostr filter
-		const cardRef = buildCardRef(board, cardId, card.author);
+		const refs = buildCardRefs(board, card);
 
 		console.debug(`[NostrIntegration] 📥 Loading comments for: ${card.heading}`);
 
 		// 4. Fetch Kind 1 (text note) events with #a tag referencing this card
-		const events = await query({
-			kinds: [1],
-			'#a': [cardRef]
-		});
+		const events = refs.length ? await query(commentFilters(refs)) : [];
 
 		if (events.length === 0) {
 			console.debug('[NostrIntegration] 📭 No remote comments found');
@@ -285,7 +300,9 @@ export function subscribeToComments(
 	const { card } = result;
 
 	// 4. Build card reference für #a tag filter
-	const cardRef = buildCardRef(board, cardId, card.author);
+	const refs = buildCardRefs(board, card);
+	if (!refs.length) return () => {};
+	const cardRef = refs.join(',');
 
 	console.debug(`[NostrIntegration] 📡 Subscribing to comments for: ${cardId.substring(5, 12)}...`);
 
@@ -318,7 +335,7 @@ export function subscribeToComments(
 	}
 
 	// 7. Live-Subscription für Kind 1 events mit #a tag filter
-	const sub = liveEvents({ kinds: [1], '#a': [cardRef] }, async (event) => {
+	const sub = liveEvents(commentFilters(refs), async (event) => {
 		try {
 			if (processedEvents.has(event.id)) {
 				return;

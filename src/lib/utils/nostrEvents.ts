@@ -31,7 +31,8 @@ export const EVENT_KINDS = {
   CARD: 30302, // Card definition (replaceable)
   SNAPSHOT: 30303, // Board snapshot/version (non-replaceable) - Phase 1.5
   SHORTLINK: 30491, // URL shortener redirect (addressable) - maps slug → naddr
-  COMMENT: 1, // Text note (regular)
+  COMMENT: 1111, // NIP-22 comment
+  LEGACY_COMMENT: 1, // kind 1 text note with `a` tag, read-only
   DELETION: 5, // Event deletion (NIP-09)
   SOFT_LOCK: 20001, // "Now editing" soft lock (ephemeral)
 } as const;
@@ -407,7 +408,7 @@ export function nostrEventToCard(event: NostrEvent): ParsedCard {
 }
 
 // ============================================================================
-// COMMENT EVENT SERIALIZATION (Kind 1)
+// COMMENT EVENT SERIALIZATION (NIP-22 kind 1111)
 // ============================================================================
 
 /**
@@ -431,30 +432,18 @@ export function createCommentEvent(
   cardRef: string, // Format: "30302:author-pubkey:card-id"
   cardEventId: string // Event ID of the card
 ): EventTemplate {
-  const event: EventTemplate = { kind: EVENT_KINDS.COMMENT, created_at: Math.floor(Date.now() / 1000), tags: [], content: '' };
-
-  const tags: string[][] = [
-    // Reference to replaceable card event
-    // NOTE: The 3rd element is optional and ignored by #a filtering.
-    ['a', cardRef, ''],
-  ];
-
-  // Add p-tag (mention the card author) for compatibility with common clients.
-  // We derive the author from the addressable reference: "30302:<author>:<d-tag>".
   const parts = cardRef.split(':');
   const cardAuthor = parts.length >= 3 ? parts[1] : '';
-  if (cardAuthor && cardAuthor !== 'unknown') {
-    tags.push(['p', cardAuthor]);
-  }
+  const hasAuthor = cardAuthor && cardAuthor !== 'unknown';
+  // NIP-22: uppercase tags = root, lowercase = parent; identical for a top-level comment
+  const tags: string[][] = [['A', cardRef], ['K', '30302']];
+  if (hasAuthor) tags.push(['P', cardAuthor]);
+  tags.push(['a', cardRef]);
+  if (cardEventId) tags.push(['e', cardEventId]);
+  tags.push(['k', '30302']);
+  if (hasAuthor) tags.push(['p', cardAuthor]);
 
-  // If we have the event ID, add reply reference
-  if (cardEventId) {
-    tags.push(['e', cardEventId, '', 'reply']);
-  }
-
-  event.tags = tags;
-  event.content = text;
-
+  const event: EventTemplate = { kind: EVENT_KINDS.COMMENT, created_at: Math.floor(Date.now() / 1000), tags, content: text };
   return event;
 }
 
@@ -578,6 +567,10 @@ export function validateEventTags(event: NostrEvent, kind: number): boolean {
       );
 
     case EVENT_KINDS.COMMENT:
+      // NIP-22: root scope (A or E) and root kind (K)
+      return tags.some(t => t[0] === 'A' || t[0] === 'E') && tags.some(t => t[0] === 'K');
+
+    case EVENT_KINDS.LEGACY_COMMENT:
       // Must have a-tag or e-tag
       return tags.some(t => t[0] === 'a' || t[0] === 'e');
 

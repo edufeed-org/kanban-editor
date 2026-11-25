@@ -151,48 +151,19 @@ describe('nostrEvents - Card Serialization', () => {
 });
 
 describe('nostrEvents - Comment Events', () => {
+    const A1 = 'a'.repeat(64);
 
-    it('should include a-tag with cardRef and empty marker', () => {
-        const event = createCommentEvent(
-            'Hello',
-            '30302:npub1cardauthor:card-1',
-            'card-event-id-123'
-        );
-
-        expect(event.kind).toBe(1);
-        expect(event.content).toBe('Hello');
-        expect(event.tags).toContainEqual(['a', '30302:npub1cardauthor:card-1', '']);
+    it('comment is NIP-22', () => {
+        const ref = `30302:${A1}:c1`;
+        const e = createCommentEvent('hi', ref, 'evid');
+        expect(e.kind).toBe(1111);
+        expect(e.content).toBe('hi');
+        expect(e.tags).toEqual([['A', ref], ['K', '30302'], ['P', A1], ['a', ref], ['e', 'evid'], ['k', '30302'], ['p', A1]]);
     });
 
-    it('should derive and include p-tag from cardRef when author is present', () => {
-        const event = createCommentEvent(
-            'Hello',
-            '30302:npub1cardauthor:card-1',
-            ''
-        );
-
-        expect(event.tags).toContainEqual(['p', 'npub1cardauthor']);
-    });
-
-    it('should not include p-tag when derived author is unknown', () => {
-        const event = createCommentEvent(
-            'Hello',
-            '30302:unknown:card-1',
-            ''
-        );
-
-        const pTags = event.tags.filter(t => t[0] === 'p');
-        expect(pTags.length).toBe(0);
-    });
-
-    it('should include e-tag with reply marker when cardEventId is provided', () => {
-        const event = createCommentEvent(
-            'Hello',
-            '30302:npub1cardauthor:card-1',
-            'card-event-id-123'
-        );
-
-        expect(event.tags).toContainEqual(['e', 'card-event-id-123', '', 'reply']);
+    it('omits e when cardEventId is empty and P/p when the author is unknown', () => {
+        const e = createCommentEvent('hi', '30302:unknown:c1', '');
+        expect(e.tags).toEqual([['A', '30302:unknown:c1'], ['K', '30302'], ['a', '30302:unknown:c1'], ['k', '30302']]);
     });
 });
 

@@ -29,6 +29,7 @@ const createMockPool = () => {
 };
 
 // Mock Event Factory
+const AUTHOR = 'a'.repeat(64);
 const createMockEvent = (content: string, pubkey: string, timestamp: number = 1736942400) => ({
     id: `event-${Math.random().toString(36).substring(2, 11)}`,
     kind: 1,
@@ -36,7 +37,7 @@ const createMockEvent = (content: string, pubkey: string, timestamp: number = 17
     created_at: timestamp,
     content,
     // a relay only delivers events matching the '#a' filter; liveEvents drops the rest
-    tags: [['a', '30302:npub1cardauthor:card-1']] as string[][]
+    tags: [['a', `30302:${AUTHOR}:card-1`]] as string[][]
 });
 
 describe('NostrIntegration.subscribeToComments()', () => {
@@ -61,7 +62,7 @@ describe('NostrIntegration.subscribeToComments()', () => {
         mockCard = new Card({
             id: 'card-1',
             heading: 'Test Card',
-            author: 'npub1cardauthor',
+            author: AUTHOR,
             comments: [
                 {
                     id: 'comment-local-1',
@@ -92,10 +93,10 @@ describe('NostrIntegration.subscribeToComments()', () => {
         // Assert
         expect(pool.subscription).toHaveBeenCalledWith(
             ['wss://r'],
-            {
-                kinds: [1],
-                '#a': ['30302:npub1cardauthor:card-1']
-            },
+            [
+                { kinds: [1111], '#A': [`30302:${AUTHOR}:card-1`] },
+                { kinds: [1], '#a': [`30302:${AUTHOR}:card-1`] }
+            ],
             expect.anything()
         );
 
@@ -254,7 +255,7 @@ describe('NostrIntegration.subscribeToComments()', () => {
         const cleanup2 = nostrIntegration.subscribeToComments(mockBoard, 'card-1', onUpdate2);
 
         const event = createMockEvent('New comment', 'npub1user', 1736942400);
-        event.tags = [['a', '30302:npub1cardauthor:card-1', '']];
+        event.tags = [['a', `30302:${AUTHOR}:card-1`, '']];
 
         (mockPool as any)._triggerEvent(event);
         await new Promise(resolve => setTimeout(resolve, 10));
@@ -286,7 +287,7 @@ describe('NostrIntegration.subscribeToComments()', () => {
         // Trigger event for card-1
         const event1 = createMockEvent('Comment for card 1', 'npub1user', 1736942400);
         // Manually set #a tag to match card-1
-        event1.tags = [['a', '30302:npub1cardauthor:card-1']];
+        event1.tags = [['a', `30302:${AUTHOR}:card-1`]];
         
         (mockPool as any)._triggerEvent(event1);
         await new Promise(resolve => setTimeout(resolve, 10));
