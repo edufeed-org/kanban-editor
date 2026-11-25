@@ -1855,6 +1855,7 @@ export class BoardStore {
         // Column order lives in the owner's board event: for a non-owner keep the store's order (a stale
         // on-screen order must not drop the card move) and sync only the card positions
         if (!PermissionChecks.canPublishBoard(userRole, boardId)) {
+            // eslint-disable-next-line svelte/prefer-svelte-reactivity -- lokale Lookup-Tabelle, kein UI-State
             const pos = new Map(this._columnOrder.map((id, i) => [id, i]));
             const rank = (id: string) => pos.get(id) ?? Number.MAX_SAFE_INTEGER;
             uiColumns = [...uiColumns].sort((a, b) => rank(a.id) - rank(b.id));
