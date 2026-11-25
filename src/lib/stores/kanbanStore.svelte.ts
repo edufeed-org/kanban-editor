@@ -1,4 +1,4 @@
-import { Board, type CardProps, type ColumnProps, type BoardProps } from '../classes/BoardModel.js';
+import { Board, type Column, type CardProps, type ColumnProps, type BoardProps } from '../classes/BoardModel.js';
 import { BoardRole, type BoardShare } from '../types/sharing.js';
 import { authStore } from './authStore.svelte.js';
 import { settingsStore } from './settingsStore.svelte.js';
@@ -1737,13 +1737,20 @@ export class BoardStore {
         const oldName = this.board.findColumn(columnId)?.name;
         
         if (BoardOperations.updateColumn(this.board, columnId, updates)) {
-            this.triggerUpdate({ publish: true });
-            // Cards carry the column NAME in `s`, so a rename must republish them
             const column = this.board.findColumn(columnId);
-            if (column && column.name !== oldName && column.cards.length > 0) {
-                void this.publishCardsBatch(column.cards.map(c => c.id));
-            }
+            if (column && column.name !== oldName) this.republishColumnCards(column);
+            this.triggerUpdate({ publish: true });
         }
+    }
+
+    /**
+     * Cards carry the column NAME in `s`, so a rename must republish them. Fresh ts first: same
+     * created_at with a new id loses the relay tie half the time and ties a maintainer's edit in the fold.
+     */
+    private republishColumnCards(column: Column): void {
+        if (column.cards.length === 0) return;
+        for (const card of column.cards) card.update({});
+        void this.publishCardsBatch(column.cards.map(c => c.id));
     }
 
     /** Column names are the cards' `s` key, so they must be unique (case-insensitive, trimmed). */

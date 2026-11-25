@@ -2,6 +2,19 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { BoardStore } from './kanbanStore.svelte';
 import { BoardRole } from '../types/sharing.js';
 
+const sm = vi.hoisted(() => ({ published: [] as any[] }));
+vi.mock('./syncManager.svelte', async (orig) => ({
+	...(await orig<any>()),
+	getSyncManager: () => ({
+		publishOrQueue: async (e: any) => {
+			const signed = { ...e, id: `ev-${sm.published.length}` };
+			sm.published.push(signed);
+			return signed;
+		}
+	})
+}));
+const tag = (e: any, name: string) => e.tags.find((t: string[]) => t[0] === name)?.[1];
+
 describe('BoardStore column names (NIP-100: s carries the name)', () => {
 	let store: BoardStore;
 	let board: any;
@@ -31,15 +44,25 @@ describe('BoardStore column names (NIP-100: s carries the name)', () => {
 		expect(() => store.updateColumn(board.columns[0].id, { name: 'TO DO' })).not.toThrow();
 	});
 
-	it('owner rename republishes every card in the column', () => {
+	it('owner rename republishes every card in the column with a fresh ts and the new name', async () => {
 		const col = board.columns[0];
-		col.addCard({ heading: 'a' });
-		col.addCard({ heading: 'b' });
-		const batch = vi.spyOn(store, 'publishCardsBatch').mockResolvedValue(undefined);
+		const old = '2025-01-01T00:00:00.000Z';
+		col.addCard({ heading: 'a', updatedAt: old });
+		col.addCard({ heading: 'b', updatedAt: old });
+		(store as any).nostrIntegration.ready = true;
+		sm.published = [];
+		const batch = vi.spyOn(store, 'publishCardsBatch');
 
 		store.updateColumn(col.id, { name: 'New' });
+		await Promise.all(batch.mock.results.map((r) => r.value));
 
 		expect(batch).toHaveBeenCalledWith(col.cards.map((c: any) => c.id));
+		const cards = sm.published.filter((e) => e.kind === 30302);
+		expect(cards.map((e) => tag(e, 'd')).sort()).toEqual(col.cards.map((c: any) => c.id).sort());
+		for (const e of cards) {
+			expect(tag(e, 's')).toBe('New');
+			expect(Number(tag(e, 'ts'))).toBeGreaterThan(new Date(old).getTime());
+		}
 	});
 
 	it('queues a live card with an unknown column and places it once the column arrives', () => {
