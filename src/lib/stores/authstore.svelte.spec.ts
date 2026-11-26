@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
 	query: vi.fn(async (): Promise<any[]> => []),
 	publish: vi.fn(async () => ({})),
 	syncQueue: vi.fn(async () => {}),
+	boardStore: { invalidateDemoBoardCache: vi.fn() },
 	pool: { subscription: vi.fn(), publish: vi.fn() }
 }));
 vi.mock('$lib/nostr/pool', () => ({
@@ -29,11 +30,11 @@ vi.mock('$lib/nostr/pool', () => ({
 vi.mock('$lib/stores/syncManager.svelte.js', () => ({
 	getSyncManager: () => ({ syncQueue: h.syncQueue })
 }));
-vi.mock('$lib/stores/kanbanStore.svelte.js', () => ({ boardStore: {} }));
+vi.mock('$lib/stores/kanbanStore.svelte.js', () => ({ boardStore: h.boardStore }));
 
 import { NEVER } from 'rxjs';
 import { get } from 'svelte/store';
-import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools';
+import { finalizeEvent, generateSecretKey, getPublicKey, nip19 } from 'nostr-tools';
 import { NostrConnectSigner, Helpers } from 'applesauce-signers';
 import { currentSigner, setSigner } from '$lib/nostr/signer.svelte';
 import { AuthStore, NIP46_PERMISSIONS } from '$lib/stores/authStore.svelte.js';
@@ -69,6 +70,7 @@ describe('AuthStore (unit)', () => {
 		h.query.mockReset().mockResolvedValue([]);
 		h.publish.mockClear();
 		h.syncQueue.mockClear();
+		h.boardStore.invalidateDemoBoardCache.mockClear();
 		h.pool.subscription.mockReset().mockReturnValue(NEVER);
 		h.pool.publish.mockReset().mockResolvedValue([]);
 
@@ -242,6 +244,8 @@ describe('AuthStore (unit)', () => {
 		expect(restored.currentUser).toBeNull();
 		expect(currentSigner()).toBeNull();
 		expect(storedSession()).toBeNull();
+		// the board UI clears like after a user logout (LeftSidebarFooter.handleLogout)
+		await vi.waitFor(() => expect(h.boardStore.invalidateDemoBoardCache).toHaveBeenCalled());
 		// @ts-ignore
 		delete window.nostr;
 	});
@@ -324,6 +328,70 @@ describe('AuthStore (unit)', () => {
 			await restored.restoreSession();
 			expect(restored.currentUser).toBeNull();
 			expect(storedSession()).toBeNull();
+		});
+	});
+
+	// I3: applesauce caches the extension pubkey after the first success; the signed event itself is checked
+	describe('NIP-07: an event signed by another extension account is refused', () => {
+		const tpl = { kind: 1, created_at: 1, tags: [], content: 'x' };
+		const extension = (pk: string, signWith: Uint8Array) => ({
+			getPublicKey: async () => pk,
+			signEvent: vi.fn(async (t: any) => finalizeEvent(t, signWith))
+		});
+
+		it('restored session: the account switched after the first check → throws, session ended, board UI cleared', async () => {
+			const sk = generateSecretKey();
+			const pk = getPublicKey(sk);
+			// @ts-ignore
+			window.nostr = extension(pk, sk);
+			await store.loginWithNip07();
+			setSigner(null);
+			const restored = new AuthStore();
+			await restored.restoreSession(); // pubkey checked and cached here
+			h.boardStore.invalidateDemoBoardCache.mockClear();
+
+			// @ts-ignore
+			window.nostr.signEvent = vi.fn(async (t: any) => finalizeEvent(t, generateSecretKey())); // user switched accounts
+			await expect(currentSigner()!.signEvent(tpl)).rejects.toThrow();
+
+			expect(restored.currentUser).toBeNull();
+			expect(currentSigner()).toBeNull();
+			expect(storedSession()).toBeNull();
+			await vi.waitFor(() => expect(h.boardStore.invalidateDemoBoardCache).toHaveBeenCalled()); // like a normal logout
+			// @ts-ignore
+			delete window.nostr;
+		});
+
+		it('fresh login: the account switched after login → throws, session ended', async () => {
+			const sk = generateSecretKey();
+			// @ts-ignore
+			window.nostr = extension(getPublicKey(sk), sk);
+			await store.loginWithNip07();
+			expect((await currentSigner()!.signEvent(tpl)).pubkey).toBe(getPublicKey(sk));
+
+			// @ts-ignore
+			window.nostr.signEvent = vi.fn(async (t: any) => finalizeEvent(t, generateSecretKey()));
+			await expect(currentSigner()!.signEvent(tpl)).rejects.toThrow();
+			expect(store.currentUser).toBeNull();
+			expect(currentSigner()).toBeNull();
+			expect(storedSession()).toBeNull();
+			// @ts-ignore
+			delete window.nostr;
+		});
+
+		it('fresh login: getPublicKey of another account after login → refused before signing', async () => {
+			const sk = generateSecretKey();
+			const ext = extension(getPublicKey(sk), sk);
+			// @ts-ignore
+			window.nostr = ext;
+			await store.loginWithNip07();
+			ext.getPublicKey = async () => getPublicKey(generateSecretKey());
+			(currentSigner() as any).pubkey = undefined; // drop applesauce's cache: the extension is asked again
+			await expect(currentSigner()!.signEvent(tpl)).rejects.toThrow();
+			expect(ext.signEvent).not.toHaveBeenCalled();
+			expect(store.currentUser).toBeNull();
+			// @ts-ignore
+			delete window.nostr;
 		});
 	});
 

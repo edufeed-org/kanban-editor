@@ -481,6 +481,20 @@ describe('SyncManager', () => {
       vi.mocked(authStore.getPubkey).mockReturnValue('mock-pubkey');
     });
 
+    it('a template whose signing ended the session stays queued for the account that requested it', async () => {
+      const { authStore } = await import('./authStore.svelte');
+      syncManager.forceOnlineStatus(true);
+      vi.mocked(sign).mockImplementationOnce(async () => {
+        vi.mocked(authStore.getPubkey).mockReturnValue(null as any); // the signer's mismatch handler logged out
+        throw new Error('signed by another account');
+      });
+
+      await syncManager.publishOrQueue(tpl(30302), 'card');
+
+      expect(syncManager.getQueuedEvents()[0].pubkey).toBe('mock-pubkey');
+      vi.mocked(authStore.getPubkey).mockReturnValue('mock-pubkey');
+    });
+
     it('should calculate exponential backoff correctly', async () => {
       const manager = new SyncManager({
         baseDelayMs: 1000,

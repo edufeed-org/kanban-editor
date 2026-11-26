@@ -82,8 +82,10 @@ async function syncQueuedEvents(): Promise<void> {
 class SessionKeyMismatchError extends Error {}
 
 /**
- * Extension signer bound to the restored session's pubkey. The extension may inject late, so the key is checked on
- * every use: another key (other account, tampered session) never signs and calls `onMismatch`.
+ * Extension signer bound to the session's pubkey (restored session or fresh login). Checked on every use: the key the
+ * extension reports before signing (applesauce caches it after the first success, so this catches a late or
+ * tampered start), and the pubkey of every event it returns (catches an account switch in the extension
+ * mid-session). Another key calls `onMismatch` and throws, so the event is never published.
  */
 class SessionExtensionSigner extends ExtensionSigner {
   constructor(private readonly expected: string, private readonly onMismatch: () => void) {
@@ -99,7 +101,12 @@ class SessionExtensionSigner extends ExtensionSigner {
   }
   async signEvent(template: Parameters<ExtensionSigner["signEvent"]>[0]) {
     await this.getPublicKey();
-    return super.signEvent(template);
+    const event = await super.signEvent(template);
+    if (event.pubkey !== this.expected) {
+      this.onMismatch();
+      throw new SessionKeyMismatchError("NIP-07 extension signed with another account than the session's");
+    }
+    return event;
   }
 }
 
@@ -167,9 +174,9 @@ export class AuthStore {
         return Promise.reject(message);
       }
 
-      const signer = new ExtensionSigner();
-      const pubkey = await signer.getPublicKey();
-      setSigner(signer); // before the profile query: AUTH-protected relays need it
+      const pubkey = await new ExtensionSigner().getPublicKey();
+      // bound to the account that logged in: an account switch in the extension ends the session
+      setSigner(new SessionExtensionSigner(pubkey, () => this.endSessionOnKeyMismatch())); // before the profile query: AUTH-protected relays need it
       const user = await toSessionUser(pubkey);
 
       this.currentUser = user;
@@ -435,6 +442,14 @@ export class AuthStore {
     console.log("🚪 User logged out - state cleared, instance preserved for reactive UI");
   }
 
+  /** The signer holds another key than the session: end it like a user logout (auth state, then the board UI). */
+  private endSessionOnKeyMismatch(): void {
+    void this.logout(); // synchronous up to its end: nothing is attributed to this session afterwards
+    import('./kanbanStore.svelte.js')
+      .then(({ boardStore }) => boardStore.invalidateDemoBoardCache?.())
+      .catch((error) => console.warn('[AuthStore] ⚠️ Board UI reset after key mismatch failed:', error));
+  }
+
   /**
    * Save Session (ohne Private Keys!)
    */
@@ -526,7 +541,7 @@ export class AuthStore {
           console.log("🔄 Rekonstruiere NIP-07 Signer nach Page Reload...");
           try {
             // Set before verifying: an extension that injects window.nostr late is verified on first use
-            signer = new SessionExtensionSigner(stored.pubkey, () => void this.logout());
+            signer = new SessionExtensionSigner(stored.pubkey, () => this.endSessionOnKeyMismatch());
             setSigner(signer);
             await signer.getPublicKey();
             console.log("✅ NIP-07 Signer successfully reconnected!");
