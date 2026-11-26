@@ -4,6 +4,7 @@ import { BoardStore } from './kanbanStore.svelte';
 import { BoardRole } from '../types/sharing.js';
 import { authStore } from './authStore.svelte.js';
 import { isCardTombstoned } from './boardstore/deletedCards.js';
+import { cancelPending } from './boardstore/nostr/publishClock.js';
 
 const sm = vi.hoisted(() => ({ published: [] as any[] }));
 vi.mock('./syncManager.svelte', async (orig) => ({
@@ -16,8 +17,14 @@ vi.mock('./syncManager.svelte', async (orig) => ({
 		}
 	})
 }));
+vi.mock('./boardstore/nostr/publishClock.js', async (orig) => {
+	const m = await orig<any>();
+	return { ...m, cancelPending: vi.fn(m.cancelPending) };
+});
 const tag = (e: any, name: string) => e.tags.find((t: string[]) => t[0] === name)?.[1];
 const T0 = Date.parse('2026-03-01T12:00:00.100Z');
+const HEX = 'a'.repeat(64);
+const OTHER = 'b'.repeat(64);
 
 describe('BoardStore: one publish per address per second', () => {
 	let store: BoardStore;
@@ -86,6 +93,41 @@ describe('BoardStore: one publish per address per second', () => {
 		const after = sm.published.slice(before);
 		expect(after.some((e) => e.kind === 5)).toBe(true);
 		expect(after.filter((e) => e.kind === 30301 || e.kind === 30302)).toEqual([]);
+	});
+
+	it('deleteBoard as the owner (author = signer hex): cancels both addresses, nothing but kind 5s goes out afterwards', async () => {
+		vi.spyOn(authStore, 'getPubkeySafe').mockReturnValue(HEX);
+		vi.spyOn(authStore, 'getPubkey').mockReturnValue(HEX);
+		board.author = HEX;
+		const card = board.columns[0].addCard({ heading: 'H' });
+		store.editCard(card.id, { heading: 'H1' }); // immediate
+		store.editCard(card.id, { heading: 'H2' }); // deferred
+		store.createColumn('Alpha'); // board: immediate
+		store.createColumn('Beta'); // board: deferred
+		vi.mocked(cancelPending).mockClear();
+		const before = sm.published.length;
+		await (store as any).nostrIntegration.deleteBoard(board);
+		await vi.advanceTimersByTimeAsync(2000);
+
+		expect(cancelPending).toHaveBeenCalledWith(`30301:${HEX}:${board.id}`);
+		expect(cancelPending).toHaveBeenCalledWith(`30302:${HEX}:${card.id}`);
+		const after = sm.published.slice(before);
+		expect(after.some((e) => e.kind === 5)).toBe(true);
+		expect(after.filter((e) => e.kind === 30301 || e.kind === 30302)).toEqual([]);
+	});
+
+	it('deleteBoard when the signer is not the owner: no remote delete and nothing is cancelled', async () => {
+		vi.spyOn(authStore, 'getPubkeySafe').mockReturnValue(HEX);
+		vi.spyOn(authStore, 'getPubkey').mockReturnValue(HEX);
+		board.author = OTHER;
+		board.columns[0].addCard({ heading: 'H' });
+		vi.mocked(cancelPending).mockClear();
+		const before = sm.published.length;
+		await (store as any).nostrIntegration.deleteBoard(board);
+		await vi.advanceTimersByTimeAsync(2000);
+
+		expect(cancelPending).not.toHaveBeenCalled();
+		expect(sm.published.slice(before).filter((e) => e.kind === 5)).toEqual([]);
 	});
 
 	it('deleteCard: local tombstone and removal happen before the timers advance; one tombstone event goes out', async () => {
