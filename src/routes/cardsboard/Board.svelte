@@ -567,7 +567,7 @@
      {/each}
 	<!-- Add Column Button - scrolls with board content -->
 	{#if !columnsReadOnly}
-	<div class="add-column-button" bind:this={scrollableButtonElement}>
+	<div class="add-column-button" role="none" bind:this={scrollableButtonElement}>
 		<button
 			title="Neue Spalte hinzufügen"
 			aria-label="Neue Spalte hinzufügen"
@@ -580,7 +580,7 @@
 	
 	<!-- Sticky Add Column Button - only visible when scrollable button is out of view -->
 	{#if !columnsReadOnly && showStickyButton}
-		<div class="sticky-add-column">
+		<div class="sticky-add-column" role="none">
 			<button
 				title="Neue Spalte hinzufügen"
 				aria-label="Neue Spalte hinzufügen"

@@ -769,7 +769,7 @@
 			onfinalize={handleDndFinalizeCards}
 		>
 			{#if showEmptyDropHint}
-				<div class="empty-drop-placeholder" aria-hidden={!showEmptyDropHint}>
+				<div class="empty-drop-placeholder" role="none">
 					Karte hier ablegen
 				</div>
 			{/if}

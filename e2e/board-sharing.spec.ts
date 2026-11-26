@@ -87,6 +87,10 @@ test.describe('Board Sharing - Permission System', () => {
         await expect(nameButton(editor)).toBeDisabled();
         await expect(nameButton(owner)).toBeEnabled();
         await expect(nameButton(owner)).toHaveAttribute('title', 'Klicken zum Bearbeiten');
+        // the list zones own only list items: other children (add-column buttons) are role="none"
+        const strayChildren = await owner.locator('[role="list"]').evaluateAll((lists) =>
+            lists.flatMap((l) => [...l.children].filter((c) => !['listitem', 'none'].includes(c.getAttribute('role') ?? '')).map((c) => c.className)));
+        expect(strayChildren).toEqual([]);
         await column(editor, 'Material').getByRole('button', { name: /Spalten-Optionen/ }).click();
         await expect(editor.getByText('Link hinzufügen')).toBeVisible();
         await expect(editor.getByText('Spalte umbenennen')).toHaveCount(0);
