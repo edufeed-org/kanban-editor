@@ -87,4 +87,22 @@ describe('BoardStore: one publish per address per second', () => {
 		expect(after.some((e) => e.kind === 5)).toBe(true);
 		expect(after.filter((e) => e.kind === 30301 || e.kind === 30302)).toEqual([]);
 	});
+
+	it('deleteCard: local tombstone and removal happen before the timers advance; one tombstone event goes out', async () => {
+		const card = board.columns[0].addCard({ heading: 'H' });
+		store.editCard(card.id, { heading: 'H1' }); // immediate
+		const done = store.deleteCard(card.id); // publish deferred
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(board.findCardAndColumn(card.id)).toBeNull();
+		expect(isCardTombstoned(board.id, card.id)).toBe(true);
+		const n = sm.published.filter((e) => e.kind === 30302).length;
+		await vi.advanceTimersByTimeAsync(1500);
+		await done;
+		const cards = sm.published.filter((e) => e.kind === 30302);
+		expect(cards).toHaveLength(n + 1);
+		const t = cards.at(-1).tags;
+		expect(t).toContainEqual(['archived', '1']);
+		expect(t).toContainEqual(['binned']);
+	});
 });

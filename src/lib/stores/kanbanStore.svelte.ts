@@ -1724,7 +1724,6 @@ export class BoardStore {
             cardId,
             isMine ? this.nostrIntegration : undefined
         );
-        await tombstone;
 
         if (success) {
             // ⚡ Update lastAccessedAt damit Board in Liste nach oben rutscht
@@ -1732,6 +1731,8 @@ export class BoardStore {
             tombstoneCard(this.board.id, cardId);
             this.triggerUpdate();
         }
+        // only now wait for the (possibly deferred) publish: a live remote version must not re-add the card meanwhile
+        await tombstone;
     }
 
     public createColumn(name: string, color?: string, options?: { publish?: boolean }): string {
