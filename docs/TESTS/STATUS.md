@@ -1,18 +1,18 @@
 # 📊 Test Suite Status Report
 
-**Letzte Aktualisierung:** 26.11.2026 (E2E-Suiten neu geschrieben: 35 Playwright-Tests, 32 bestanden, 3 fixme; Vitest 60 Dateien, 678 bestanden, 1 uebersprungen)
+**Letzte Aktualisierung:** 26.11.2026 (fuenf App-Bugs aus der E2E-Pruefung behoben, die drei fixme-Tests laufen jetzt: 37 Playwright-Tests, alle bestanden; Vitest 61 Dateien, 693 bestanden, 1 uebersprungen)
 **Status:** Vollstaendig funktional (voller Playwright-Lauf dreimal in Folge gruen + svelte-check gruen)
 
 ## 🎯 Test-Übersicht
 
 | Kategorie | Status | Tests | Tool |
 |-----------|--------|--------|------|
-| **Vitest (Unit+Integration)** | ✅ Aktiv | 679 (678 passed, 1 skipped) | Vitest |
-| **E2E Tests** | ✅ Aktiv | 35 (32 passed, 3 fixme = bekannte App-Bugs) | Playwright |
+| **Vitest (Unit+Integration)** | ✅ Aktiv | 694 (693 passed, 1 skipped) | Vitest |
+| **E2E Tests** | ✅ Aktiv | 37 (37 passed) | Playwright |
 | **Coverage** | ✅ 95% | - | Phase 1.5 Complete |
 
-**Letzter Vitest-Lauf:** `pnpm vitest run` → `Test Files 60 passed (60)`, `Tests 678 passed | 1 skipped (679)`
-**Letzter E2E-Lauf:** `pnpm run test:e2e` → `32 passed`, `3 skipped` (fixme)
+**Letzter Vitest-Lauf:** `pnpm vitest run` → `Test Files 61 passed (61)`, `Tests 693 passed | 1 skipped (694)`
+**Letzter E2E-Lauf:** `pnpm run test:e2e` → `37 passed` (3 Laeufe in Folge, 0 failed, 0 flaky)
 
 > Voller Projektlauf ist historisch weiter in diesem Dokument referenziert; fuer den aktuellen Fix wurde zusaetzlich ein gezielter Regressionstest fuer Markdown/TipTap-Zeilenumbrueche aufgenommen.
 
@@ -297,14 +297,13 @@ jeder Test nutzt einen eigenen Browser-Context und eine frische Identitaet (`new
 
 | Datei | Tests | Abgedeckt |
 |-------|-------|-----------|
-| `e2e/auth-flows.spec.ts` | 10 (1 fixme) | NIP-07/nsec-Login, nsec nur in sessionStorage, Logout, Session-Ablauf, manipulierte Session (fixme) |
-| `e2e/board-with-auth.spec.ts` | 13 (1 fixme) | Board-Zugriff, Karten (anlegen, kommentieren, bearbeiten, per Tastatur verschieben, Reload), Spalten (Zaehlung, anlegen, zwei schnelle Adds in neuer Session), Persistenz ueber Sessions (vom Relay), Aenderung kurz vor Reload (fixme) |
-| `e2e/board-sharing.spec.ts` | 12 (1 fixme) | Owner laedt Editor ein, Spalten-Steuerung nur fuer Owner, Viewer nur lesend, Demo-Board anonym, zwei Editoren gleichzeitig, Bearbeiten/Verschieben hin und zurueck, Spalte umbenennen (Karten folgen), Karten-Tombstone, Kommentare (NIP-22) zwischen Nutzern, Einladungsfehler, offener Dialog bei Fremd-Update (fixme) |
+| `e2e/auth-flows.spec.ts` | 10 | NIP-07/nsec-Login, nsec nur in sessionStorage, Logout, Session-Ablauf, manipulierte Session wird verworfen |
+| `e2e/board-with-auth.spec.ts` | 15 | Board-Zugriff, Karten (anlegen, kommentieren, bearbeiten, per Tastatur verschieben, Reload), Spalten (Zaehlung, anlegen, zwei schnelle Adds in neuer Session), Persistenz ueber Sessions (vom Relay), Aenderung kurz vor Reload (auch bei ganz neuem Board) erreicht andere Sessions, zweite Session legt kein zweites "Mein erstes Board" an |
+| `e2e/board-sharing.spec.ts` | 12 | Owner laedt Editor ein, Spalten-Steuerung nur fuer Owner, Viewer nur lesend, Demo-Board anonym, zwei Editoren gleichzeitig, Bearbeiten/Verschieben hin und zurueck, Spalte umbenennen (Karten folgen), Karten-Tombstone, Kommentare (NIP-22) zwischen Nutzern, Einladungsfehler, offener Dialog behaelt Eingabe bei Fremd-Update (unberuehrte Felder folgen), Board-Steuerung nicht als disabled gemeldet |
 
-**fixme (bekannte App-Bugs):**
-- Manipulierte Session (pubkey passt nicht zum nsec) wird trotzdem wiederhergestellt — eingeloggt ohne Signer.
-- Verzoegerter Board-Publish (gleiche Sekunde) geht verloren, wenn die Seite vorher neu geladen wird.
-- Offener Karten-Dialog verliert den ungespeicherten Titel, sobald eine fremde Aenderung eintrifft.
+**Ehemals fixme (behoben 26.11.2026, Tests laufen normal):** manipulierte Session, verzoegerter Publish vor
+Reload, offener Karten-Dialog bei Fremd-Update. Der Tastatur-Helfer `activate()` ist entfernt: die dnd-Zonen
+setzen kein `aria-disabled` mehr, Board-Controls werden normal geklickt.
 
 ---
 
@@ -571,12 +570,12 @@ describe('Real-time Features', () => {
 | **BoardStore Export/Import** | ✅ 100% | ✅ | ✅ | **95%** ⭐ **NEW** |
 | **ImportPopover Component** | ✅ 100% | ✅ | ❌ | **95%** ⭐ **NEW** |
 | **NostrEvents** | ❌ 0% | ❌ | ❌ | 0% |
-| **E2E Flows** | ❌ 0% | ❌ | ✅ | 35 Tests |
+| **E2E Flows** | ❌ 0% | ❌ | ✅ | 37 Tests |
 
 **Total Test Suite:**
 - **Unit Tests:** 119 ✅ (Phase 1.5D Complete)
 - **Integration:** ✅ Tested
-- **E2E:** ✅ 35 Tests (32 passed, 3 fixme)
+- **E2E:** ✅ 37 Tests (37 passed)
 - **Overall Coverage:** � **93%** (Phase 1.5 Complete)
 
 ---
