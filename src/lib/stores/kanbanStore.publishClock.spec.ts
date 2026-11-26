@@ -5,6 +5,8 @@ import { BoardRole } from '../types/sharing.js';
 import { authStore } from './authStore.svelte.js';
 import { isCardTombstoned } from './boardstore/deletedCards.js';
 import { cancelPending } from './boardstore/nostr/publishClock.js';
+import { Board } from '../classes/BoardModel.js';
+import { BoardStorage } from './boardstore/storage.js';
 
 const sm = vi.hoisted(() => ({ published: [] as any[], query: null as any }));
 vi.mock('$lib/nostr/pool', async (orig) => {
@@ -281,6 +283,68 @@ describe('BoardStore: one publish per address per second', () => {
 				finishLoad(1);
 				await done;
 				expect(order).toEqual(['load', 'recover']);
+			});
+		});
+
+		// I1: localStorage is untrusted input; nothing planted there may be signed
+		describe('records are validated before anything is signed', () => {
+			const boardRef = () => `30301:${HEX}:${board.id}`;
+			const tomb = () => [['d', 'gone'], ['a', boardRef()], ['title', 'Gone'], ['s', 'x'], ['rank', '0'], ['ts', '1234'], ['archived', '1'], ['binned']];
+			const recoverOne = async (address: string, template: unknown) => {
+				store_({ [address]: { template, after: 0 } });
+				await store.recoverPendingPublishes();
+				await vi.advanceTimersByTimeAsync(1500);
+			};
+
+			for (const [name, template] of [
+				['kind 0', () => ({ kind: 0, created_at: 1, tags: [['a', boardRef()]], content: '{"name":"pwned"}' })],
+				['kind 5', () => ({ kind: 5, created_at: 1, tags: [['a', boardRef()], ['a', `30301:${HEX}:other`]], content: '' })],
+				['kind 3', () => ({ kind: 3, created_at: 1, tags: [['a', boardRef()], ['p', OTHER]], content: '' })],
+				['30302 without tombstone tags', () => ({ kind: 30302, created_at: 1, tags: tomb().slice(0, 6), content: '' })],
+				['30302 whose d is not the address id', () => ({ kind: 30302, created_at: 1, tags: [['d', 'else'], ...tomb().slice(1)], content: '' })],
+				['30302 with content', () => ({ kind: 30302, created_at: 1, tags: tomb(), content: 'x' })],
+				['30302 on a board the user cannot edit', () => ({ kind: 30302, created_at: 1, tags: tomb().map((t) => (t[0] === 'a' ? ['a', `30301:${OTHER}:${board.id}`] : t)), content: '' })],
+				['a template that is not an object', () => 'x']
+			] as const) {
+				it(`${name}: nothing signed, record dropped`, async () => {
+					await recoverOne(`30302:${HEX}:gone`, template());
+					expect(sm.published).toHaveLength(0);
+					expect(localStorage.getItem(KEY)).toBeNull();
+				});
+			}
+
+			it('a tombstone is signed from whitelisted tags only', async () => {
+				await recoverOne(`30302:${HEX}:gone`, { kind: 30302, created_at: 1, tags: [...tomb(), ['e', 'x'], ['k', '1'], ['client', 'evil'], ['t', 'ok', 'extra']], content: '' });
+				expect(sm.published).toHaveLength(1);
+				expect(sm.published[0].tags).toEqual([...tomb(), ['t', 'ok']]);
+				expect(sm.published[0].kind).toBe(30302);
+				expect(sm.published[0].content).toBe('');
+			});
+
+			it('a board record for a board the user does not own: nothing published, record dropped', async () => {
+				const foreign = new Board({ name: 'Theirs', author: OTHER, maintainers: [HEX] });
+				BoardStorage.saveBoard(foreign);
+				await recoverOne(`30301:${HEX}:${foreign.id}`, { kind: 30301, created_at: 1, tags: [['d', foreign.id]], content: '' });
+				board.author = OTHER; // the active board too
+				await recoverOne(`30301:${HEX}:${board.id}`, { kind: 30301, created_at: 1, tags: [['d', board.id]], content: '' });
+				expect(sm.published).toHaveLength(0);
+				expect(localStorage.getItem(KEY)).toBeNull();
+			});
+
+			it('the owner\'s active board goes through the owner publish (permission + dedupe)', async () => {
+				const spy = vi.spyOn(store, 'publishBoardAndGetEventId');
+				await recoverOne(`30301:${HEX}:${board.id}`, { kind: 30301, created_at: 1, tags: [['d', board.id]], content: '' });
+				expect(spy).toHaveBeenCalledTimes(1);
+				expect(sm.published.filter((e) => e.kind === 30301)).toHaveLength(1);
+			});
+
+			it('an existing card on a board where the user is only a viewer: nothing published, record dropped', async () => {
+				const live = board.columns[0].addCard({ heading: 'Now' });
+				board.author = OTHER;
+				board.followers = [HEX];
+				await recoverOne(`30302:${HEX}:${live.id}`, { kind: 30302, created_at: 1, tags: [['d', live.id], ['a', `30301:${OTHER}:${board.id}`]], content: '' });
+				expect(sm.published).toHaveLength(0);
+				expect(localStorage.getItem(KEY)).toBeNull();
 			});
 		});
 

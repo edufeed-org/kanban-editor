@@ -119,6 +119,34 @@ describe('publishOncePerSecond', () => {
 			expect(pendingPublishes(me)).toEqual([]);
 		});
 
+		// I1: localStorage is untrusted input
+		it('stored JSON that is not a plain object counts as empty, and the next record replaces it', async () => {
+			for (const raw of ['{bad', '"x"', '7', 'null', '[1,2]']) {
+				localStorage.setItem(KEY, raw);
+				expect(pendingPublishes(me)).toEqual([]);
+			}
+			const a = addr();
+			await publishOncePerSecond(a, build('1'), send);
+			void publishOncePerSecond(a, build('2'), send);
+			expect(pendingPublishes(me).map((r) => r.address)).toEqual([a]);
+			cancelPending(a);
+		});
+
+		it('a structurally malformed record of the pubkey is dropped, not returned again; others stay', () => {
+			const tpl = { kind: 30302, created_at: 1, tags: [['d', 'c']], content: '' };
+			localStorage.setItem(KEY, JSON.stringify({
+				'30302:me:c1': 'not a record',
+				'30302:me:c2': { template: { ...tpl, tags: 'x' }, after: 1 },
+				'30302:me:c3': { template: tpl, after: '1' },
+				'30302:me:c4': { template: { ...tpl, tags: [['d', 3]] }, after: 1 },
+				'1:me:c5': { template: tpl, after: 1 },
+				'30302:me:ok': { template: tpl, after: 1 },
+				'30302:other:c6': 'theirs'
+			}));
+			expect(pendingPublishes(me).map((r) => r.address)).toEqual(['30302:me:ok']);
+			expect(Object.keys(JSON.parse(localStorage.getItem(KEY)!)).sort()).toEqual(['30302:me:ok', '30302:other:c6']);
+		});
+
 		it('pendingPublishes only returns addresses of the given pubkey', async () => {
 			const a = addr();
 			const theirs = '30302:other:c1';

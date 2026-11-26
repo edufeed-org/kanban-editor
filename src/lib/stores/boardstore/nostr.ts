@@ -34,6 +34,31 @@ import type { Subscription } from 'rxjs';
 import { query } from '$lib/nostr/pool';
 import { toast } from 'svelte-sonner';
 import { isBoardTombstoned } from './deletedBoards.js';
+import { PermissionChecks } from '../../utils/permissionCheck.js';
+
+// Tags cardToNostrEvent can produce, with their arity: a recovered tombstone is signed with these only
+const CARD_TAG_ARITY: Record<string, number> = {
+    d: 2, a: 2, title: 2, alt: 2, s: 2, rank: 2, ts: 2, description: 2, state: 2, color: 2, image: 2,
+    author: 2, name: 2, p: 2, t: 2, u: 3, archived: 2, binned: 1
+};
+
+/**
+ * The tags of a stored card tombstone template, or null when it is not one: kind 30302, empty content, exactly one
+ * `d` = the address id and one `a` = the board ref, tombstone tags present. Unknown tags are left out, extra
+ * values cut to the builder's arity.
+ */
+function recoveredTombstoneTags(template: EventTemplate, id: string, boardRef: string): string[][] | null {
+    if (template.kind !== EVENT_KINDS.CARD || template.content !== '') return null;
+    const one = (name: string, value: string) => {
+        const found = template.tags.filter((t) => t[0] === name);
+        return found.length === 1 && found[0][1] === value;
+    };
+    const tombstone = template.tags.some((t) => (t[0] === 'archived' && t[1] === '1') || (t[0] === 'binned' && t.length === 1));
+    if (!one('d', id) || !one('a', boardRef) || !tombstone) return null;
+    return template.tags
+        .filter((t) => Object.hasOwn(CARD_TAG_ARITY, t[0]) && t.length >= CARD_TAG_ARITY[t[0]])
+        .map((t) => t.slice(0, CARD_TAG_ARITY[t[0]]));
+}
 
 /** Signer address part for the publish clock; '' before auth init (publishOrQueue then skips anyway). */
 function signerPubkey(): string {
@@ -549,12 +574,16 @@ export class NostrIntegration {
      * tombstone) from the stored template. created_at is now and above the stamp the previous page already used.
      */
     private recovering: Promise<void> | null = null;
-    public recoverPendingPublishes(findBoard: (boardId: string) => Board | null): Promise<void> {
-        this.recovering ??= this.recover(findBoard).finally(() => (this.recovering = null));
+    public recoverPendingPublishes(
+        findBoard: (boardId: string) => Board | null,
+        publishOwnBoard: (board: Board) => Promise<boolean>
+    ): Promise<void> {
+        this.recovering ??= this.recover(findBoard, publishOwnBoard).finally(() => (this.recovering = null));
         return this.recovering;
     }
 
-    private async recover(findBoard: (boardId: string) => Board | null): Promise<void> {
+    /** Records are untrusted (localStorage): a board only as its owner via `publishOwnBoard`, cards only with edit rights. */
+    private async recover(findBoard: (boardId: string) => Board | null, publishOwnBoard: (board: Board) => Promise<boolean>): Promise<void> {
         const me = signerPubkey();
         if (!this.ready || !me) return;
         const records = pendingPublishes(me).map((r) => {
@@ -590,18 +619,24 @@ export class NostrIntegration {
                 // board deleted since: republishing would resurrect it
                 if (!board) return dropPendingPublish(address);
                 if (kind === '30301') {
-                    await this.publishBoard(board);
-                } else if (board.findCardAndColumn(id)) {
-                    await this.publishCard(board, id, { freshCreatedAt: true });
-                } else {
-                    const state = template.tags.find((t) => t[0] === 'state')?.[1] as Card['publishState'];
-                    const stub = { id, publishState: state } as Pick<Card, 'id' | 'publishState' | 'eventId'>;
-                    await publishOncePerSecond(
-                        address,
-                        () => ({ ...template, tags: template.tags.map((t) => [...t]), created_at: Math.floor(Date.now() / 1000) }),
-                        (event) => this.sendCard(board, stub, event)
-                    );
+                    // refused (not the owner, duplicate names): drop; a publish removes the record itself
+                    if (!(await publishOwnBoard(board))) dropPendingPublish(address);
+                    return;
                 }
+                if (!PermissionChecks.canEditCard(board.getUserRole(me))) return dropPendingPublish(address);
+                if (board.findCardAndColumn(id)) {
+                    await this.publishCard(board, id, { freshCreatedAt: true });
+                    return;
+                }
+                const tags = recoveredTombstoneTags(template, id, `30301:${board.author}:${board.id}`);
+                if (!tags) return dropPendingPublish(address);
+                const state = tags.find((t) => t[0] === 'state')?.[1] as Card['publishState'];
+                const stub = { id, publishState: state } as Pick<Card, 'id' | 'publishState' | 'eventId'>;
+                await publishOncePerSecond(
+                    address,
+                    () => ({ kind: EVENT_KINDS.CARD, content: '', tags: tags.map((t) => [...t]), created_at: Math.floor(Date.now() / 1000) }),
+                    (event) => this.sendCard(board, stub, event)
+                );
             } catch (error) {
                 console.warn(`[NostrIntegration] recovering ${address} failed:`, error);
             }

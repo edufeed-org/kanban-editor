@@ -881,7 +881,22 @@ export class BoardStore {
 
     /** Republishes deferred publishes a reload/close interrupted (see publishClock), unless the relay has newer. */
     public recoverPendingPublishes(): Promise<void> {
-        return this.nostrIntegration.recoverPendingPublishes((id) => (id === this.board.id ? this.board : BoardStorage.loadBoard(id)));
+        return this.nostrIntegration.recoverPendingPublishes(
+            (id) => (id === this.board.id ? this.board : BoardStorage.loadBoard(id)),
+            (board) => this.publishRecoveredBoard(board)
+        );
+    }
+
+    /** A recovered board record: only the owner's own board, through the owner publish (permission + dedupe). */
+    private async publishRecoveredBoard(board: Board): Promise<boolean> {
+        const me = authStore.getPubkey();
+        if (!me || board.author !== me || !PermissionChecks.canPublishBoard(board.getUserRole(me))) return false;
+        if (board === this.board) return (await this.publishBoardAndGetEventId(), true);
+        // dedupeColumnNames works on the active board: a stored board with duplicate names is published when opened
+        const names = board.columns.map((c) => c.name.trim().toLowerCase());
+        if (new Set(names).size !== names.length) return false;
+        await this.nostrIntegration.publishBoard(board);
+        return true;
     }
 
     public async loadBoardsFromNostr(): Promise<void> {

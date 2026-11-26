@@ -18,12 +18,24 @@ const nowSec = () => Math.floor(Date.now() / 1000);
 const PENDING_KEY = 'nostr-pending-publishes-v1';
 type PendingRecord = { template: EventTemplate; after: number };
 
-function readRecords(): Record<string, PendingRecord> {
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+// localStorage is untrusted input: anything that is not a plain object counts as empty
+function readRecords(): Record<string, unknown> {
 	try {
-		return JSON.parse(globalThis.localStorage?.getItem(PENDING_KEY) ?? '{}') ?? {};
+		const r: unknown = JSON.parse(globalThis.localStorage?.getItem(PENDING_KEY) ?? '{}');
+		return isObject(r) ? r : {};
 	} catch {
 		return {};
 	}
+}
+
+/** Structure only (address kind, template shape, string tags, numeric after); what may be signed is checked on recovery. */
+function isPendingRecord(address: string, r: unknown): r is PendingRecord {
+	const t = isObject(r) ? r.template : undefined;
+	return isObject(r) && isObject(t) && /^3030[12]:[^:]+:[^:]+$/.test(address) && Number.isFinite(r.after) &&
+		typeof t.kind === 'number' && typeof t.content === 'string' && Number.isFinite(t.created_at) &&
+		Array.isArray(t.tags) && t.tags.every((tag) => Array.isArray(tag) && tag.every((v) => typeof v === 'string'));
 }
 
 function writeRecord(address: string, record: PendingRecord | null): void {
@@ -51,9 +63,12 @@ function recordRequest(address: string, build: () => EventTemplate | null): void
 
 /** Deferred publishes a previous page of this browser never handed to the publish path, for one pubkey. */
 export function pendingPublishes(pubkey: string): ({ address: string } & PendingRecord)[] {
-	return Object.entries(readRecords())
-		.filter(([address, r]) => address.split(':')[1] === pubkey && r?.template)
-		.map(([address, r]) => ({ address, template: r.template, after: r.after ?? 0 }));
+	const mine = Object.entries(readRecords()).filter(([address]) => address.split(':')[1] === pubkey);
+	// a malformed record is dropped, not retried on every start
+	for (const [address, r] of mine) if (!isPendingRecord(address, r)) writeRecord(address, null);
+	return mine
+		.filter((e): e is [string, PendingRecord] => isPendingRecord(e[0], e[1]))
+		.map(([address, r]) => ({ address, template: r.template, after: r.after }));
 }
 
 /** Forgets the stored record of an address without publishing it. */
