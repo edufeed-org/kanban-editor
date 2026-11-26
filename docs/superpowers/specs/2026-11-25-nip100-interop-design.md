@@ -75,7 +75,7 @@ multi-letter, so relays do not index them.
     ["name", "<author display name>"],            // ext (existing)
     ["color", "…"], ["image", "…"], ["state", "…"], // ext (existing)
     ["ts", "<updated-at-ms>"],                    // ext (existing, LWW tiebreak)
-    ["archived", "1"]                             // ext, tombstone (NoorNote uses the same tag)
+    ["archived", "1"], ["binned"]                 // tombstone: NoorNote tag + Kanbanstr tag
   ]
 }
 ```
@@ -90,11 +90,18 @@ multi-letter, so relays do not index them.
   cards may carry a second `a` tag).
 - **Tracker cards** (any `k` tag) are skipped by the loader until the
   tracker spec ships.
-- **Delete** = republish with `["archived","1"]`. Archived cards are
-  hidden. No NIP-09 kind 5: an `a`-addressed deletion would also remove the
-  tombstone just published at the same address and let other maintainers'
-  older versions resurface. The tombstone already replaces the deleter's own
-  previous version.
+- **Delete** = republish with BOTH `["archived","1"]` (NoorNote) and
+  `["binned"]` (Kanbanstr). Neither tag is in the NIP-100 draft; each
+  client invented its own. A card is hidden when its winning version
+  carries either tag; a newer version without them restores it. No NIP-09
+  kind 5: an `a`-addressed deletion would also remove the tombstone just
+  published at the same address and let other maintainers' older versions
+  resurface.
+- **`created_at` is strictly increasing per address.** Relays keep one
+  event per address and compare `created_at` in whole seconds, so a second
+  publish of the same board or card within one second would be dropped.
+  Each publish uses `max(now, last created_at for that address + 1)`.
+  The `ts` ext tag keeps the real millisecond time.
 - **Column rename** (owner only) republishes the board and every card in
   that column with the new `s`.
 - Dropped tags: `col_label`, `label`, `r` (links), `comment-count`, role
