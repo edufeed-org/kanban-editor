@@ -217,6 +217,21 @@ test.describe('Authenticated Board Operations', () => {
       await expect(column(other, 'Neue Spalte')).toBeVisible(SYNC);
     });
 
+    test('a second fresh session of the same user creates no second "Mein erstes Board"', async ({ page, browser }) => {
+      const me = newIdentity();
+      const firstBoard = (p: Page) => p.getByTestId('board-list-item').filter({ hasText: 'Mein erstes Board' });
+      await loginAs(page, me);
+      await expect(firstBoard(page)).toHaveCount(1);
+      // A second board: once the other session lists it, that session's relay load is done
+      const marker = uniqueName('Marker');
+      await createBoard(page, marker);
+
+      const other = await (await browser.newContext()).newPage();
+      await loginAs(other, me);
+      await expect(other.getByTestId('board-list-item').filter({ hasText: marker })).toBeVisible(SYNC);
+      await expect(firstBoard(other)).toHaveCount(1);
+    });
+
     test('should publish rapid successive modifications completely', async ({ page, browser }) => {
       const me = newIdentity();
       const name = uniqueName('Rapid');

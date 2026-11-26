@@ -83,21 +83,23 @@ export class NostrIntegration {
 
     /**
      * Lädt Boards des aktuellen Users aus Nostr
+     * @returns number of the user's board events on the relay (0: the relay has none), or null when not loaded
+     *          (not ready, no pubkey, relay not reached, error)
      */
     public async loadBoardsFromNostr(
         currentBoard: Board,
         onBoardsLoaded: (boardIds: string[], shouldSwitchBoard: boolean, newBoard?: Board) => void
-    ): Promise<void> {
+    ): Promise<number | null> {
         if (!this.ready) {
             console.log('[NostrIntegration] ℹ️ Nostr not initialized, skip loadBoardsFromNostr');
-            return;
+            return null;
         }
 
         const pubkey = getCurrentPubkeyOrNull();
 
         if (!pubkey) {
             console.log('[NostrIntegration] ℹ️ No pubkey available, skipping Nostr board loading');
-            return;
+            return null;
         }
 
         try {
@@ -112,11 +114,11 @@ export class NostrIntegration {
                 since: ninetyDaysAgo // Nur Boards der letzten 90 Tage
             };
 
-            const boardEvents = await query(boardFilter);
+            const boardEvents = await query(boardFilter, { requireRelay: true });
             
             if (boardEvents.length === 0) {
                 console.log('[NostrIntegration] ℹ️ No boards found on Nostr for current user');
-                return;
+                return 0;
             }
 
             const loadedBoardIds: string[] = [];
@@ -297,7 +299,7 @@ export class NostrIntegration {
                         const newBoard = BoardStorage.reconstructBoard(best.data);
                         onBoardsLoaded(loadedBoardIds, true, newBoard);
                         console.log('[NostrIntegration] ✅ Switched active board to newest Nostr board:', best.id);
-                        return;
+                        return boardEvents.length;
                     } catch (err) {
                         console.warn('[NostrIntegration] ⚠️ Failed to switch active board to Nostr board:', err);
                     }
@@ -305,8 +307,10 @@ export class NostrIntegration {
             }
 
             onBoardsLoaded(loadedBoardIds, false);
+            return boardEvents.length;
         } catch (error) {
             console.error('[NostrIntegration] ❌ Error while loading boards from Nostr:', error);
+            return null;
         }
     }
 

@@ -112,8 +112,9 @@ export class BoardStore {
         this.cachedSharedBoards = [];
         this.isLoadingSharedBoards = false;
         
-        // Migriere Demo-Board falls nötig
-        this.migrateDemoBoardToRealBoard();
+        // Demo board: removed now if the user already has boards here; otherwise only once the relay answered
+        // (settleDemoBoardAfterRelayLoad), so a fresh session never creates another default first board
+        if (this.getCurrentUserPubkey() && this.getAllBoards().length > 0) this.migrateDemoBoardToRealBoard();
         
         // Board-IDs neu laden (um Demo-Board zu entfernen bei auth)
         this.refreshBoardIds();
@@ -885,7 +886,7 @@ export class BoardStore {
 
     public async loadBoardsFromNostr(): Promise<void> {
         void this.recoverPendingPublishes();
-        await this.nostrIntegration.loadBoardsFromNostr(
+        const relayBoards = await this.nostrIntegration.loadBoardsFromNostr(
             this.board,
             (updatedBoardIds: string[], switched: boolean, newBoard?: Board) => {
                 // ⚡ FIX: Board IDs NICHT per Merge deduplizieren, sondern aus Storage ableiten.
@@ -955,6 +956,28 @@ export class BoardStore {
                 }
             }
         );
+        this.settleDemoBoardAfterRelayLoad(relayBoards);
+    }
+
+    /**
+     * After a logged-in user's boards were loaded from the relay: the demo board becomes the default first board
+     * only when the relay has none of the user's boards. Boards found locally remove it (and switch to one); a relay
+     * that was not reached (null) is not "empty", and relay boards that are all deleted are not "none": in both
+     * cases nothing is created, the demo board goes and the normal empty state shows.
+     */
+    private settleDemoBoardAfterRelayLoad(relayBoards: number | null): void {
+        if (!this.getCurrentUserPubkey() || !BoardStorage.loadBoard('demo-board')) return;
+        if (relayBoards === 0 || this.getAllBoards().length > 0) {
+            this.migrateDemoBoardToRealBoard();
+            return;
+        }
+        const onDemo = this.board.id === 'demo-board';
+        this.deleteDemoBoard();
+        if (onDemo) {
+            this.board = this.loadFromStorage();
+            this._columnOrder = this.board.columns.map(c => c.id);
+        }
+        this.updateTrigger++;
     }
 
     private async loadCardsFromNostr(board: Board): Promise<void> {

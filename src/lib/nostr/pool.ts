@@ -54,12 +54,20 @@ export const authOpts = () => ({
 	}
 });
 
+/**
+ * `requireRelay`: throw instead of resolving [] when no relay is configured or the request failed before any
+ * event arrived, for callers that must tell "the relay has none" from "the relay was not reached".
+ */
 export async function query(
 	filters: Filter | Filter[],
-	opts: { relays?: string[]; timeoutMs?: number } = {}
+	opts: { relays?: string[]; timeoutMs?: number; requireRelay?: boolean } = {}
 ): Promise<NostrEvent[]> {
-	const { relays: urls = relays, timeoutMs = RELAY_TIMEOUT_MS } = opts;
-	if (!urls.length) return [];
+	const { relays: urls = relays, timeoutMs = RELAY_TIMEOUT_MS, requireRelay = false } = opts;
+	if (!urls.length) {
+		if (requireRelay) throw new Error('Kein Relay konfiguriert');
+		return [];
+	}
+	let failure: unknown;
 	const events = await lastValueFrom(
 		pool
 			.request(urls, filters, { ...authOpts(), timeout: timeoutMs })
@@ -67,12 +75,14 @@ export async function query(
 				// before toArray: events received so far survive a timeout or relay failure
 				catchError((err) => {
 					console.warn('[nostr/query]', err);
+					failure = err ?? new Error('Relay-Anfrage fehlgeschlagen');
 					return EMPTY;
 				}),
 				toArray()
 			),
 		{ defaultValue: [] as NostrEvent[] }
 	);
+	if (requireRelay && failure && !events.length) throw failure;
 	// a relay may return validly signed events the request did not ask for (e.g. a foreign kind 5)
 	const wanted = Array.isArray(filters) ? filters : [filters];
 	// ask the store only after all are added: a later event may supersede or delete an earlier one
