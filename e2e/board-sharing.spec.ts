@@ -144,7 +144,7 @@ test.describe('Board Sharing - Multi-User Collaboration', () => {
         const { owner, editors: [e1, e2] } = await sharedBoard(browser, uniqueName('Collab'), 2);
 
         // Both create a card at the same moment, each in its own column. Titles stay at the default
-        // "Neue Karte": renaming while the other's card arrives hits the dialog-reset bug (fixme test below).
+        // "Neue Karte"; typing while a remote change arrives is covered by the open-dialog test below.
         await Promise.all([
             activate(column(e1, 'Material').getByTestId('add-card-button')),
             activate(column(e2, 'Einstieg').getByTestId('add-card-button')),
@@ -158,7 +158,6 @@ test.describe('Board Sharing - Multi-User Collaboration', () => {
     });
 
     test('Offener Karten-Dialog behält ungespeicherten Titel, wenn eine fremde Änderung eintrifft', async ({ browser }) => {
-        test.fixme(true, 'BUG: CardDetailsDialog re-syncs editName from the store on every board update, so a remote change discards the title being typed');
         const { owner, editors: [editor] } = await sharedBoard(browser, uniqueName('Typing'));
         await addCard(owner, 'Material', 'Alt');
         await expect(card(editor, 'Alt')).toBeVisible(SYNC);
@@ -169,6 +168,15 @@ test.describe('Board Sharing - Multi-User Collaboration', () => {
         await addCard(editor, 'Einstieg', 'Von Editor');
         await expect(card(owner, 'Von Editor')).toBeAttached(SYNC);
         await expect(input).toHaveValue('Ungespeichert');
+        await input.press('Enter');
+        await expect(card(editor, 'Ungespeichert')).toBeVisible(SYNC);
+
+        // A field the owner has not changed since (saved) still follows a remote edit while the dialog stays open
+        await openCard(editor, 'Ungespeichert');
+        const editorTitle = editor.getByRole('dialog').getByPlaceholder('Kartentitel eingeben...');
+        await editorTitle.fill('Vom Editor umbenannt');
+        await editorTitle.press('Enter');
+        await expect(input).toHaveValue('Vom Editor umbenannt', SYNC);
     });
 
     test('Editor bearbeitet/verschiebt Karte, Owner sieht es; Owner bearbeitet sie, Editor sieht Owner-Version', async ({ browser }) => {
