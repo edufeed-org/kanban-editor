@@ -6,7 +6,6 @@ import {
   loginWithNsec,
   loginWithNip07,
   openLoginDialog,
-  clearAuthState,
   getAuthState,
   isAuthenticated,
   logout,
@@ -15,9 +14,9 @@ import {
 
 test.describe('NIP-07 Authentication Flow', () => {
   
+  // Every test runs in a fresh browser context, so storage starts empty.
   test.beforeEach(async ({ page }) => {
     await page.goto('/cardsboard');
-    await clearAuthState(page);
   });
 
   test('should successfully authenticate with NIP-07 extension', async ({ page, context }) => {
@@ -77,9 +76,9 @@ test.describe('NIP-07 Authentication Flow', () => {
 
 test.describe('nsec Private Key Authentication Flow', () => {
   
+  // Every test runs in a fresh browser context, so storage starts empty.
   test.beforeEach(async ({ page }) => {
     await page.goto('/cardsboard');
-    await clearAuthState(page);
   });
 
   test('should successfully authenticate with valid nsec', async ({ page }) => {
@@ -121,7 +120,7 @@ test.describe('nsec Private Key Authentication Flow', () => {
   });
 
 
-  test.skip('should clear nsec from sessionStorage on logout', async ({ page }) => {
+  test('should clear nsec from sessionStorage on logout', async ({ page }) => {
     await loginWithNsec(page);
     
     let storedNsec = await page.evaluate(() => sessionStorage.getItem('nostr-nsec-temp'));
@@ -170,51 +169,35 @@ test.describe('nsec Private Key Authentication Flow', () => {
 });
 
 
-// TODO: skipped because less important. Remove skip when testing should be properly implemented
-test.describe.skip('Authentication State Management', () => {
-  
-  test.beforeEach(async ({ page }) => {
-    await page.goto('/cardsboard');
-
-    await clearAuthState(page);
-  });
+test.describe('Authentication State Management', () => {
 
   test('should handle session expiration gracefully', async ({ page }) => {
+    await page.goto('/cardsboard');
     await mockExpiredSession(page);
-    
-    await expect(page.getByRole('button', { name: 'Anmelden' })).toBeVisible();
-    
-    const authState = await getAuthState(page);
+    await page.reload();
 
-    expect(authState).toBeNull();
+    await expect(page.getByTestId('login-button').first()).toBeVisible();
+    await expect(page.getByTestId('auth-user-avatar')).toHaveCount(0);
+    expect(await getAuthState(page)).toBeNull();
   });
 
   test('should validate session integrity', async ({ page }) => {
+    test.fixme(true, 'BUG: a stored session whose pubkey does not match the nsec in sessionStorage is restored anyway (logged in as that pubkey, no signer)');
+    await page.goto('/cardsboard');
     await loginWithNsec(page);
-    
-    // Tamper with session data in localStorage
+
+    // Tamper with the stored session: it no longer matches the nsec held in sessionStorage
     await page.evaluate(() => {
-      const authData = localStorage.getItem('nostr-user-session');
-      if (authData) {
-        const session = JSON.parse(authData);
-        session.pubkey = 'tampered-pubkey';
-        localStorage.setItem('nostr-user-session', JSON.stringify(session));
-      }
+      const session = JSON.parse(localStorage.getItem('nostr-user-session')!);
+      session.pubkey = 'f'.repeat(64);
+      localStorage.setItem('nostr-user-session', JSON.stringify(session));
     });
-    
-    // Reload page
     await page.reload();
-    
-    // Should handle tampered session gracefully (implementation dependent)
-    // This test ensures the app doesn't crash with invalid session data
-    await page.waitForTimeout(2000);
-    
-    // App should either restore valid session or require re-login
-    const isStillAuth = await isAuthenticated(page);
-    const hasLoginUI = await page.getByRole('button', { name: 'Anmelden' }).isVisible();
-    
-    // One of these should be true
-    expect(isStillAuth || hasLoginUI).toBe(true);
+
+    // Either the session is rejected (logged out) or it is restored for the key actually held — never as the
+    // tampered pubkey, for which the app has no signer.
+    await expect(page.getByTestId('login-button').first().or(page.getByTestId('auth-user-avatar').first())).toBeVisible();
+    await expect.poll(async () => (await getAuthState(page))?.pubkey ?? null).not.toBe('f'.repeat(64));
   });
 
 });

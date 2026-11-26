@@ -543,6 +543,7 @@
 
 <div 
 	class="column-wrapper" 
+	data-testid="column"
 >
 	<div class="column-header">
 		<div class="flex items-center justify-between w-full">
