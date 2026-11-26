@@ -1,4 +1,4 @@
-import { Board, Card, type CardProps, type ColumnProps, type BoardProps } from '../classes/BoardModel.js';
+import { Board, type Column, type CardProps, type ColumnProps, type BoardProps } from '../classes/BoardModel.js';
 import { BoardRole, type BoardShare } from '../types/sharing.js';
 import { authStore } from './authStore.svelte.js';
 import { settingsStore } from './settingsStore.svelte.js';
@@ -6,6 +6,7 @@ import { defaultRelays, hintRelays, query } from '$lib/nostr/pool';
 import { initializeSyncManager } from './syncManager.svelte.js';
 import { generateDTag } from '../utils/idGenerator.js';
 import type { Filter, NostrEvent } from 'nostr-tools';
+import type { ParsedCard } from '../utils/nostrEvents.js';
 import {
     BoardStorage,
     NostrIntegration,
@@ -23,6 +24,7 @@ import { showEditorPermissionToast } from '$lib/utils/permissionToast.js';
 import { toast } from 'svelte-sonner';
 import { clearAllBoardTombstones, clearBoardTombstone, isBoardTombstoned } from './boardstore/deletedBoards.js';
 import { tombstoneCard } from './boardstore/deletedCards.js';
+import { getTargetRelays } from '../utils/relaySelection.js';
 
 export type { CardItem, UIColumn };
 
@@ -952,47 +954,31 @@ export class BoardStore {
     private async loadCardsFromNostr(board: Board): Promise<void> {
         const targetBoardId = board.id;
 
-        await this.nostrIntegration.loadCardsForBoard(board, (cardProps: any) => {
-            console.log('🃏 Card vom Relay geladen:', cardProps.id, 'für Spalte:', cardProps.columnId);
+        const cardLoad = await this.nostrIntegration.loadCardsForBoard(board, (cardProps: any) => {
+            // Tracker cards (any `k` tag) are skipped until the tracker spec ships
+            if (cardProps.isTracker) return false;
 
             try {
                 // ⚠️ Wichtig: Card-Loads können asynchron eintreffen.
                 // Wenn der User inzwischen das Board gewechselt hat, dürfen wir NICHT in this.board schreiben.
                 if (this.board.id !== targetBoardId) {
                     this.upsertCardToBackgroundBoard(targetBoardId, cardProps);
-                    return;
+                    return false;
                 }
 
-                // Finde Zielspalte im AKTUELLEN Board (das ist hier garantiert targetBoardId)
-                let targetColumn = this.board.findColumn((cardProps as any).columnId);
-
-                // Fallback: Name-basiertes Matching
-                if (!targetColumn && (cardProps as any).columnName) {
-                    targetColumn = this.board.columns.find(
-                        (col) => col.name.toLowerCase() === String((cardProps as any).columnName || '').toLowerCase()
-                    );
-                    if (targetColumn) {
-                        console.log(`✅ Column matched by name: "${(cardProps as any).columnName}"`);
-                        (cardProps as any).columnId = targetColumn.id;
-                    }
+                if (cardProps.archived) {
+                    BoardOperations.applyCardTombstone(this.board, cardProps);
+                    return false;
                 }
 
-                // Letzter Fallback: Erste Spalte
-                if (!targetColumn && this.board.columns.length > 0) {
-                    targetColumn = this.board.columns[0];
-                    console.log(`⚠️ Using first column as fallback: "${targetColumn.name}"`);
-                    (cardProps as any).columnId = targetColumn.id;
-                }
-
-                if (!targetColumn) {
-                    console.error(`❌ No column found for card ${cardProps.id}`);
-                    return;
-                }
+                cardProps.columnId = this.board.resolveColumn(cardProps).id;
 
                 // Card via Secondary Action upserten (inkl. Preserve-Comments + Rank + LWW in BoardOperations)
-                BoardOperations.upsertCardFromNostr(this.board, cardProps);
+                // true = the card is on this.board (rejected e.g. when tombstoned locally)
+                return BoardOperations.upsertCardFromNostr(this.board, cardProps);
             } catch (error) {
                 console.error(`❌ Error loading card from Nostr:`, error);
+                return false;
             }
         });
 
@@ -1015,9 +1001,41 @@ export class BoardStore {
         if (this.board.id === targetBoardId) {
             this.triggerUpdate({ publish: false });
             console.log('✅ Alle Cards vom Relay geladen und synchronisiert');
+            // The board flag is consumed here, so only the load that fetched the board event sees it
+            const legacyBoard = this.nostrIntegration.legacyBoardIds.delete(targetBoardId);
+            if (legacyBoard || cardLoad.legacyCardIds.length > 0) this.migrateLegacyBoard(legacyBoard, cardLoad.legacyCardIds);
         } else {
             console.log('ℹ️ Cards geladen, aber Board wurde gewechselt - kein UI-Update für altes Board');
         }
+    }
+
+    /**
+     * Owner migration (spec "Migration"): republish the board event if it is legacy, and only the cards
+     * whose winning version is legacy. Runs once per active-board load, after the card load; idempotent
+     * because the next load's fold sees v2.
+     */
+    private migrateLegacyBoard(legacyBoard: boolean, legacyCardIds: string[]): void {
+        const me = authStore.getPubkey();
+        if (!me || this.board.author !== me) return;
+        if (!PermissionChecks.canPublishBoard(this.getCurrentUserRole(), this.board.id)) return;
+        // Local-only (no target relays): publishing is a no-op, so a bump would only churn edit times on every load
+        const { privatePublishingMode, relaysPublic, relaysPrivate } = settingsStore.settings;
+        const publishState = this.board.publishState || 'private';
+        if (getTargetRelays({ publishState, privatePublishingMode, relaysPublic, relaysPrivate }).length === 0) return;
+
+        // Renamed duplicates change the board and republish those columns' cards themselves
+        const renamed = this.dedupeColumnNames();
+        const cards = legacyCardIds
+            .map(id => this.board.findCardAndColumn(id)?.card)
+            .filter((c): c is NonNullable<typeof c> => !!c);
+        // Fresh ts: the v2 version must win the fold against every legacy version, incl. a maintainer's.
+        // Known limit: a maintainer's legacy ts ahead of the owner's clock keeps winning until the clock passes it.
+        for (const card of cards) card.update({});
+        this.triggerUpdate({ publish: false });
+
+        console.log(`🔁 Migrating board ${this.board.id} to NIP-100 v2 (board: ${legacyBoard || renamed}, ${cards.length} cards)`);
+        if (legacyBoard || renamed) this.publishBoardIfOwner();
+        if (cards.length > 0) void this.publishCardsBatch(cards.map(c => c.id));
     }
 
     /**
@@ -1521,20 +1539,49 @@ export class BoardStore {
         // 🔒 Board-Events (Kind 30301) sind parametrized replaceable und werden unter der Signer-Pubkey adressiert.
         // Wenn ein Editor publisht, entsteht ein Fork-Board (30301:<editorPubkey>:<d>) und kann Maintainers/Meta „wegschreiben“.
         // Daher: Board-Publish nur als OWNER (oder Demo-Board).
-        const userRole = this.getCurrentUserRole();
-        const boardId = this.board.id;
-        if (!PermissionChecks.canPublishBoard(userRole, boardId)) return;
-
-        await this.nostrIntegration.publishBoard(this.board);
+        await this.publishBoardAndGetEventId();
     }
 
     /**
-     * Publiziert das aktuelle Board zu Nostr und gibt die Event-ID zurück
+     * Publiziert das aktuelle Board zu Nostr und gibt die Event-ID zurück.
+     * The one place the owner's board event is published: duplicate column names are made unique here.
      * @returns Event-ID des publizierten Events oder null bei Fehler
      */
     public async publishBoardAndGetEventId(): Promise<string | null> {
         if (!PermissionChecks.canPublishBoard(this.getCurrentUserRole(), this.board.id)) return null;
+        this.dedupeColumnNames();
         return await this.nostrIntegration.publishBoard(this.board);
+    }
+
+    /**
+     * Pre-v2 boards may have duplicate column names, but the name is the cards' `s` key. Renames each
+     * later duplicate (case-insensitive, trimmed) to "<Name> 2", "<Name> 3"… (first free) and republishes
+     * the renamed columns' cards. Returns whether anything changed.
+     */
+    public dedupeColumnNames(): boolean {
+        const key = (name: string) => name.trim().toLowerCase();
+        // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local scratch set, not UI state
+        const taken = new Set(this.board.columns.map(c => key(c.name)));
+        // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local scratch set, not UI state
+        const seen = new Set<string>();
+        const renamed: Column[] = [];
+        for (const column of this.board.columns) {
+            if (!seen.has(key(column.name))) {
+                seen.add(key(column.name));
+                continue;
+            }
+            const base = column.name.trim();
+            let n = 2;
+            while (taken.has(key(`${base} ${n}`))) n++;
+            column.update({ name: `${base} ${n}` });
+            taken.add(key(column.name));
+            seen.add(key(column.name));
+            renamed.push(column);
+        }
+        if (renamed.length === 0) return false;
+        for (const column of renamed) this.republishColumnCards(column);
+        this.triggerUpdate({ publish: false });
+        return true;
     }
 
     public publishBoardIfOwner(): void {
@@ -1662,21 +1709,20 @@ export class BoardStore {
 
         const result = this.board.findCardAndColumn(cardId);
         if (!result) return;
-        const currentPubkey = this.getCurrentUserPubkey();
-        if (result.card.author && currentPubkey && result.card.author !== currentPubkey) {
-            result.column.deleteCard(cardId);
-            this.board.updateLastAccessed();
-            tombstoneCard(this.board.id, cardId);
-            this.triggerUpdate({ publish: false });
-            await this.publishColumnPatchAsync({ deletedCardIds: [cardId] });
-            return;
-        }
-        
-        // Lösche Card lokal UND auf Nostr (via BoardOperations)
+        const { card } = result;
+        // own comments are deleted via kind 5 (comment events are the signer's own); the card itself never gets a kind 5
+        const isMine = !!card.author && card.author === this.getCurrentUserPubkey();
+
+        // Tombstone: republish as ["archived","1"] with a fresh ts so it wins LWW for every author's version.
+        // publishCard reads the card now; a publish deferred to the next second falls back to this card after the delete below.
+        card.update({});
+        const tombstone = this.nostrIntegration.publishCard(this.board, cardId, { archived: true });
+
+        // Lösche Card lokal; eigene Kommentare auf Nostr
         const success = await BoardOperations.deleteCard(
             this.board,
             cardId,
-            this.nostrIntegration
+            isMine ? this.nostrIntegration : undefined
         );
 
         if (success) {
@@ -1685,6 +1731,8 @@ export class BoardStore {
             tombstoneCard(this.board.id, cardId);
             this.triggerUpdate();
         }
+        // only now wait for the (possibly deferred) publish: a live remote version must not re-add the card meanwhile
+        await tombstone;
     }
 
     public createColumn(name: string, color?: string, options?: { publish?: boolean }): string {
@@ -1695,6 +1743,8 @@ export class BoardStore {
             this.showPermissionDeniedToast('Du hast keine Berechtigung, Spalten zu erstellen.', userRole);
             return ''; // Silently fail - Permission denied message already shown
         }
+        name = name.trim();
+        this.assertUniqueColumnName(name);
         
         const columnId = BoardOperations.createColumn(this.board, name, color);
         
@@ -1705,21 +1755,7 @@ export class BoardStore {
                 return columnId;
             }
 
-            if (PermissionChecks.canPublishBoard(userRole, boardId)) {
-                this.triggerUpdate({ publish: true });
-            } else {
-                this.triggerUpdate();
-
-                const createdColumn = this.board.findColumn(columnId);
-                const patchEntry = {
-                    id: columnId,
-                    name: createdColumn?.name || name,
-                    color: createdColumn?.color || color
-                };
-
-                void this.publishColumnPatchAsync({ columns: [patchEntry] });
-                void this.publishColumnOrderPatchAsync(this._columnOrder);
-            }
+            this.triggerUpdate({ publish: true });
         }
         
         return columnId || '';
@@ -1733,25 +1769,34 @@ export class BoardStore {
             this.showPermissionDeniedToast('Du hast keine Berechtigung, Spalten zu bearbeiten.', userRole);
             return; // Silently fail - Permission denied message already shown
         }
+        if (typeof updates.name === 'string') {
+            updates = { ...updates, name: updates.name.trim() };
+            this.assertUniqueColumnName(updates.name!, columnId);
+        }
+        const oldName = this.board.findColumn(columnId)?.name;
         
         if (BoardOperations.updateColumn(this.board, columnId, updates)) {
-            // Wir publizieren hier manuell (Owner: 30301, Editor: Column-Patch), daher publish=false.
-            this.triggerUpdate({ publish: false });
+            const column = this.board.findColumn(columnId);
+            if (column && column.name !== oldName) this.republishColumnCards(column);
+            this.triggerUpdate({ publish: true });
+        }
+    }
 
-            if (PermissionChecks.canPublishBoard(userRole, boardId)) {
-                void this.publishBoardAsync();
-            } else {
-                const namePatch = typeof updates.name === 'string' ? updates.name.trim() : '';
-                const colorPatch = typeof updates.color === 'string' ? updates.color : '';
+    /**
+     * Cards carry the column NAME in `s`, so a rename must republish them. Fresh ts first: same
+     * created_at with a new id loses the relay tie half the time and ties a maintainer's edit in the fold.
+     */
+    private republishColumnCards(column: Column): void {
+        if (column.cards.length === 0) return;
+        for (const card of column.cards) card.update({});
+        void this.publishCardsBatch(column.cards.map(c => c.id));
+    }
 
-                const patchEntry: { id: string; name?: string; color?: string } = { id: columnId };
-                if (namePatch.length > 0) patchEntry.name = namePatch;
-                if (colorPatch.length > 0) patchEntry.color = colorPatch;
-
-                if (patchEntry.name || patchEntry.color) {
-                    void this.publishColumnPatchAsync({ columns: [patchEntry] });
-                }
-            }
+    /** Column names are the cards' `s` key, so they must be unique (case-insensitive, trimmed). */
+    private assertUniqueColumnName(name: string, exceptColumnId?: string): void {
+        const key = name.trim().toLowerCase();
+        if (this.board.columns.some(c => c.id !== exceptColumnId && c.name.trim().toLowerCase() === key)) {
+            throw new Error('Column name already exists');
         }
     }
 
@@ -1771,60 +1816,7 @@ export class BoardStore {
                 return;
             }
 
-            if (PermissionChecks.canPublishBoard(userRole, boardId)) {
-                this.triggerUpdate({ publish: true });
-            } else {
-                this.triggerUpdate();
-                void this.publishColumnPatchAsync({ deletedColumnIds: [columnId] });
-                void this.publishColumnOrderPatchAsync(this._columnOrder);
-            }
-        }
-    }
-
-    /**
-     * Publish batched column changes for non-owners (AI populate / bulk ops).
-     * Owners should publish the Board (30301) instead.
-     */
-    public async publishColumnPatchBatch(args: {
-        columns?: Array<{ id: string; name?: string; color?: string }>;
-        deletedColumnIds?: string[];
-        columnOrder?: string[];
-        cardIdsToPublish?: string[];
-    }): Promise<void> {
-        const userRole = this.getCurrentUserRole();
-        const boardId = this.board.id;
-
-        if (PermissionChecks.canPublishBoard(userRole, boardId)) {
-            if (Array.isArray(args.cardIdsToPublish) && args.cardIdsToPublish.length > 0) {
-                await this.publishCardsBatch(args.cardIdsToPublish);
-            }
-            return;
-        }
-
-        const hasColumns = Array.isArray(args.columns) && args.columns.length > 0;
-        const hasDeletes = Array.isArray(args.deletedColumnIds) && args.deletedColumnIds.length > 0;
-        const order = Array.isArray(args.columnOrder) && args.columnOrder.length > 0
-            ? args.columnOrder
-            : this._columnOrder;
-        const hasOrder = Array.isArray(order) && order.length > 0;
-
-        if (!hasColumns && !hasDeletes && !hasOrder) return;
-
-        this.triggerUpdate({ publish: false });
-
-        if (hasColumns || hasDeletes) {
-            await this.publishColumnPatchAsync({
-                columns: args.columns,
-                deletedColumnIds: args.deletedColumnIds
-            });
-        }
-
-        if (hasOrder) {
-            await this.publishColumnOrderPatchAsync(order);
-        }
-
-        if (Array.isArray(args.cardIdsToPublish) && args.cardIdsToPublish.length > 0) {
-            await this.publishCardsBatch(args.cardIdsToPublish);
+            this.triggerUpdate({ publish: true });
         }
     }
 
@@ -1857,14 +1849,7 @@ export class BoardStore {
         
         this._columnOrder = columnIds;
         BoardOperations.reorderColumns(this.board, columnIds);
-        // Wir publizieren hier manuell (Owner: 30301, Editor: ColumnOrder-Patch), daher publish=false.
-        this.triggerUpdate({ publish: false });
-
-        if (PermissionChecks.canPublishBoard(userRole, boardId)) {
-            void this.publishBoardAsync();
-        } else {
-            void this.publishColumnOrderPatchAsync(columnIds);
-        }
+        this.triggerUpdate({ publish: true });
     }
 
     private syncPublishTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1873,264 +1858,39 @@ export class BoardStore {
     private pendingSyncMovedCardIds = new Set<string>();
     private lastDnDSyncAbortToastAt = 0;
     public dndSyncAbortToken = $state(0);
-    private lastColumnOrderPatchAtMs = $state(0);
-    private pendingCardEventsByColumn = new Map<string, CardProps[]>();
-    private pendingColumnOrderPatch: { columnOrder: string[]; eventTimeMs: number } | null = null;
+    // board id → raw `s` value → cards waiting for that column (in memory only)
+    private pendingCardEventsByColumn = new Map<string, Map<string, CardProps[]>>();
     private demoBoardLoadInProgress = false; // Non-reactive flag (NOT $state!)
-
-    private async publishColumnOrderPatchAsync(columnIds: string[]): Promise<void> {
-        await this.nostrIntegration.publishColumnOrderPatch(this.board, columnIds);
-    }
-
-    private async publishColumnPatchAsync(args: {
-        columnOrder?: string[];
-        columns?: Array<{ id: string; name?: string; color?: string }>;
-        deletedColumnIds?: string[];
-        deletedCardIds?: string[];
-    }): Promise<void> {
-        await this.nostrIntegration.publishColumnPatch(this.board, args);
-    }
-
-    public applyColumnOrderPatchFromNostr(args: {
-        boardId: string;
-        columnOrder: string[];
-        columnUpdates?: Array<{
-            id: string;
-            namePresent: boolean;
-            colorPresent: boolean;
-            name?: string;
-            color?: string;
-        }>;
-        deletedColumnIds?: string[];
-        deletedCardIds?: string[];
-        eventTimeMs: number;
-        publisherPubkey?: string;
-    }): boolean {
-        const { boardId, columnOrder, eventTimeMs } = args;
-        const columnUpdates = Array.isArray(args.columnUpdates) ? args.columnUpdates : [];
-        const deletedColumnIds = Array.isArray(args.deletedColumnIds) ? args.deletedColumnIds : [];
-        const deletedCardIds = Array.isArray(args.deletedCardIds) ? args.deletedCardIds : [];
-        if (boardId !== this.board.id) return false;
-        const hasOrderPatch = Array.isArray(columnOrder) && columnOrder.length > 0;
-        const hasMetaPatch = columnUpdates.length > 0;
-        const hasDeletePatch = deletedColumnIds.length > 0;
-        const hasCardDeletePatch = deletedCardIds.length > 0;
-        if (!hasOrderPatch && !hasMetaPatch && !hasDeletePatch && !hasCardDeletePatch) return false;
-        if (!(typeof eventTimeMs === 'number' && Number.isFinite(eventTimeMs) && eventTimeMs > 0)) return false;
-        if (eventTimeMs < this.lastColumnOrderPatchAtMs) return false;
-
-        let didChange = false;
-
-        // 0) Column deletions (explicit)
-        if (hasDeletePatch) {
-            const deleteSet = new Set(deletedColumnIds.filter((id) => typeof id === 'string' && id.length > 0));
-
-            if (deleteSet.size > 0) {
-                for (const id of deleteSet) {
-                    const col = this.board.findColumn(id);
-                    if (col) {
-                        this.board.deleteColumn(id);
-                        didChange = true;
-                    }
-
-                    this._columnOrder = this._columnOrder.filter((cid) => cid !== id);
-                    this.pendingCardEventsByColumn.delete(id);
-                }
-            }
-        }
-
-        // 1) Card deletions (explicit)
-        if (hasCardDeletePatch) {
-            const deleteSet = new Set(deletedCardIds.filter((id) => typeof id === 'string' && id.length > 0));
-            if (deleteSet.size > 0) {
-                for (const id of deleteSet) {
-                    tombstoneCard(this.board.id, id);
-                }
-                for (const col of this.board.columns) {
-                    const before = col.cards.length;
-                    col.cards = col.cards.filter((c) => !deleteSet.has(c.id));
-                    if (col.cards.length !== before) {
-                        didChange = true;
-                    }
-                }
-
-                for (const [colId, pending] of this.pendingCardEventsByColumn.entries()) {
-                    const next = pending.filter((c) => !deleteSet.has(String(c.id || '')));
-                    if (next.length !== pending.length) {
-                        this.pendingCardEventsByColumn.set(colId, next);
-                    }
-                }
-            }
-        }
-
-        // 2) Column metadata patches (name/color)
-        if (hasMetaPatch) {
-            for (const patch of columnUpdates) {
-                if (!patch?.id) continue;
-                const incomingName = patch.namePresent && typeof patch.name === 'string'
-                    ? patch.name.trim()
-                    : '';
-                const incomingColor = patch.colorPresent && typeof patch.color === 'string'
-                    ? patch.color
-                    : '';
-
-                const col = this.board.findColumn(patch.id);
-                if (!col) {
-                    if (incomingName.length > 0) {
-                        const created = this.board.addColumn({
-                            id: patch.id,
-                            name: incomingName,
-                            color: incomingColor || 'slate'
-                        });
-
-                        if (!this._columnOrder.includes(created.id)) {
-                            this._columnOrder = [...this._columnOrder, created.id];
-                        }
-
-                        didChange = true;
-                        didChange = this.flushPendingCardsForColumn(created.id) || didChange;
-                        didChange = this.tryApplyPendingColumnOrderPatch() || didChange;
-                    }
-                    continue;
-                }
-
-                const next: Partial<ColumnProps> = {};
-
-                if (incomingName.length > 0 && incomingName !== col.name) {
-                    next.name = incomingName;
-                }
-
-                if (incomingColor.length > 0) {
-                    const currentColor = col.color || '';
-                    if (incomingColor !== currentColor) {
-                        next.color = incomingColor;
-                    }
-                }
-
-                if (Object.keys(next).length > 0) {
-                    col.update(next);
-                    didChange = true;
-                }
-
-                if (col) {
-                    didChange = this.flushPendingCardsForColumn(col.id) || didChange;
-                    didChange = this.tryApplyPendingColumnOrderPatch() || didChange;
-                }
-            }
-        }
-
-        // 3) Column order patch
-        if (hasOrderPatch) {
-            const existingColumnIds = this.board.columns.map((c) => c.id);
-            const existingSet = new Set(existingColumnIds);
-
-            const dedupedIncoming: string[] = [];
-            const seen = new Set<string>();
-            for (const id of columnOrder) {
-                if (typeof id !== 'string' || id.length === 0) continue;
-                if (seen.has(id)) continue;
-                seen.add(id);
-                if (existingSet.has(id)) dedupedIncoming.push(id);
-            }
-
-            const missingIds = columnOrder.filter((id) => !existingSet.has(id));
-            if (missingIds.length > 0) {
-                if (!this.pendingColumnOrderPatch || eventTimeMs >= this.pendingColumnOrderPatch.eventTimeMs) {
-                    this.pendingColumnOrderPatch = { columnOrder, eventTimeMs };
-                }
-            } else {
-                this.pendingColumnOrderPatch = null;
-            }
-
-            if (dedupedIncoming.length > 0) {
-                // Defensive merge: keep all existing columns, never drop unknowns.
-                const mergedOrder = [
-                    ...dedupedIncoming,
-                    ...existingColumnIds.filter((id) => !seen.has(id)),
-                ];
-
-                // No-op guard: wenn Order identisch ist, nur LWW-Timestamp aktualisieren.
-                // Das verhindert den sichtbaren "neu sortiert"-Effekt beim Board-Load,
-                // wenn ein Patch/Event die gleiche Reihenfolge nochmals liefert.
-                const current = this._columnOrder;
-                const sameOrder =
-                    current.length === mergedOrder.length && current.every((v, i) => v === mergedOrder[i]);
-                if (!sameOrder) {
-                    this._columnOrder = mergedOrder;
-                    BoardOperations.reorderColumns(this.board, mergedOrder);
-                    didChange = true;
-                }
-            }
-        }
-
-        // Always advance LWW timestamp once we've accepted this event (even if it was a no-op).
-        this.lastColumnOrderPatchAtMs = Math.max(this.lastColumnOrderPatchAtMs, eventTimeMs);
-
-        if (!didChange) {
-            return false;
-        }
-
-        // Lokale Persistierung/UI-Update, ohne Board-Event zu publizieren.
-        this.triggerUpdate({ publish: false });
-
-        return true;
-    }
-
-    private tryApplyPendingColumnOrderPatch(): boolean {
-        if (!this.pendingColumnOrderPatch) return false;
-
-        const { columnOrder, eventTimeMs } = this.pendingColumnOrderPatch;
-        const existingColumnIds = this.board.columns.map((c) => c.id);
-        const existingSet = new Set(existingColumnIds);
-
-        const dedupedIncoming: string[] = [];
-        const seen = new Set<string>();
-        for (const id of columnOrder) {
-            if (typeof id !== 'string' || id.length === 0) continue;
-            if (seen.has(id)) continue;
-            seen.add(id);
-            if (existingSet.has(id)) dedupedIncoming.push(id);
-        }
-
-        if (dedupedIncoming.length === 0) return false;
-
-        const mergedOrder = [
-            ...dedupedIncoming,
-            ...existingColumnIds.filter((id) => !seen.has(id)),
-        ];
-
-        const current = this._columnOrder;
-        const sameOrder = current.length === mergedOrder.length && current.every((v, i) => v === mergedOrder[i]);
-        if (!sameOrder) {
-            this._columnOrder = mergedOrder;
-            BoardOperations.reorderColumns(this.board, mergedOrder);
-        }
-
-        this.lastColumnOrderPatchAtMs = Math.max(this.lastColumnOrderPatchAtMs, eventTimeMs);
-        this.pendingColumnOrderPatch = null;
-        return !sameOrder;
-    }
 
     private queuePendingCard(cardProps: CardProps): void {
         const columnId = (cardProps as any).columnId as string | undefined;
         if (!columnId) return;
 
-        const existing = this.pendingCardEventsByColumn.get(columnId) || [];
-        const next = existing.filter(c => c.id !== cardProps.id);
+        // The board comes from the event's `30301:<pubkey>:<boardId>` a tag
+        const boardRef = (cardProps as any).boardRef as string | undefined;
+        const boardId = boardRef?.split(':').slice(2).join(':') || this.board.id;
+        let byColumn = this.pendingCardEventsByColumn.get(boardId);
+        // eslint-disable-next-line svelte/prefer-svelte-reactivity -- interne Warteschlange, nicht UI-State
+        if (!byColumn) this.pendingCardEventsByColumn.set(boardId, (byColumn = new Map()));
+        const next = (byColumn.get(columnId) || []).filter(c => c.id !== cardProps.id);
         next.push(cardProps);
-        this.pendingCardEventsByColumn.set(columnId, next);
+        byColumn.set(columnId, next);
     }
 
     private flushPendingCardsForColumn(columnId: string): boolean {
-        const pending = this.pendingCardEventsByColumn.get(columnId);
-        if (!pending || pending.length === 0) return false;
-
-        for (const cardProps of pending) {
-            BoardOperations.upsertCardFromNostr(this.board, cardProps);
+        // Queue keys are raw `s` values (column name, or legacy id)
+        let didFlush = false;
+        const byColumn = this.pendingCardEventsByColumn.get(this.board.id);
+        if (!byColumn) return false;
+        for (const [key, pending] of byColumn) {
+            if (this.board.findColumnByStatus(key)?.id !== columnId) continue;
+            for (const cardProps of pending) {
+                BoardOperations.upsertCardFromNostr(this.board, { ...cardProps, columnId });
+            }
+            byColumn.delete(key);
+            didFlush = didFlush || pending.length > 0;
         }
-
-        this.pendingCardEventsByColumn.delete(columnId);
-        return true;
+        return didFlush;
     }
 
     private flushAllPendingCardsForExistingColumns(): boolean {
@@ -2149,6 +1909,15 @@ export class BoardStore {
         if (!PermissionChecks.canMoveCard(userRole, boardId)) {
             this.showPermissionDeniedToast('Du hast keine Berechtigung, Karten zu verschieben.', userRole);
             return false;
+        }
+
+        // Column order lives in the owner's board event: for a non-owner keep the store's order (a stale
+        // on-screen order must not drop the card move) and sync only the card positions
+        if (!PermissionChecks.canPublishBoard(userRole, boardId)) {
+            // eslint-disable-next-line svelte/prefer-svelte-reactivity -- lokale Lookup-Tabelle, kein UI-State
+            const pos = new Map(this._columnOrder.map((id, i) => [id, i]));
+            const rank = (id: string) => pos.get(id) ?? Number.MAX_SAFE_INTEGER;
+            uiColumns = [...uiColumns].sort((a, b) => rank(a.id) - rank(b.id));
         }
 
         // Sofort anwenden: Folge-Moves (z.B. Tastatur) lesen sonst einen veralteten uiData-Stand.
@@ -2196,16 +1965,8 @@ export class BoardStore {
         this.pendingSyncColumnOrderPublish = false;
         this.pendingSyncMovedCardIds.clear();
 
-        // Sequentiell publishen um Race Conditions zu vermeiden
-        // - Owner: 30301 nur bei geänderter Spalten-Reihenfolge
-        // - Editor: ColumnOrder-Patch (kein 30301 Fork)
-        if (publishOrder) {
-            if (PermissionChecks.canPublishBoard(this.getCurrentUserRole(), this.board.id)) {
-                await this.publishBoardAsync();
-            } else {
-                await this.publishColumnOrderPatchAsync(this._columnOrder);
-            }
-        }
+        // Sequentiell publishen um Race Conditions zu vermeiden; 30301 nur bei geänderter Spalten-Reihenfolge
+        if (publishOrder) await this.publishBoardAsync();
         for (const cardId of cardIds) {
             // Karte kann inzwischen gelöscht oder das Board gewechselt worden sein
             if (this.board.findCardAndColumn(cardId)) await this.publishCardAsync(cardId);
@@ -3202,7 +2963,7 @@ export class BoardStore {
     private async loadBoardFromSourceAddress(naddrOrId: string): Promise<Board | null> {
         // Import nostr utilities
         const nip19 = await import('nostr-tools/nip19');
-        const { nostrEventToBoard, nostrEventToCard } = await import('$lib/utils/nostrEvents.js');
+        const { nostrEventToBoard } = await import('$lib/utils/nostrEvents.js');
         
         let pubkey: string;
         let identifier: string;
@@ -3286,60 +3047,14 @@ export class BoardStore {
         
         if (cardEventArray.length === 0) return board;
 
-        // ⚠️ CRITICAL: Reuse exact logic from working [naddr]/+page.svelte
-        // DON'T use addCard() - it does array reassignment which doesn't work before board is in store!
-        // Instead: Create Card instance and push directly to column.cards array
-        for (const cardEvent of cardEventArray) {
-            try {
-                const cardProps = nostrEventToCard(cardEvent) as CardProps & { columnName?: string };
-                if (!cardProps.id) continue;
-
-                // Finde oder erstelle Spalte (columnName kommt via @ts-ignore aus nostrEventToCard)
-                const columnName = cardProps.columnName || 'To Do';
-                let column = board.columns.find(c => c.name === columnName);
-                
-                if (!column) {
-                    // Spalte existiert nicht im Board Event, erstelle sie
-                    column = board.addColumn({ name: columnName });
-                    console.log(`📁 Spalte erstellt: ${columnName}`);
-                }
-
-                // Prüfe ob Card bereits existiert
-                const existingCard = column.findCard(cardProps.id);
-                if (existingCard) {
-                    // Update existierende Card (LWW)
-                    const existingTime = existingCard.updatedAt ? new Date(existingCard.updatedAt).getTime() : 0;
-                    const newTime = cardProps.updatedAt ? new Date(cardProps.updatedAt).getTime() : 0;
-                    
-                    if (newTime > existingTime) {
-                        existingCard.update(cardProps);
-                    }
-                } else {
-                    // ⚠️ CRITICAL: Use same pattern as [naddr]/+page.svelte
-                    // Create Card and push to array directly (NOT addCard which does reassignment)
-                    const card = new Card({
-                        ...cardProps,
-                        author: '0000000000000000000000000000000000000000000000000000000000000000',
-                        authorName: 'Demo User'
-                    });
-                    column.cards.push(card);
-                }
-            } catch (error) {
-                console.warn('⚠️ Fehler beim Verarbeiten von Card Event:', error);
-            }
-        }
-
-        // ⚡ CRITICAL: Sortiere Cards nach Rank pro Spalte!
-        // query() liefert Events ohne garantierte Reihenfolge.
-        // Ohne Sortierung hängt die Card-Reihenfolge davon ab, welcher Relay
-        // zuerst antwortet → unterschiedliche Reihenfolge auf verschiedenen Browsern.
-        for (const column of board.columns) {
-            column.cards.sort((a: any, b: any) => {
-                const rankA = a.rank ?? Number.MAX_SAFE_INTEGER;
-                const rankB = b.rank ?? Number.MAX_SAFE_INTEGER;
-                return rankA - rankB;
-            });
-        }
+        // Allowed authors: the board event's pubkey plus its maintainers (p tags)
+        const demoAuthor = '0000000000000000000000000000000000000000000000000000000000000000';
+        BoardOperations.addCardsFromNostrEvents(
+            board,
+            cardEventArray,
+            (pk) => pk === pubkey || (boardProps.maintainers ?? []).includes(pk),
+            { author: demoAuthor, authorName: 'Demo User' }
+        );
         
         console.log(`✅ Demo-Board erstellt mit ${board.columns.length} Spalten und ${board.columns.reduce((sum, col) => sum + col.cards.length, 0)} Karten`);
         
@@ -3620,7 +3335,7 @@ export class BoardStore {
      * KEIN Publish zu Nostr (publish: false)
      * KEIN triggerUpdate (kein UI-Update, da Board nicht geöffnet)
      */
-    public upsertCardToBackgroundBoard(boardId: string, cardProps: CardProps): void {
+    public upsertCardToBackgroundBoard(boardId: string, cardProps: ParsedCard): void {
         // console.log(`📦 upsertCardToBackgroundBoard: Board ${boardId}, Card ${cardProps.id}`);
         
         // ⚡ FIX: Prüfe ob Board noch in boardIds existiert (nicht gelöscht!)
@@ -3643,9 +3358,14 @@ export class BoardStore {
             
             // 2. Rekonstruiere Board-Instanz (ohne Reaktivität!)
             const tempBoard = BoardStorage.reconstructBoard(boardData);
-            
-            // 3. Füge/Update Card in tempBoard
-            BoardOperations.upsertCardFromNostr(tempBoard, cardProps);
+
+            // 3. Füge/Update Card in tempBoard (a tombstone removes an older stored copy)
+            if (cardProps.archived) {
+                if (!BoardOperations.applyCardTombstone(tempBoard, cardProps)) return;
+            } else {
+                cardProps.columnId = tempBoard.resolveColumn(cardProps).id;
+                BoardOperations.upsertCardFromNostr(tempBoard, cardProps);
+            }
             
             // 4. Speichere Board zurück zu localStorage
             BoardStorage.saveBoard(tempBoard);
@@ -3739,7 +3459,6 @@ export class BoardStore {
             this._columnOrder = this.board.columns.map(c => c.id);
 
             const flushedCards = this.flushAllPendingCardsForExistingColumns();
-            const appliedPendingOrder = this.tryApplyPendingColumnOrderPatch();
             
             // ⚡ v4.3 FIX: Board-Metadaten MÜSSEN in localStorage gespeichert werden!
             // Ohne saveToStorage() gehen Maintainers/Columns/Name nach Reload verloren.

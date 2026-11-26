@@ -2,9 +2,10 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { 
+    boardToNostrEvent,
+    nostrEventToBoard,
     cardToNostrEvent, 
     createCommentEvent, 
-    createColumnOrderPatchEvent, 
     nostrEventToCard,
     createBoardNaddr,
     resolveAuthorIdentifier,
@@ -19,9 +20,11 @@ import {
     resolveShortlinkBySlug,
     clearShortlinkCache,
     cacheShortlink,
-    EVENT_KINDS
+    EVENT_KINDS,
+    isLegacyBoardEvent,
+    isLegacyCardEvent
 } from './nostrEvents.js';
-import { Card } from '../classes/BoardModel.js';
+import { Card, Board } from '../classes/BoardModel.js';
 import { query } from '$lib/nostr/pool';
 import * as nip19 from 'nostr-tools/nip19';
 
@@ -38,7 +41,6 @@ describe('nostrEvents - Card Serialization', () => {
             
             const event = cardToNostrEvent(
                 card,
-                'column-id',
                 'Column Name',
                 0,
                 '30301:author:board-id'
@@ -57,7 +59,6 @@ describe('nostrEvents - Card Serialization', () => {
             
             const event = cardToNostrEvent(
                 card,
-                'column-id',
                 'Column Name',
                 0,
                 '30301:author:board-id'
@@ -66,59 +67,6 @@ describe('nostrEvents - Card Serialization', () => {
             const nameTag = event.tags.find(t => t[0] === 'name');
             expect(nameTag).toBeDefined();
             expect(nameTag?.[1]).toBe('Johan Amos Comenius');
-        });
-        
-        it('should include p-tags with roles for author and attendees', () => {
-            const card = new Card({
-                heading: 'Test Card',
-                author: 'author-pubkey',
-                attendees: ['attendee1', 'attendee2']
-            });
-            
-            const event = cardToNostrEvent(
-                card,
-                'column-id',
-                'Column Name',
-                0,
-                '30301:author:board-id'
-            );
-            
-            const pTags = event.tags.filter(t => t[0] === 'p');
-            
-            // Should have author + 2 attendees
-            expect(pTags.length).toBe(3);
-            
-            // Author should have 'author' role
-            const authorTag = pTags.find(t => t[1] === 'author-pubkey');
-            expect(authorTag?.[3]).toBe('author');
-            
-            // Attendees should have 'attendee' role
-            const attendee1Tag = pTags.find(t => t[1] === 'attendee1');
-            expect(attendee1Tag?.[3]).toBe('attendee');
-        });
-        
-        it('should not duplicate author in attendees', () => {
-            const card = new Card({
-                heading: 'Test Card',
-                author: 'author-pubkey',
-                attendees: ['author-pubkey', 'attendee1']  // Author auch in attendees
-            });
-            
-            const event = cardToNostrEvent(
-                card,
-                'column-id',
-                'Column Name',
-                0,
-                '30301:author:board-id'
-            );
-            
-            const pTags = event.tags.filter(t => t[0] === 'p');
-            
-            // Should only have author + attendee1 (no duplicate)
-            expect(pTags.length).toBe(2);
-            
-            const authorTags = pTags.filter(t => t[1] === 'author-pubkey');
-            expect(authorTags.length).toBe(1);  // Nur einmal
         });
     });
     
@@ -145,7 +93,6 @@ describe('nostrEvents - Card Serialization', () => {
             
             const event = cardToNostrEvent(
                 card,
-                'column-id',
                 'Column Name',
                 0,
                 '30301:author:board-id'
@@ -167,7 +114,6 @@ describe('nostrEvents - Card Serialization', () => {
             
             const event = cardToNostrEvent(
                 card,
-                'column-id',
                 'Column Name',
                 0,
                 '30301:author:board-id'
@@ -189,7 +135,6 @@ describe('nostrEvents - Card Serialization', () => {
             
             const event = cardToNostrEvent(
                 card,
-                'column-id',
                 'Column Name',
                 0,
                 '30301:author:board-id'
@@ -208,104 +153,19 @@ describe('nostrEvents - Card Serialization', () => {
 });
 
 describe('nostrEvents - Comment Events', () => {
+    const A1 = 'a'.repeat(64);
 
-    it('should include a-tag with cardRef and empty marker', () => {
-        const event = createCommentEvent(
-            'Hello',
-            '30302:npub1cardauthor:card-1',
-            'card-event-id-123'
-        );
-
-        expect(event.kind).toBe(1);
-        expect(event.content).toBe('Hello');
-        expect(event.tags).toContainEqual(['a', '30302:npub1cardauthor:card-1', '']);
+    it('comment is NIP-22', () => {
+        const ref = `30302:${A1}:c1`;
+        const e = createCommentEvent('hi', ref, 'evid');
+        expect(e.kind).toBe(1111);
+        expect(e.content).toBe('hi');
+        expect(e.tags).toEqual([['A', ref], ['K', '30302'], ['P', A1], ['a', ref], ['e', 'evid'], ['k', '30302'], ['p', A1]]);
     });
 
-    it('should derive and include p-tag from cardRef when author is present', () => {
-        const event = createCommentEvent(
-            'Hello',
-            '30302:npub1cardauthor:card-1',
-            ''
-        );
-
-        expect(event.tags).toContainEqual(['p', 'npub1cardauthor']);
-    });
-
-    it('should not include p-tag when derived author is unknown', () => {
-        const event = createCommentEvent(
-            'Hello',
-            '30302:unknown:card-1',
-            ''
-        );
-
-        const pTags = event.tags.filter(t => t[0] === 'p');
-        expect(pTags.length).toBe(0);
-    });
-
-    it('should include e-tag with reply marker when cardEventId is provided', () => {
-        const event = createCommentEvent(
-            'Hello',
-            '30302:npub1cardauthor:card-1',
-            'card-event-id-123'
-        );
-
-        expect(event.tags).toContainEqual(['e', 'card-event-id-123', '', 'reply']);
-    });
-});
-
-describe('nostrEvents - Column Order Patch Events', () => {
-
-    it('should include d-tag with board id for #d subscriptions', () => {
-        const event = createColumnOrderPatchEvent(
-            {
-                boardId: 'board-123',
-                boardAuthor: 'pubkey-owner-hex',
-                columnOrder: ['col-a', 'col-b'],
-                updatedAtMs: 1700000000000,
-            }
-        );
-
-        expect(event.tags).toContainEqual(['d', 'board-123']);
-    });
-
-    it('should omit order tag when columnOrder is missing/empty', () => {
-        const event = createColumnOrderPatchEvent(
-            {
-                boardId: 'board-123',
-                boardAuthor: 'pubkey-owner-hex',
-                // no columnOrder
-                updatedAtMs: 1700000000000,
-            }
-        );
-
-        const orderTag = event.tags.find((t) => t[0] === 'order');
-        expect(orderTag).toBeUndefined();
-    });
-
-    it('should include col tag for name patch', () => {
-        const event = createColumnOrderPatchEvent(
-            {
-                boardId: 'board-123',
-                boardAuthor: 'pubkey-owner-hex',
-                columns: [{ id: 'col-a', name: 'Neu', color: '' }],
-                updatedAtMs: 1700000000000,
-            }
-        );
-
-        expect(event.tags).toContainEqual(['col', 'col-a', 'Neu', '']);
-    });
-
-    it('should include col tag for color-only patch (empty name)', () => {
-        const event = createColumnOrderPatchEvent(
-            {
-                boardId: 'board-123',
-                boardAuthor: 'pubkey-owner-hex',
-                columns: [{ id: 'col-a', color: 'slate' }],
-                updatedAtMs: 1700000000000,
-            }
-        );
-
-        expect(event.tags).toContainEqual(['col', 'col-a', '', 'slate']);
+    it('omits e when cardEventId is empty and P/p when the author is unknown', () => {
+        const e = createCommentEvent('hi', '30302:unknown:c1', '');
+        expect(e.tags).toEqual([['A', '30302:unknown:c1'], ['K', '30302'], ['a', '30302:unknown:c1'], ['k', '30302']]);
     });
 });
 
@@ -728,5 +588,108 @@ describe('nostrEvents - builders return unsigned templates', () => {
         expect(ev).not.toHaveProperty('sig');
         expect(ev).not.toHaveProperty('id');
         expect(ev.tags).toContainEqual(['e', 'evt-1']);
+    });
+});
+
+describe('nostrEvents - Board event v2', () => {
+  const OWNER = 'a'.repeat(64);
+  const M1 = 'b'.repeat(64);
+  it('board v2: empty content, alt, one t per tag, no owner p-tag', () => {
+    const b = new Board({ id: 'b1', name: 'N', description: 'desc', author: OWNER, maintainers: [M1], tags: ['x', 'y'] });
+    const e = boardToNostrEvent(b);
+    expect(e.content).toBe('');
+    expect(e.tags).toContainEqual(['alt', 'Kanban board: N']);
+    expect(e.tags.filter(t => t[0] === 't')).toEqual([['t', 'x'], ['t', 'y']]);
+    expect(e.tags.filter(t => t[0] === 'p')).toEqual([['p', M1]]);
+    expect(e.tags.some(t => t[0] === 'a')).toBe(false);
+  });
+  it('board parse: owner is event.pubkey; legacy owner p-tag and multi-value t are tolerated', () => {
+    const p = nostrEventToBoard({ kind: 30301, pubkey: OWNER, created_at: 1, id: 'i', sig: 's', content: 'legacy desc',
+      tags: [['d', 'b1'], ['title', 'N'], ['p', OWNER], ['p', M1], ['t', 'x', 'y'], ['t', 'z']] });
+    expect(p.author).toBe(OWNER);
+    expect(p.maintainers).toEqual([M1]);
+    expect(p.tags).toEqual(['x', 'y', 'z']);
+    expect(p.description).toBe('legacy desc');
+  });
+  it('board parse: foreign board without p-tags has owner pubkey and no maintainers', () => {
+    const p = nostrEventToBoard({ kind: 30301, pubkey: OWNER, created_at: 1, id: 'i', sig: 's', content: '',
+      tags: [['d', 'b1'], ['title', 'N'], ['col', 'todo', 'To Do', '0']] });
+    expect(p.author).toBe(OWNER);
+    expect(p.maintainers).toEqual([]);
+  });
+});
+
+describe('nostrEvents - Card event v2', () => {
+  const OWNER = 'a'.repeat(64);
+  const A1 = 'c'.repeat(64);
+  const A2 = 'd'.repeat(64);
+  it('card v2 tags', () => {
+    const c = new Card({ id: 'c1', heading: 'H', content: 'body', author: A1, attendees: [A2], labels: ['l1'],
+      links: [{ id: 'x', url: 'https://e.org', title: 'T' }] });
+    const e = cardToNostrEvent(c, 'In Progress', 3, `30301:${OWNER}:b1`);
+    expect(e.content).toBe('');
+    for (const t of [['s', 'In Progress'], ['alt', 'Kanban card: H'], ['u', 'https://e.org', 'T'],
+                     ['p', A2], ['t', 'l1'], ['author', A1], ['description', 'body']])
+      expect(e.tags).toContainEqual(t);
+    for (const name of ['col_label', 'label', 'r', 'comment-count'])
+      expect(e.tags.some(t => t[0] === name)).toBe(false);
+    expect(e.tags.filter(t => t[0] === 'p').every(t => t.length === 2)).toBe(true);
+  });
+  it('card v2 archived tombstone', () => {
+    const e = cardToNostrEvent(new Card({ id: 'c1', heading: 'H' }), 'Done', 0, `30301:${OWNER}:b1`, { archived: true });
+    expect(e.tags).toContainEqual(['archived', '1']);
+    expect(e.tags).toContainEqual(['binned']); // Kanbanstr
+    expect(nostrEventToCard({ ...e, pubkey: OWNER, id: 'i', sig: 's' }).archived).toBe(true);
+  });
+  it('reads either tombstone tag', () => {
+    const parse = (extra: string[][]) => nostrEventToCard({ kind: 30302, pubkey: OWNER, created_at: 5, id: 'i', sig: 's',
+      content: '', tags: [['d', 'c1'], ...extra] }).archived;
+    expect(parse([['binned']])).toBe(true);
+    expect(parse([['archived', '1']])).toBe(true);
+    expect(parse([])).toBe(false);
+  });
+  it('parses a Kanbanstr card', () => {
+    const p = nostrEventToCard({ kind: 30302, pubkey: A1, created_at: 5, id: 'i', sig: 's', content: '',
+      tags: [['d', 'c9'], ['title', 'K'], ['description', 'd'], ['s', 'To Do'], ['rank', '10'],
+             ['u', 'https://a.b'], ['p', A2], ['zap', A2], ['t', 'bug'], ['a', `30301:${OWNER}:b1`]] });
+    expect(p).toMatchObject({ id: 'c9', heading: 'K', columnName: 'To Do', rank: 10, author: A1,
+      attendees: [A2], labels: ['bug'], archived: false, isTracker: false, boardRef: `30301:${OWNER}:b1` });
+    expect(p.links?.[0].url).toBe('https://a.b');
+  });
+  it('parses a legacy card and picks the 30301 a-tag', () => {
+    const p = nostrEventToCard({ kind: 30302, pubkey: A1, created_at: 5, id: 'i', sig: 's', content: 'old body',
+      tags: [['d', 'c1'], ['title', 'L'], ['a', '30142:x:y'], ['a', `30301:${OWNER}:b1`], ['s', 'col-uuid'],
+             ['col_label', 'Doing'], ['label', 'l1'], ['r', 'https://e.org', 'T'], ['p', A1, '', 'author'], ['k', '30142']] });
+    expect(p).toMatchObject({ columnName: 'col-uuid', labels: ['l1'], boardRef: `30301:${OWNER}:b1`,
+      content: 'old body', isTracker: true });
+    expect(p.links?.[0]).toMatchObject({ url: 'https://e.org', title: 'T' });
+  });
+});
+
+describe('nostrEvents - legacy markers (migration)', () => {
+    const PK = 'f'.repeat(64);
+    const ev = (kind: number, tags: string[][], content = '') =>
+        ({ kind, pubkey: PK, id: 'x', sig: 's', created_at: 1, tags, content }) as any;
+    const v2Board = [['d', 'b'], ['title', 'B'], ['p', 'a'.repeat(64)], ['t', 'x'], ['t', 'y']];
+
+    it('board: v2 is not legacy', () => {
+        expect(isLegacyBoardEvent(ev(30301, v2Board))).toBe(false);
+    });
+    it('board: non-empty content is legacy', () => {
+        expect(isLegacyBoardEvent(ev(30301, v2Board, 'desc'))).toBe(true);
+    });
+    it('board: owner p tag is legacy', () => {
+        expect(isLegacyBoardEvent(ev(30301, [...v2Board, ['p', PK]]))).toBe(true);
+    });
+    it('board: multi-value t tag is legacy', () => {
+        expect(isLegacyBoardEvent(ev(30301, [['d', 'b'], ['t', 'x', 'y']]))).toBe(true);
+    });
+
+    const v2Card = [['d', 'c'], ['s', 'Todo'], ['t', 'l'], ['u', 'https://x', 'X']];
+    it('card: v2 is not legacy', () => {
+        expect(isLegacyCardEvent(ev(30302, v2Card))).toBe(false);
+    });
+    it.each(['col_label', 'label', 'r'])('card: %s tag is legacy', (name) => {
+        expect(isLegacyCardEvent(ev(30302, [...v2Card, [name, 'v']]))).toBe(true);
     });
 });

@@ -477,6 +477,34 @@ export class Board {
         return this.columns.find(column => column.id === columnId);
     }
 
+    /** Column for a card's `s` tag: exact name, case-insensitive name, legacy column id; undefined on a miss. */
+    findColumnByStatus(s: string | undefined): Column | undefined {
+        if (s === undefined) return undefined;
+        const key = s.toLowerCase();
+        return this.columns.find(c => c.name === s)
+            ?? this.columns.find(c => c.name.toLowerCase() === key)
+            ?? this.columns.find(c => c.id === s);
+    }
+
+    /** Value for a card's `s`: the column name, or its id while the name is not unique (pre-v2 boards). */
+    statusFor(column: Column): string {
+        const key = column.name.trim().toLowerCase();
+        const shared = this.columns.some(c => c !== column && c.name.trim().toLowerCase() === key);
+        return shared ? column.id : column.name;
+    }
+
+    /**
+     * Load paths: `s`, then the legacy `col_label`; on a miss an existing card keeps its column
+     * (e.g. a move under a name the owner just renamed), only a new card goes to the first column.
+     */
+    resolveColumn(card: { id?: string; columnName?: string; legacyColumnName?: string }): Column {
+        if (this.columns.length === 0) throw new Error(`Board ${this.id} has no columns`);
+        return this.findColumnByStatus(card.columnName)
+            ?? this.findColumnByStatus(card.legacyColumnName)
+            ?? (card.id ? this.findCardAndColumn(card.id)?.column : undefined)
+            ?? this.columns[0];
+    }
+
     findCardAndColumn(cardId: string): { card: Card; column: Column } | null {
         for (const column of this.columns) {
             const card = column.findCard(cardId);

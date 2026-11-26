@@ -14,6 +14,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { handleCardEvent } from './card';
+import { Board } from '../../../../classes/BoardModel.js';
 
 const OWNER_PUBKEY = 'owner-pubkey-hex-0000';
 const EDITOR_PUBKEY = 'editor-pubkey-hex-1111';
@@ -48,6 +49,7 @@ function createBoard(overrides?: {
 			if (!pubkey) return false;
 			return pubkey === author || maintainers.includes(pubkey);
 		},
+		findColumnByStatus: () => ({ id: 'col-1' }),
 		findCardAndColumn: vi.fn(() => {
 			if (overrides?.cardUpdatedAt) {
 				return {
@@ -119,6 +121,7 @@ function createBoardStore() {
 	return {
 		upsertCardFromNostr: vi.fn(),
 		upsertCardToBackgroundBoard: vi.fn(),
+		deleteCardFromNostr: vi.fn(),
 	};
 }
 
@@ -288,6 +291,96 @@ describe('handleCardEvent Authorization Guard', () => {
 		await handleCardEvent(ctx as any, event as any, board as any, boardStore);
 
 		// Even though owner is authorized, LWW rejects because local is newer
+		expect(boardStore.upsertCardFromNostr).not.toHaveBeenCalled();
+	});
+
+	// --- NIP-100 v2: column by name, tracker cards skipped ---
+
+	it('places a v2 card by column name (no ext tags)', async () => {
+		const board = new Board({ id: 'board-1', name: 'B', author: OWNER_PUBKEY,
+			columns: [{ id: 'c-a', name: 'To Do' }, { id: 'c-b', name: 'In Progress' }] });
+		const event = { id: 'ev-v2', kind: 30302, pubkey: OWNER_PUBKEY, created_at: Math.floor(Date.now() / 1000), content: '',
+			tags: [['d', 'card-9'], ['a', `30301:${OWNER_PUBKEY}:board-1`], ['title', 'K'], ['s', 'In Progress']] };
+
+		await handleCardEvent(ctx as any, event as any, board, boardStore);
+
+		expect(boardStore.upsertCardFromNostr).toHaveBeenCalledWith(expect.objectContaining({ id: 'card-9', columnId: 'c-b' }));
+	});
+
+	it('ignores tracker cards (k tag)', async () => {
+		const board = createBoard();
+		const event = createCardEvent(OWNER_PUBKEY);
+		event.tags.push(['k', '30142']);
+
+		await handleCardEvent(ctx as any, event as any, board as any, boardStore);
+
+		expect(boardStore.upsertCardFromNostr).not.toHaveBeenCalled();
+	});
+
+	it('hands a card with an unknown column to the store under its raw s (pending queue)', async () => {
+		const board = new Board({ id: 'board-1', name: 'B', author: OWNER_PUBKEY, columns: [{ id: 'c-a', name: 'To Do' }] });
+		const event = { id: 'ev-miss', kind: 30302, pubkey: OWNER_PUBKEY, created_at: Math.floor(Date.now() / 1000), content: '',
+			tags: [['d', 'card-8'], ['a', `30301:${OWNER_PUBKEY}:board-1`], ['title', 'K'], ['s', 'Later']] };
+
+		await handleCardEvent(ctx as any, event as any, board, boardStore);
+
+		expect(boardStore.upsertCardFromNostr).toHaveBeenCalledWith(expect.objectContaining({ id: 'card-8', columnId: 'Later' }));
+	});
+
+	// --- Archive tombstone (["archived","1"]) ---
+
+	it('a newer archived event from a maintainer removes the local card', async () => {
+		const T = Date.parse('2026-01-01T00:00:00Z');
+		const board = createBoard({ cardUpdatedAt: new Date(T).toISOString() });
+		const event = createCardEvent(EDITOR_PUBKEY);
+		event.tags = event.tags.map((t) => (t[0] === 'ts' ? ['ts', String(T + 1000)] : t));
+		event.tags.push(['archived', '1']);
+
+		await handleCardEvent(ctx as any, event as any, board as any, boardStore);
+
+		expect(boardStore.deleteCardFromNostr).toHaveBeenCalledWith('card-1');
+		expect(boardStore.upsertCardFromNostr).not.toHaveBeenCalled();
+		expect(ctx.cardDeletionTimestamps.get('board-1:card-1')).toBe(T + 1000);
+	});
+
+	it('an older archived event is ignored', async () => {
+		const T = Date.parse('2026-01-01T00:00:00Z');
+		const board = createBoard({ cardUpdatedAt: new Date(T).toISOString() });
+		const event = createCardEvent(EDITOR_PUBKEY);
+		event.tags = event.tags.map((t) => (t[0] === 'ts' ? ['ts', String(T - 1000)] : t));
+		event.tags.push(['archived', '1']);
+
+		await handleCardEvent(ctx as any, event as any, board as any, boardStore);
+
+		expect(boardStore.deleteCardFromNostr).not.toHaveBeenCalled();
+		expect(boardStore.upsertCardFromNostr).not.toHaveBeenCalled();
+	});
+
+	it('a newer Kanbanstr ["binned"] event removes the card; a still newer one without it puts it back', async () => {
+		const T = Date.parse('2026-01-01T00:00:00Z');
+		const withTs = (ms: number, id: string, extra: string[][] = []) => {
+			const e = createCardEvent(EDITOR_PUBKEY, { id });
+			e.tags = [...e.tags.map((t) => (t[0] === 'ts' ? ['ts', String(ms)] : t)), ...extra];
+			return e;
+		};
+		const board = createBoard({ cardUpdatedAt: new Date(T).toISOString() });
+
+		await handleCardEvent(ctx as any, withTs(T + 1000, 'ev-bin', [['binned']]) as any, board as any, boardStore);
+		expect(boardStore.deleteCardFromNostr).toHaveBeenCalledWith('card-1');
+
+		board.findCardAndColumn.mockReturnValue(null as any); // the delete took it off the board
+		await handleCardEvent(ctx as any, withTs(T + 2000, 'ev-unbin') as any, board as any, boardStore);
+		expect(boardStore.upsertCardFromNostr).toHaveBeenCalledWith(expect.objectContaining({ id: 'card-1', archived: false }));
+	});
+
+	it('an archived event for an unknown card is a no-op (does not create it)', async () => {
+		const board = createBoard();
+		const event = createCardEvent(EDITOR_PUBKEY);
+		event.tags.push(['archived', '1']);
+
+		await handleCardEvent(ctx as any, event as any, board as any, boardStore);
+
+		expect(boardStore.deleteCardFromNostr).not.toHaveBeenCalled();
 		expect(boardStore.upsertCardFromNostr).not.toHaveBeenCalled();
 	});
 });

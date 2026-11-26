@@ -4,12 +4,13 @@
  *
  * Mappt zwischen:
  * - BoardModel Klassen (Board, Column, Card) ← Internal Model
- * - Nostr Events (Kind 30301, 30302, 1) ← External (Nostr Relays)
+ * - Nostr Events (Kind 30301, 30302, 1111) ← External (Nostr Relays), NIP-100 v2
  *
  * Event Kinds:
  * - 30301: Board Event (Parametrized Replaceable)
  * - 30302: Card Event (Parametrized Replaceable)
- * - 1: Comment Event (Regular Note)
+ * - 1111: Comment Event (NIP-22); legacy kind 1 comments are still read
+ * - 30303: Board Snapshot (addressable, unique `d` per snapshot)
  * - 5: Event Deletion (NIP-09)
  *
  * Status: Phase 1.1 ROADMAP (Nostr Publishing)
@@ -29,10 +30,10 @@ import type { BoardProps, CardProps, ColumnProps } from '../classes/BoardModel.j
 export const EVENT_KINDS = {
   BOARD: 30301, // Board definition (replaceable)
   CARD: 30302, // Card definition (replaceable)
-  SNAPSHOT: 30303, // Board snapshot/version (non-replaceable) - Phase 1.5
-  COLUMN_ORDER_PATCH: 8571, // Column order patch (regular) - allows editors to sync column order without 30301 forks
+  SNAPSHOT: 30303, // Board snapshot (addressable; unique `d` per snapshot)
   SHORTLINK: 30491, // URL shortener redirect (addressable) - maps slug → naddr
-  COMMENT: 1, // Text note (regular)
+  COMMENT: 1111, // NIP-22 comment
+  LEGACY_COMMENT: 1, // kind 1 text note with `a` tag, read-only
   DELETION: 5, // Event deletion (NIP-09)
   SOFT_LOCK: 20001, // "Now editing" soft lock (ephemeral)
 } as const;
@@ -105,106 +106,13 @@ export function clearShortlinkCache(): void {
 }
 
 // ============================================================================
-// COLUMN ORDER PATCH (Kind 8571)
-// ============================================================================
-
-/**
- * Column order patch event.
- *
- * Motivation:
- * - Editors must not publish Board events (30301) because that would fork the board address.
- * - Column ordering is board-level state, but we still want editors to sync it collaboratively.
- *
- * Tags:
- * - a: Board address reference: "30301:<ownerPubkey>:<boardId>"
- * - order: ordered column ids (one tag, variable length) (optional)
- * - col: column metadata patch entries (repeatable): ["col", <colId>, <name>, <color>]
- * - updated_at_ms: millisecond timestamp for LWW
- * - del-card: card ids to remove (soft delete across collaborators)
- */
-export function createColumnOrderPatchEvent(
-  args: {
-    boardId: string;
-    boardAuthor: string;
-    columnOrder?: string[];
-    columns?: Array<{
-      id: string;
-      name?: string;
-      color?: string;
-    }>;
-    deletedColumnIds?: string[];
-    deletedCardIds?: string[];
-    updatedAtMs?: number;
-  }
-): EventTemplate {
-  const event: EventTemplate = { kind: EVENT_KINDS.COLUMN_ORDER_PATCH, created_at: Math.floor(Date.now() / 1000), tags: [], content: '' };
-
-  const updatedAtMs =
-    typeof args.updatedAtMs === 'number' && Number.isFinite(args.updatedAtMs) && args.updatedAtMs > 0
-      ? Math.floor(args.updatedAtMs)
-      : Date.now();
-
-  const cleanOrder = Array.from(
-    new Set((args.columnOrder || []).filter((id) => typeof id === 'string' && id.length > 0))
-  );
-
-  const boardRef = `30301:${args.boardAuthor}:${args.boardId}`;
-  event.tags = [
-    // Convenience tag for subscription filters: allows `#d:[boardId]`.
-    // (Still keep the canonical `a` tag as the primary reference.)
-    ['d', args.boardId],
-    ['a', boardRef],
-    ['updated_at_ms', String(updatedAtMs)],
-  ];
-
-  if (cleanOrder.length > 0) {
-    event.tags.push(['order', ...cleanOrder]);
-  }
-
-  const columns = Array.isArray(args.columns) ? args.columns : [];
-  for (const col of columns) {
-    const id = typeof col?.id === 'string' ? col.id : '';
-    if (!id) continue;
-
-    const name = typeof col?.name === 'string' ? col.name : '';
-    const color = typeof col?.color === 'string' ? col.color : '';
-
-    // Always emit 4 fields to support color-only patches (name can be empty string).
-    // Consumers should treat empty name as "no name update".
-    if (name !== '' || color !== '') {
-      event.tags.push(['col', id, name, color]);
-    }
-  }
-
-  const deletedColumnIds = Array.isArray(args.deletedColumnIds)
-    ? args.deletedColumnIds.filter((id) => typeof id === 'string' && id.length > 0)
-    : [];
-
-  for (const id of deletedColumnIds) {
-    event.tags.push(['del', id]);
-  }
-
-  const deletedCardIds = Array.isArray(args.deletedCardIds)
-    ? args.deletedCardIds.filter((id) => typeof id === 'string' && id.length > 0)
-    : [];
-
-  for (const id of deletedCardIds) {
-    event.tags.push(['del-card', id]);
-  }
-
-  // Content intentionally empty; all data lives in tags.
-  event.content = '';
-  return event;
-}
-
-// ============================================================================
 // BOARD EVENT SERIALIZATION (Kind 30301)
 // ============================================================================
 
 /**
  * Konvertiert ein Board zu einem Nostr Event (Kind 30301)
  *
- * Event Structure:
+ * Event Structure (NIP-100 v2; owner = event pubkey, signed by the owner only):
  * ```
  * {
  *   kind: 30301,
@@ -212,13 +120,14 @@ export function createColumnOrderPatchEvent(
  *     ["d", "board-id"],  // d-tag: unique identifier
  *     ["title", "Board Name"],
  *     ["description", "..."],
+ *     ["alt", "Kanban board: Board Name"],
  *     ["state", "private|published"],
  *     ["col", "col-id", "Column Name", "order", "color"],
  *     ["col", "col-id-2", "Column Name 2", "order", "color"],
- *     ["p", "maintainer-pubkey"],  // co-editors (NIP-51)
- *     ["t", "tag1", "tag2"],  // tags for categorization
+ *     ["p", "maintainer-pubkey"],  // co-editors, never the owner
+ *     ["t", "tag1"], ["t", "tag2"],  // one t tag per value
  *   ],
- *   content: "", // Empty or markdown description
+ *   content: "", // always empty (Kanbanstr JSON.parses it)
  * }
  * ```
  */
@@ -229,6 +138,7 @@ export function boardToNostrEvent(board: Board): EventTemplate {
   const tags: string[][] = [
     ['d', board.id],
     ['title', board.name],
+    ['alt', `Kanban board: ${board.name}`],
   ];
 
   // Optional fields
@@ -251,12 +161,8 @@ export function boardToNostrEvent(board: Board): EventTemplate {
     ]);
   });
 
-  // Add author (p-tag) - only if available
+  // Owner = event.pubkey (no p-tag); p-tags are maintainers only
   const owner = board.author;
-  if (owner) {
-    // Convert display name to hex pubkey if needed (TODO: implement if storing names)
-    tags.push(['p', owner]);
-  }
 
   // Add maintainers (co-editors) – never include owner (sonst Owner erscheint als Editor)
   if (board.maintainers && board.maintainers.length > 0) {
@@ -270,7 +176,7 @@ export function boardToNostrEvent(board: Board): EventTemplate {
 
   // Add board tags
   if (board.tags && board.tags.length > 0) {
-    tags.push(['t', ...board.tags]);
+    board.tags.forEach(t => tags.push(['t', t]));
   }
 
   // Add CC License
@@ -279,7 +185,6 @@ export function boardToNostrEvent(board: Board): EventTemplate {
   }
 
   event.tags = tags;
-  event.content = board.description || ''; // Optional markdown description
 
   return event;
 }
@@ -309,24 +214,17 @@ export function nostrEventToBoard(event: NostrEvent): BoardProps {
   const stateTag = tags.find(t => t[0] === 'state');
   const publishState = stateTag ? (stateTag[1] as any) : 'private';
 
-  // p-tags (NIP-51 compliant): First p-tag is always the canonical owner (author)
-  // Remaining p-tags are maintainers/editors
-  // 🔴 CRITICAL FIX: Do NOT use event.pubkey as author, because when an editor
-  // publishes an update, event.pubkey would be the editor, causing ownership to shift!
-  const pTags = tags
-    .filter(t => t[0] === 'p')
-    .map(t => t[1])
-    .filter((p): p is string => typeof p === 'string' && p.length > 0);
-
-  const author = pTags.length > 0 ? pTags[0] : event.pubkey; // First p-tag is canonical owner
-  const hasPTags = pTags.length > 0;
-
-  // Maintainers = all p-tags except the first one (which is the owner)
-  // Normalize: de-dup und Owner entfernen (Owner darf nicht in maintainers stehen)
+  // Owner is event.pubkey; p-tags are maintainers (a legacy owner p-tag is dropped)
+  const author = event.pubkey;
   const maintainers = Array.from(
-    new Set(pTags.slice(1).filter(p => p !== author))
+    new Set(
+      tags
+        .filter(t => t[0] === 'p')
+        .map(t => t[1])
+        .filter((p): p is string => typeof p === 'string' && p.length > 0 && p !== author)
+    )
   );
-  
+
   // NOTE: Followers (viewers) come from separate Kind 30000 Follow Set events (NIP-51)
   // They should NOT be in the Kind 30301 event p-tags
   const followers: string[] = [];
@@ -341,8 +239,7 @@ export function nostrEventToBoard(event: NostrEvent): BoardProps {
   }));
 
   // Board tags
-  const tTag = tags.find(t => t[0] === 't');
-  const boardTags = tTag ? tTag.slice(1) : [];
+  const boardTags = tags.filter(t => t[0] === 't').flatMap(t => t.slice(1));
 
   // License
   const licenseTag = tags.find(t => t[0] === 'license');
@@ -360,9 +257,7 @@ export function nostrEventToBoard(event: NostrEvent): BoardProps {
     columns,
     publishState,
     author,
-    // ⚡ CRITICAL: If p-tags are present, empty maintainers MUST clear local editors
-    // (e.g., owner-only p-tags after editor removal)
-    maintainers: hasPTags ? maintainers : undefined,
+    maintainers,
     followers: followers.length > 0 ? followers : undefined, // Populated from Kind 30000 Follow Set
     tags: boardTags,
     ccLicense,
@@ -376,285 +271,218 @@ export function nostrEventToBoard(event: NostrEvent): BoardProps {
 // ============================================================================
 
 /**
- * Konvertiert eine Card zu einem Nostr Event (Kind 30302)
+ * Konvertiert eine Card zu einem Nostr Event (Kind 30302), NIP-100 Wire format v2
+ * (docs/superpowers/specs/2026-11-25-nip100-interop-design.md).
  *
- * Event Structure:
- * ```
- * {
- *   kind: 30302,
- *   tags: [
- *     ["d", "card-id"],  // d-tag: unique identifier
- *     ["a", "30301:board-author:board-id"],  // Reference to board
- *     ["s", "column-id"],  // PRIMARY: Column-ID (laut Kanban-NIP)
- *     ["col_label", "Column Name"],  // SECONDARY: Human-readable name
- *     ["title", "Card Title"],
- *     ["description", "..."],
- *     ["state", "private|published"],
- *     ["rank", "0"],  // Position in column
- *     ["image", "https://..."],  // Optional image
- *     ["p", "author-pubkey"],  // Card author
- *     ["label", "tag1", "tag2"],  // Card labels
- *   ],
- *   content: "", // Full description as markdown
- * }
- * ```
- * 
- * ⚠️ WICHTIG: columnId UND columnName müssen übergeben werden!
- * - columnId → s-Tag (PRIMARY, für eindeutige Zuordnung)
- * - columnName → col_label-Tag (SECONDARY, für Anzeige)
+ * `s` trägt den Spalten-NAMEN; `content` ist leer, die Beschreibung steht im `description`-Tag.
+ * `opts.archived` schreibt den Tombstone als `["archived","1"]` (NoorNote) und `["binned"]` (Kanbanstr).
  */
 export function cardToNostrEvent(
   card: Card,
-  columnId: string,    // ⚠️ GEÄNDERT: War vorher columnName
-  columnName: string,  // ⚠️ NEU: Für col_label Tag
+  columnName: string,
   rank: number,
-  boardRef: string // Format: "30301:author-pubkey:board-id"
+  boardRef: string, // Format: "30301:owner-pubkey:board-id"
+  opts?: { archived?: boolean }
 ): EventTemplate {
-  const event: EventTemplate = { kind: EVENT_KINDS.CARD, created_at: Math.floor(Date.now() / 1000), tags: [], content: '' };
-
   // Millisecond-precision timestamp for deterministic LWW under same-second created_at ties.
   // We store it as a custom tag because Nostr created_at is seconds resolution.
-  // NOTE: created_at is still set/normalized by the signer/publish pipeline.
   const parsedUpdatedAtMs = card.updatedAt ? new Date(card.updatedAt).getTime() : 0;
   const updatedAtMs = Number.isFinite(parsedUpdatedAtMs) && parsedUpdatedAtMs > 0 ? parsedUpdatedAtMs : Date.now();
 
   const tags: string[][] = [
     ['d', card.id],
-    ['a', boardRef], // Reference to board
-    ['s', columnId], // PRIMARY: Column-ID (laut Kanban-NIP!)
-    ['col_label', columnName], // SECONDARY: Human-readable name
+    ['a', boardRef],
     ['title', card.heading],
+    ['alt', `Kanban card: ${card.heading}`],
+    ['s', columnName],
     ['rank', String(rank)],
     ['ts', String(updatedAtMs)], // Milliseconds timestamp for deterministic LWW (client-side)
   ];
 
-  // Optional fields
-  if (card.content) {
-    tags.push(['description', card.content]);
-  }
+  if (card.content) tags.push(['description', card.content]);
+  if (card.publishState) tags.push(['state', card.publishState]);
+  if (card.color) tags.push(['color', card.color]);
+  if (card.image) tags.push(['image', card.image]);
+  if (card.author) tags.push(['author', card.author]);
+  if (card.authorName) tags.push(['name', card.authorName]);
+  for (const attendee of card.attendees ?? []) tags.push(['p', attendee]);
+  for (const label of card.labels ?? []) tags.push(['t', label]);
+  for (const link of card.links ?? []) tags.push(['u', link.url, link.title || '']);
+  if (opts?.archived) tags.push(['archived', '1'], ['binned']);
 
-  if (card.publishState) {
-    tags.push(['state', card.publishState]);
-  }
+  return {
+    kind: EVENT_KINDS.CARD,
+    // Keep created_at aligned to updatedAtMs (seconds precision).
+    created_at: Math.floor(updatedAtMs / 1000),
+    tags,
+    content: '',
+  };
+}
 
-  if (card.color) {
-    tags.push(['color', card.color]);
-  }
+export type ParsedCard = CardProps & {
+  columnName?: string;
+  /** legacy `col_label`: column fallback when `s` misses */
+  legacyColumnName?: string;
+  archived: boolean;
+  isTracker: boolean;
+  updatedAtMs?: number;
+};
 
-  // Image (Kartenbild-URL)
-  if (card.image) {
-    tags.push(['image', card.image]);
-  }
+/** Pre-v2 board event: description in content, owner as `p`, or a multi-value `t`. */
+export function isLegacyBoardEvent(e: NostrEvent): boolean {
+  return (
+    e.content !== '' ||
+    e.tags.some(t => (t[0] === 'p' && t[1] === e.pubkey) || (t[0] === 't' && t.length > 2))
+  );
+}
 
-  // Author (p-tag mit Role)
-  if (card.author) {
-    tags.push(['p', card.author, '', 'author']);
-  }
+/** Pre-v2 card event: carries `col_label`, `label` or `r`. */
+export function isLegacyCardEvent(e: NostrEvent): boolean {
+  return e.tags.some(t => t[0] === 'col_label' || t[0] === 'label' || t[0] === 'r');
+}
 
-  // Author Display Name (NIP-39 Pattern)
-  if (card.authorName) {
-    tags.push(['name', card.authorName]);
-  }
-
-  // Attendees (p-tags mit Role)
-  if (card.attendees && card.attendees.length > 0) {
-    card.attendees.forEach(attendee => {
-      if (attendee !== card.author) {  // Nicht doppeln
-        tags.push(['p', attendee, '', 'attendee']);
-      }
-    });
-  }
-
-  // Labels
-  if (card.labels && card.labels.length > 0) {
-    card.labels.forEach(label => {
-      tags.push(['label', label]);
-    });
-  }
-
-  // Links
-  if (card.links && card.links.length > 0) {
-    card.links.forEach(link => {
-      tags.push(['r', link.url, link.title || '']);
-    });
-  }
-
-  // Comments count (informational)
-  if (card.comments && card.comments.length > 0) {
-    tags.push(['comment-count', String(card.comments.length)]);
-  }
-
-  event.tags = tags;
-  event.content = card.content || ''; // Markdown description
-
-  // Keep created_at aligned to updatedAtMs (seconds precision). This reduces the chance of
-  // local timestamps being ahead of incoming events when updates occur quickly.
-  event.created_at = Math.floor(updatedAtMs / 1000);
-
-  return event;
+/** Card tombstone: NoorNote writes `["archived","1"]`, Kanbanstr a bare `["binned"]`. */
+export function isArchivedCardEvent(e: Pick<NostrEvent, 'tags'>): boolean {
+  return (e.tags ?? []).some(t => (t[0] === 'archived' && t[1] === '1') || t[0] === 'binned');
 }
 
 /**
- * Konvertiert ein Nostr Event zurück zu CardProps
- * 
- * ⚠️ WICHTIG: Gibt auch Nostr-Metadaten zurück (rank, columnId, boardRef)
- * Diese sind KRITISCH für Echtzeit-Synchronisation!
+ * One event per `d`: highest `ts` tag (else created_at * 1000) wins; on a tie the
+ * lexicographically larger event id wins (same rule as the live card handler).
  */
-export function nostrEventToCard(event: NostrEvent): CardProps {
+export function foldCardEvents(events: NostrEvent[]): NostrEvent[] {
+  const time = (e: NostrEvent) => {
+    const ts = parseInt(e.tags?.find(t => t[0] === 'ts')?.[1] ?? '', 10);
+    return Number.isFinite(ts) && ts > 0 ? ts : e.created_at * 1000;
+  };
+  const best = new Map<string, NostrEvent>();
+  for (const e of events) {
+    const d = e.tags?.find(t => t[0] === 'd')?.[1] ?? e.id;
+    const cur = best.get(d);
+    if (!cur || time(e) > time(cur) || (time(e) === time(cur) && e.id > cur.id)) best.set(d, e);
+  }
+  return [...best.values()];
+}
+
+/**
+ * Every card loader: author filter (before the fold, so a stranger cannot shadow a real version),
+ * fold, then split the winners. `visible` = live, non-tracker cards; `archived` = tombstone winners.
+ */
+export function visibleCardEvents(
+  events: NostrEvent[],
+  isAllowedAuthor: (pubkey: string) => boolean
+): { visible: NostrEvent[]; archived: NostrEvent[] } {
+  const winners = foldCardEvents(events.filter(e => isAllowedAuthor(e.pubkey)));
+  return {
+    visible: winners.filter(e => !isArchivedCardEvent(e) && !e.tags.some(t => t[0] === 'k')),
+    archived: winners.filter(isArchivedCardEvent),
+  };
+}
+
+/**
+ * Konvertiert ein Nostr Event (v2 oder Legacy) zurück zu CardProps plus Sync-Metadaten
+ * (`columnName` = Wert von `s`, `rank`, `boardRef`, `archived`, `isTracker`).
+ */
+export function nostrEventToCard(event: NostrEvent): ParsedCard {
   const tags = event.tags || [];
+  const tag = (name: string) => tags.find(t => t[0] === name)?.[1];
 
-  // Extract d-tag
-  const dTag = tags.find(t => t[0] === 'd');
-  const id = dTag ? dTag[1] : event.id || '';
+  const id = tag('d') ?? event.id ?? '';
+  const heading = tag('title') ?? 'Untitled';
+  // Legacy events carry the description in content
+  const content = tag('description') ?? event.content ?? '';
+  const publishState = (tag('state') ?? 'private') as any;
 
-  // Extract title
-  const titleTag = tags.find(t => t[0] === 'title');
-  const heading = titleTag ? titleTag[1] : 'Untitled';
+  const author = tag('author') ?? event.pubkey;
 
-  // Extract description
-  const descTag = tags.find(t => t[0] === 'description');
-  const content = descTag ? descTag[1] : event.content || '';
+  // Assignees: every p-tag except the legacy author-role one
+  const attendees = [...new Set(tags.filter(t => t[0] === 'p' && t[3] !== 'author').map(t => t[1]))];
 
-  // Extract state
-  const stateTag = tags.find(t => t[0] === 'state');
-  const publishState = stateTag ? (stateTag[1] as any) : 'private';
+  // `t` (v2) plus legacy `label`
+  const labels = tags.filter(t => t[0] === 't' || t[0] === 'label').map(t => t[1]);
 
-  // Extract color
-  const colorTag = tags.find(t => t[0] === 'color');
-  const color = colorTag ? colorTag[1] : undefined;
+  // `u` (v2) plus legacy `r`. Nur http(s)-Links übernehmen (verhindert javascript:/data: URLs aus fremden Events)
+  const links = tags
+    .filter(t => (t[0] === 'u' || t[0] === 'r') && /^https?:/i.test(t[1] ?? ''))
+    .map(t => ({ id: `link-${t[1]}`, url: t[1], title: t[2] || '' }));
 
-  // Extract image
-  const imageTag = tags.find(t => t[0] === 'image');
-  const image = imageTag ? imageTag[1] : undefined;
+  // Tracker cards may carry a second `a` tag; the board ref is the 30301 one
+  const boardRef = tags.find(t => t[0] === 'a' && t[1]?.startsWith('30301:'))?.[1];
 
-  // Extract author (primary creator)
-  const author = event.pubkey;
-
-  // Extract author display name (NIP-39)
-  const nameTag = tags.find(t => t[0] === 'name');
-  const authorName = nameTag ? nameTag[1] : undefined;
-
-  // Extract attendees (all p-tags with 'attendee' role, excluding author)
-  const pTags = tags.filter(t => t[0] === 'p');
-  const attendees = pTags
-    .filter(t => t[3] === 'attendee')  // Nur attendee-Role
-    .map(t => t[1]);
-
-  // Extract labels
-  const labelTags = tags.filter(t => t[0] === 'label');
-  const labels = labelTags.map(t => t[1]);
-
-  // Extract links
-  // Nur http(s)-Links übernehmen (verhindert javascript:/data: URLs aus fremden Events)
-  const linkTags = tags.filter(t => t[0] === 'r' && /^https?:/i.test(t[1] ?? ''));
-  const links = linkTags.map(t => ({
-    id: `link-${t[1]}`, // Generate ID
-    url: t[1],
-    title: t[2] || '',
-  }));
-
-  // ⚠️ NEU: Extract Nostr-Metadaten für Synchronisation
-  // Board-Referenz (Format: "30301:pubkey:board-id")
-  const aTag = tags.find(t => t[0] === 'a');
-  const boardRef = aTag ? aTag[1] : undefined;
-
-  // Column-ID (MUSS Column-ID sein, NICHT Name!)
-  const sTag = tags.find(t => t[0] === 's');
-  const columnId = sTag ? sTag[1] : undefined;
-  
-  // Column-Name (Fallback für Spalten-Matching wenn ID nicht passt)
-  const colLabelTag = tags.find(t => t[0] === 'col_label');
-  const columnName = colLabelTag ? colLabelTag[1] : undefined;
-
-  // Position in der Spalte
-  const rankTag = tags.find(t => t[0] === 'rank');
-  const rank = rankTag ? parseInt(rankTag[1], 10) : undefined;
+  const rankRaw = tag('rank');
+  const rank = rankRaw !== undefined ? parseInt(rankRaw, 10) : undefined;
 
   // Millisecond timestamp (custom tag) for deterministic LWW.
-  const tsTag = tags.find(t => t[0] === 'ts');
-  const updatedAtMsRaw = tsTag ? parseInt(tsTag[1], 10) : NaN;
+  const updatedAtMsRaw = parseInt(tag('ts') ?? '', 10);
   const updatedAtMs = Number.isFinite(updatedAtMsRaw) && updatedAtMsRaw > 0 ? updatedAtMsRaw : undefined;
 
   return {
     id,
-    eventId: event.id, // ← NEU: Actual event ID from Nostr
+    eventId: event.id,
     heading,
     content,
-    color,
-    image, // ← NEU: Kartenbild-URL
-    authorName, // ← NEU: Display Name
+    color: tag('color'),
+    image: tag('image'),
+    authorName: tag('name'),
     labels: labels.length > 0 ? labels : undefined,
     links: links.length > 0 ? links : undefined,
-    attendees: attendees.length > 0 ? attendees : undefined, // ← NEU: Zugeordnete User
+    attendees: attendees.length > 0 ? attendees : undefined,
     publishState,
     author,
-    // ⚠️ NOSTR-METADATEN: Für Echtzeit-Sync
     boardRef,
-    columnId,
+    columnName: tag('s'),
+    legacyColumnName: tag('col_label'),
     rank,
-    // ⚡ v4.3: Extract timestamps from Nostr event for LWW and Merge-System
-    createdAt: event.created_at,  // Unix timestamp (number)
+    archived: isArchivedCardEvent(event),
+    isTracker: tags.some(t => t[0] === 'k'),
+    createdAt: event.created_at,
     updatedAt: updatedAtMs
       ? new Date(updatedAtMs).toISOString()
       : (event.created_at
-        ? new Date(event.created_at * 1000).toISOString()  // ISO string for comparison
-        : new Date().toISOString()),  // Fallback to NOW if no timestamp
-    // @ts-ignore - updatedAtMs is not in CardProps, but is used by LWW in handlers
+        ? new Date(event.created_at * 1000).toISOString()
+        : new Date().toISOString()),
     updatedAtMs,
-    // @ts-ignore - columnName ist nicht in CardProps, aber wir brauchen es für Fallback-Matching
-    columnName,
   };
 }
 
 // ============================================================================
-// COMMENT EVENT SERIALIZATION (Kind 1)
+// COMMENT EVENT SERIALIZATION (NIP-22 kind 1111)
 // ============================================================================
 
 /**
- * Erstellt ein Kommentar-Event (Kind 1 - Text Note)
+ * Erstellt ein Kommentar-Event (Kind 1111, NIP-22)
  *
- * Event Structure:
+ * Event Structure (Top-Level-Kommentar: Root und Parent identisch):
  * ```
  * {
- *   kind: 1,
+ *   kind: 1111,
  *   tags: [
- *     ["a", "30302:card-author:card-id"],  // Reference to card
- *     ["e", "card-event-id", "", "reply"],  // Reference to event ID
- *     ["p", "card-author"],  // Mention card author
+ *     ["A", "30302:card-author:card-id"], ["K", "30302"], ["P", "card-author"],  // Root
+ *     ["a", "30302:card-author:card-id"], ["e", "card-event-id"],               // Parent
+ *     ["k", "30302"], ["p", "card-author"],
  *   ],
  *   content: "Comment text here",
  * }
  * ```
+ * `P`/`p` entfallen bei unbekanntem Autor, `e` ohne Card-Event-ID.
  */
 export function createCommentEvent(
   text: string,
   cardRef: string, // Format: "30302:author-pubkey:card-id"
   cardEventId: string // Event ID of the card
 ): EventTemplate {
-  const event: EventTemplate = { kind: EVENT_KINDS.COMMENT, created_at: Math.floor(Date.now() / 1000), tags: [], content: '' };
-
-  const tags: string[][] = [
-    // Reference to replaceable card event
-    // NOTE: The 3rd element is optional and ignored by #a filtering.
-    ['a', cardRef, ''],
-  ];
-
-  // Add p-tag (mention the card author) for compatibility with common clients.
-  // We derive the author from the addressable reference: "30302:<author>:<d-tag>".
   const parts = cardRef.split(':');
   const cardAuthor = parts.length >= 3 ? parts[1] : '';
-  if (cardAuthor && cardAuthor !== 'unknown') {
-    tags.push(['p', cardAuthor]);
-  }
+  const hasAuthor = cardAuthor && cardAuthor !== 'unknown';
+  // NIP-22: uppercase tags = root, lowercase = parent; identical for a top-level comment
+  const tags: string[][] = [['A', cardRef], ['K', '30302']];
+  if (hasAuthor) tags.push(['P', cardAuthor]);
+  tags.push(['a', cardRef]);
+  if (cardEventId) tags.push(['e', cardEventId]);
+  tags.push(['k', '30302']);
+  if (hasAuthor) tags.push(['p', cardAuthor]);
 
-  // If we have the event ID, add reply reference
-  if (cardEventId) {
-    tags.push(['e', cardEventId, '', 'reply']);
-  }
-
-  event.tags = tags;
-  event.content = text;
-
+  const event: EventTemplate = { kind: EVENT_KINDS.COMMENT, created_at: Math.floor(Date.now() / 1000), tags, content: text };
   return event;
 }
 
@@ -733,16 +561,7 @@ export function createSoftLockEvent(
  * Format: "30301:author-pubkey:board-id"
  */
 export function extractBoardRef(cardEvent: NostrEvent): string | null {
-  const aTag = cardEvent.tags?.find(t => t[0] === 'a');
-  return aTag ? aTag[1] : null;
-}
-
-/**
- * Extrahiert die Column/Sektion aus einem Card-Event
- */
-export function extractColumnName(cardEvent: NostrEvent): string | null {
-  const sTag = cardEvent.tags?.find(t => t[0] === 's');
-  return sTag ? sTag[1] : null;
+  return cardEvent.tags?.find(t => t[0] === 'a' && t[1]?.startsWith('30301:'))?.[1] ?? null;
 }
 
 /**
@@ -787,6 +606,10 @@ export function validateEventTags(event: NostrEvent, kind: number): boolean {
       );
 
     case EVENT_KINDS.COMMENT:
+      // NIP-22: root scope (A or E) and root kind (K)
+      return tags.some(t => t[0] === 'A' || t[0] === 'E') && tags.some(t => t[0] === 'K');
+
+    case EVENT_KINDS.LEGACY_COMMENT:
       // Must have a-tag or e-tag
       return tags.some(t => t[0] === 'a' || t[0] === 'e');
 

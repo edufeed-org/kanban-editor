@@ -2,7 +2,7 @@ import { BoardStorage } from '../../storage.js';
 import { authStore } from '../../../authStore.svelte.js';
 import { saveProcessedDeletions } from '../deletionEventsCache.js';
 import { saveCommentsToStorage } from '../commentCache.js';
-import { unixSecondsToMs } from '../time.js';
+import { capDeletionMs, unixSecondsToMs } from '../time.js';
 
 export type DeletionEventHandlerContext = {
 	processedEvents: Set<string>;
@@ -129,13 +129,15 @@ export async function handleDeletionEvent(
 					const cardId = parts.slice(2).join(':');
 					const cardAuthor = parts[1];
 
-					if (ctx.cardDeletionTimestamps.has(cardId)) {
-						continue;
-					}
-
 					// 🔍 FILTER: Only process deletions for cards from current board
 					const currentBoard = boardStore.data;
 					if (!currentBoard) {
+						continue;
+					}
+
+					// Keyed per board, like the card handler
+					const deletionKey = `${currentBoard.id}:${cardId}`;
+					if (ctx.cardDeletionTimestamps.has(deletionKey)) {
 						continue;
 					}
 
@@ -152,7 +154,7 @@ export async function handleDeletionEvent(
 					}
 
 					// Track deletion timestamp (für Ordering)
-					ctx.cardDeletionTimestamps.set(cardId, deleteTime);
+					ctx.cardDeletionTimestamps.set(deletionKey, capDeletionMs(deleteTime));
 
 					console.log(`🗑️ Deleting card ${cardId.substring(0, 16)}... from board (deletion event)`);
 

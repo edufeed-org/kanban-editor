@@ -429,6 +429,16 @@ docs/
 | [`REQUEST-EDITORROLE.md`](./FEATURE/REQUEST-EDITORROLE.md) | ðŸ†• **NEU (02.02.26)**: Editor-/Maintainer-Request Flow (Vorschlag) | âœ… Neu (02.02.26) |
 | [`RELAY-SELECTION-IMPLEMENTATION.md`](./FEATURE/RELAY-SELECTION-IMPLEMENTATION.md) | âœ… Relay Selection Implementation Summary (referenziert von Test Guide) | âœ… |
 
+### superpowers/ (Specs und Plaene)
+
+| Datei | Zweck | Status |
+|-------|-------|--------|
+| [`specs/2026-11-25-nip100-interop-design.md`](./superpowers/specs/2026-11-25-nip100-interop-design.md) | NIP-100 v2 Wire-Format (Kanbanstr/NoorNote-Interop), NIP-22 Kommentare, Wegfall von Kind 8571 | Neu (25.11.26) |
+| [`plans/2026-11-25-nip100-interop.md`](./superpowers/plans/2026-11-25-nip100-interop.md) | Implementierungsplan zur NIP-100 Interop (9 Tasks) | Neu (25.11.26) |
+| [`specs/2026-05-12-blossom-uploads-design.md`](./superpowers/specs/2026-05-12-blossom-uploads-design.md) | Blossom-Uploads Design | vorhanden |
+| [`plans/2026-05-12-blossom-uploads.md`](./superpowers/plans/2026-05-12-blossom-uploads.md) | Blossom-Uploads Plan | vorhanden |
+| [`plans/2026-11-24-ndk-to-applesauce.md`](./superpowers/plans/2026-11-24-ndk-to-applesauce.md) | NDK zu applesauce Migrationsplan | vorhanden |
+
 ### REFERENCE/ (1 Datei)
 
 | Datei | Zweck | Status |

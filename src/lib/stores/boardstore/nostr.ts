@@ -6,7 +6,6 @@ import {
     cardToNostrEvent,
     createCommentEvent,
     createDeletionEvent,
-    createColumnOrderPatchEvent,
     EVENT_KINDS
 } from '../../utils/nostrEvents.js';
 import { getTargetRelays } from '../../utils/relaySelection.js';
@@ -15,7 +14,9 @@ import { settingsStore } from '../settingsStore.svelte.js';
 import { BoardStorage } from './storage.js';
 import { getCurrentPubkeyOrNull, hasCurrentPubkey } from './nostr/auth.js';
 import { loadProcessedDeletions } from './nostr/deletionEventsCache.js';
-import { unixSecondsToMs, unknownTimestampToMs } from './nostr/time.js';
+import { capDeletionMs, unixSecondsToMs, unknownTimestampToMs } from './nostr/time.js';
+import { cancelPending, publishOncePerSecond, seenCreatedAt } from './nostr/publishClock.js';
+import { boardToNostrEvent } from '../../utils/nostrEvents.js';
 import {
     loadComments as loadCommentsImpl,
     buildCardRef,
@@ -25,15 +26,19 @@ import {
 import {
     publishBoard as publishBoardImpl,
     deleteBoard as deleteBoardImpl,
-    deleteCard as deleteCardImpl,
     publishSnapshot as publishSnapshotImpl
 } from './nostr/publish.js';
 import { subscribeToUpdates as subscribeToUpdatesImpl } from './nostr/subscriptions.js';
-import type { NostrEvent } from 'nostr-tools';
+import type { EventTemplate, NostrEvent } from 'nostr-tools';
 import type { Subscription } from 'rxjs';
 import { query } from '$lib/nostr/pool';
 import { toast } from 'svelte-sonner';
 import { isBoardTombstoned } from './deletedBoards.js';
+
+/** Signer address part for the publish clock; '' before auth init (publishOrQueue then skips anyway). */
+function signerPubkey(): string {
+    try { return getCurrentPubkeyOrNull() ?? ''; } catch { return ''; }
+}
 
 export class NostrIntegration {
     /** Set by initialize(); the guards below keep their pre-init behaviour */
@@ -50,6 +55,9 @@ export class NostrIntegration {
     private boardDeletionTimestamps = new Map<string, number>();
 
     private processedDeletionEvents = new Set<string>();
+
+    /** Boards whose fetched 30301 event is pre-v2; consumed by the owner migration, never persisted */
+    public legacyBoardIds = new Set<string>();
 
     private stopAllCommentSubscriptions(): void {
         stopAllCommentSubscriptionsImpl(this.commentSubscriptions);
@@ -115,13 +123,14 @@ export class NostrIntegration {
         
             const relayBoardIds = new Set<string>();
             
-            const { nostrEventToBoard } = await import('../../utils/nostrEvents.js');
+            const { nostrEventToBoard, isLegacyBoardEvent } = await import('../../utils/nostrEvents.js');
             const { Board: BoardClass } = await import('../../classes/BoardModel.js');
             
             const boardProcessingPromises = boardEvents.map(async (event) => {
                 if (event.kind !== 30301) return null;
 
                 try {
+                    seenCreatedAt(`30301:${pubkey}:${event.tags.find((t) => t[0] === 'd')?.[1]}`, event.created_at);
                     const deletedTag = event.tags.find((t: any) => t[0] === 'deleted' && t[1] === 'true');
                     if (deletedTag) {
                         return null;
@@ -135,6 +144,8 @@ export class NostrIntegration {
                     }
 
                     relayBoardIds.add(board.id);
+                    if (isLegacyBoardEvent(event)) this.legacyBoardIds.add(board.id);
+                    else this.legacyBoardIds.delete(board.id);
 
                     const storageKey = `kanban-${board.id}`;
                     const existingRaw = typeof window !== 'undefined'
@@ -303,21 +314,22 @@ export class NostrIntegration {
      * Lädt alle Cards für ein bestimmtes Board vom Relay
      * 
      * ⚠️ WICHTIG: Wird beim initialen Board-Load aufgerufen, um alle existierenden Cards zu laden
+     * Tombstone winners reach `onCardLoaded` too, with `archived: true`, after the live cards.
      */
     public async loadCardsForBoard(
         board: Board,
-        onCardLoaded: (cardProps: any) => void
-    ): Promise<void> {
+        onCardLoaded: (cardProps: any) => boolean
+    ): Promise<{ legacyCardIds: string[] }> {
         if (!this.ready) {
             console.log('[NostrIntegration] ℹ️ Nostr not initialized, skip loadCardsForBoard');
-            return;
+            return { legacyCardIds: [] };
         }
 
         const pubkey = getCurrentPubkeyOrNull();
 
         if (!pubkey) {
             console.log('[NostrIntegration] ℹ️ No pubkey, skip loadCardsForBoard');
-            return;
+            return { legacyCardIds: [] };
         }
 
         // Cards referenzieren Boards via `a`-Tag: `30301:<author>:<d>`.
@@ -331,7 +343,7 @@ export class NostrIntegration {
 
         if (boardRefAuthors.length === 0) {
             console.log('[NostrIntegration] ℹ️ No boardRef authors available, skip loadCardsForBoard');
-            return;
+            return { legacyCardIds: [] };
         }
 
         try {
@@ -346,36 +358,47 @@ export class NostrIntegration {
 
             if (cardEvents.length === 0) {
                 console.log('[NostrIntegration] ℹ️ No cards found on Nostr for board:', board.id);
-                return;
+                return { legacyCardIds: [] };
             }
 
             console.log('[NostrIntegration] 🃏 Found', cardEvents.length, 'card(s) on relay for board:', board.name);
+            for (const e of cardEvents) {
+                if (e.pubkey === pubkey) seenCreatedAt(`30302:${pubkey}:${e.tags.find((t) => t[0] === 'd')?.[1]}`, e.created_at);
+            }
 
             // ⚡ RELAY FILTERT GELÖSCHTE CARDS: Keine lokale Deletion-Tracking mehr nötig!
-            const { nostrEventToCard } = await import('../../utils/nostrEvents.js');
-            
-            const cardProcessingPromises = cardEvents.map(async (cardEvent) => {
+            const { nostrEventToCard, visibleCardEvents, isLegacyCardEvent } = await import('../../utils/nostrEvents.js');
+
+            // 🔒 Same rule as the live card handler: only owner + maintainers (applied before the fold)
+            const { visible, archived } = visibleCardEvents(
+                cardEvents,
+                (pk) => !board.author || !pk || board.isMaintainer(pk)
+            );
+
+            // Only winners the store accepted count: a stale legacy version that lost the fold, a hidden
+            // archive/tracker or a card the store rejects is never republished and would re-trigger migration.
+            const legacyCardIds: string[] = [];
+            const legacyCards = new Set<object>();
+
+            const parse = (cardEvent: NostrEvent) => {
                 try {
-                    // 🔒 Same rule as the live card handler: only owner + maintainers
-                    if (board.author && cardEvent.pubkey && !board.isMaintainer(cardEvent.pubkey)) {
-                        return null;
-                    }
                     const cardProps = nostrEventToCard(cardEvent);
-                    
                     // Validiere dass Card zum Board gehört (akzeptiere beide möglichen boardRefs)
-                    if (!cardProps.boardRef || !boardRefs.includes(cardProps.boardRef)) {
-                        return null;
-                    }
-                    
-                    return cardProps;
+                    return cardProps.boardRef && boardRefs.includes(cardProps.boardRef) ? cardProps : null;
                 } catch (err) {
                     console.error('[NostrIntegration] ❌ Failed to deserialize card event:', err);
                     return null;
                 }
+            };
+
+            const processedCards = visible.map((cardEvent) => {
+                const cardProps = parse(cardEvent);
+                // A legacy card placed only by the first-column fallback is shown but never migrated there
+                const resolved = cardProps && (board.findColumnByStatus(cardProps.columnName) ?? board.findColumnByStatus(cardProps.legacyColumnName));
+                if (resolved && isLegacyCardEvent(cardEvent)) legacyCards.add(cardProps);
+                return cardProps;
             });
-            
-            const processedCards = await Promise.all(cardProcessingPromises);
-            
+
             // ⚡ CRITICAL: Sortiere Cards nach rank VOR dem Einfügen!
             // query() liefert Events ohne garantierte Reihenfolge.
             // Ohne Sortierung hängt die Card-Reihenfolge davon ab, welcher Relay
@@ -389,13 +412,26 @@ export class NostrIntegration {
             
             let loadedCount = 0;
             for (const cardProps of validCards) {
-                onCardLoaded(cardProps);
+                if (onCardLoaded(cardProps) && legacyCards.has(cardProps)) legacyCardIds.push(cardProps.id!);
                 loadedCount++;
             }
 
+            // Tombstone winners go to the store, which removes an older local copy. The deletion time
+            // also makes the live subscription skip older versions it replays.
+            for (const tombstone of archived.map(parse)) {
+                if (!tombstone) continue;
+                // Keyed per board: a maintainer of this board must not suppress a card id on another board
+                const key = `${board.id}:${tombstone.id}`;
+                const ms = capDeletionMs(unknownTimestampToMs(tombstone.updatedAt));
+                if (ms > (this.cardDeletionTimestamps.get(key) ?? 0)) this.cardDeletionTimestamps.set(key, ms);
+                onCardLoaded(tombstone);
+            }
+
             console.log('[NostrIntegration] ✅ Finished loading cards for board:', board.name, `(${loadedCount} loaded in parallel)`);
+            return { legacyCardIds };
         } catch (error) {
             console.error('[NostrIntegration] ❌ Error while loading cards from Nostr:', error);
+            return { legacyCardIds: [] };
         }
     }
 
@@ -427,9 +463,9 @@ export class NostrIntegration {
 
         // Idempotency-Guard: subscribeToNostrUpdates() wird an mehreren Stellen aufgerufen
         // (z.B. initializeNostr + loadBoard + UI). Wenn Board+User gleich bleiben, dürfen
-        // wir NICHT jedes Mal dispose+resubscribe ausführen, sonst gibt es mehrfaches
-        // ColumnOrderPatch subscribe + unnötige Catch-up Replays.
-        // maintainers are part of the key: they scope the deletion filter and the card/patch authorization
+        // wir NICHT jedes Mal dispose+resubscribe ausführen, sonst gibt es mehrfache
+        // Subscriptions + unnötige Catch-up Replays.
+        // maintainers are part of the key: they scope the deletion filter and the card authorization
         const maintainersKey = [...(currentBoard.maintainers || [])].sort().join(',');
         const subscriptionKey = `${pubkey}|${currentBoard.id}|${currentBoard.author || ''}|${maintainersKey}`;
         if (this.boardSubscription && this.activeBoardSubscriptionKey === subscriptionKey) {
@@ -458,44 +494,48 @@ export class NostrIntegration {
      */
     public async publishBoard(board: Board): Promise<string | null> {
         if (!this.ready) return null;
-        return publishBoardImpl(board);
+        const address = `30301:${signerPubkey()}:${board.id}`;
+        return (await publishOncePerSecond(address, () => boardToNostrEvent(board), (e) => publishBoardImpl(board, e))) ?? null;
     }
 
     /**
      * Publiziert Card zu Nostr
      * 
-     * ⚠️ WICHTIG: Sendet Column-ID UND Name (laut Kanban-NIP)
-     * - s-Tag: Column-ID (PRIMARY)
-     * - col_label-Tag: Column-Name (SECONDARY)
+     * s-Tag: Column-Name (NIP-100 v2)
      * - rank: Position in der Spalte
      */
-    public async publishCard(board: Board, cardId: string): Promise<void> {
+    public async publishCard(board: Board, cardId: string, opts?: { archived?: boolean }): Promise<void> {
         if (!this.ready) return;
 
         try {
-            const result = board.findCardAndColumn(cardId);
-            if (!result) {
+            const atRequest = board.findCardAndColumn(cardId);
+            if (!atRequest) {
                 console.warn(`⚠️ Card ${cardId} not found for publishing`);
                 return;
             }
+            const requestRank = atRequest.column.cards.indexOf(atRequest.card);
+            let card = atRequest.card;
 
-            const { card, column } = result;
-            
-            // ⚠️ FIX: rank ist die Position der Karte IN der Spalte (nicht columnIndex!)
-            const rank = column.cards.indexOf(card);
-            
-            // ⚠️ FIX: boardRef muss Kind 30301 sein (nicht 30302!)
-            const boardRef = `30301:${board.author || 'unknown'}:${board.id}`;
+            // Built when the publish runs (now, or deferred to the next second). A deleted card (tombstone)
+            // is no longer on the board then: fall back to the card and position at request time.
+            const build = () => {
+                const now = board.findCardAndColumn(cardId) ?? atRequest;
+                card = now.card;
+                // ⚠️ FIX: rank ist die Position der Karte IN der Spalte (nicht columnIndex!)
+                const rank = now === atRequest ? requestRank : now.column.cards.indexOf(now.card);
+                // ⚠️ FIX: boardRef muss Kind 30301 sein (nicht 30302!)
+                const boardRef = `30301:${board.author || 'unknown'}:${board.id}`;
+                return cardToNostrEvent(card, board.statusFor(now.column), rank, boardRef, opts);
+            };
+            const address = `30302:${signerPubkey()}:${cardId}`;
+            await publishOncePerSecond(address, build, (event) => this.sendCard(board, card, event));
+        } catch (error) {
+            console.error(`❌ Error publishing card ${cardId}:`, error);
+        }
+    }
 
-            // ⚠️ GEÄNDERT: Jetzt columnId UND columnName übergeben
-            const event = cardToNostrEvent(
-                card, 
-                column.id,      // ⚠️ Column-ID (nicht Name!)
-                column.name,    // ⚠️ Column-Name (für Display)
-                rank,           // ⚠️ Position in Spalte
-                boardRef
-            );
-            
+    private async sendCard(board: Board, card: Card, event: EventTemplate): Promise<void> {
+        try {
             // ⚡ WICHTIG: Card erbt publishState vom Board!
             // Wenn Board öffentlich ist, soll Card auch auf öffentlichen Relays landen.
             // Card-eigener publishState wird nur als Fallback verwendet.
@@ -529,7 +569,7 @@ export class NostrIntegration {
                 await BoardStorage.saveBoard(board);
             }
         } catch (error) {
-            console.error(`❌ Error publishing card ${cardId}:`, error);
+            console.error(`❌ Error publishing card ${card.id}:`, error);
         }
     }
 
@@ -580,13 +620,7 @@ export class NostrIntegration {
                     const rank = column.cards.indexOf(card);
                     const boardRef = `30301:${board.author || 'unknown'}:${board.id}`;
 
-                    const event = cardToNostrEvent(
-                        card,
-                        column.id,
-                        column.name,
-                        rank,
-                        boardRef
-                    );
+                    const event = cardToNostrEvent(card, board.statusFor(column), rank, boardRef);
 
                     const publishedEvent = await syncManager.publishOrQueue(
                         event,
@@ -617,82 +651,6 @@ export class NostrIntegration {
     }
 
     /**
-     * Publiziert eine Column-Order Änderung als Patch-Event.
-     *
-     * Motivation:
-     * - Editors dürfen kein 30301 publizieren (würde Board-Adresse forken).
-     * - Trotzdem soll Column-Reihenfolge kollaborativ synchronisiert werden.
-     */
-    public async publishColumnPatch(
-        board: Board,
-        args: {
-            columnOrder?: string[];
-            columns?: Array<{ id: string; name?: string; color?: string }>;
-            deletedColumnIds?: string[];
-            deletedCardIds?: string[];
-        }
-    ): Promise<void> {
-        if (!this.ready) return;
-
-        const hasOrder = Array.isArray(args.columnOrder) && args.columnOrder.length > 0;
-        const hasColumns = Array.isArray(args.columns) && args.columns.length > 0;
-        const hasDeletes = Array.isArray(args.deletedColumnIds) && args.deletedColumnIds.length > 0;
-        const hasCardDeletes = Array.isArray(args.deletedCardIds) && args.deletedCardIds.length > 0;
-        if (!hasOrder && !hasColumns && !hasDeletes && !hasCardDeletes) return;
-
-        try {
-            if (!board.author) {
-                console.warn('[NostrIntegration] ⚠️ Cannot publish column patch: board.author missing');
-                return;
-            }
-
-            const event = createColumnOrderPatchEvent(
-                {
-                    boardId: board.id,
-                    boardAuthor: board.author,
-                    columnOrder: args.columnOrder,
-                    columns: args.columns,
-                    deletedColumnIds: args.deletedColumnIds,
-                    deletedCardIds: args.deletedCardIds,
-                    updatedAtMs: Date.now(),
-                }
-            );
-
-            console.log('[NostrIntegration] 🧩 publishColumnPatch', {
-                kind: event.kind,
-                boardId: board.id,
-                boardAuthor: board.author,
-                orderLen: Array.isArray(args.columnOrder) ? args.columnOrder.length : 0,
-                colsLen: Array.isArray(args.columns) ? args.columns.length : 0,
-                delLen: Array.isArray(args.deletedColumnIds) ? args.deletedColumnIds.length : 0,
-                delCardLen: Array.isArray(args.deletedCardIds) ? args.deletedCardIds.length : 0,
-            });
-
-            const publishState = board.publishState || 'private';
-            const normalizedState = publishState as
-                | 'published'
-                | 'private';
-
-            const targetRelays = getTargetRelays({
-                publishState: normalizedState,
-                privatePublishingMode: settingsStore.settings.privatePublishingMode,
-                relaysPublic: settingsStore.settings.relaysPublic,
-                relaysPrivate: settingsStore.settings.relaysPrivate,
-            });
-
-            const syncManager = getSyncManager();
-
-            await syncManager.publishOrQueue(event, 'board', 'normal', normalizedState, targetRelays);
-        } catch (error) {
-            console.error('❌ Error publishing column patch:', error);
-        }
-    }
-
-    public async publishColumnOrderPatch(board: Board, columnOrder: string[]): Promise<void> {
-        return this.publishColumnPatch(board, { columnOrder });
-    }
-
-    /**
      * Publiziert Comment zu Nostr
      */
     public async publishComment(board: Board, cardId: string, commentId: string): Promise<void> {
@@ -712,11 +670,15 @@ export class NostrIntegration {
                 return;
             }
 
-            // Set status to 'syncing' before publishing
-            comment.syncStatus = 'syncing';
-
             // IMPORTANT: publisher and subscriber must use the exact same cardRef string.
             const cardRef = buildCardRef(board, cardId, card.author);
+            if (!cardRef) {
+                console.warn(`⚠️ No hex pubkey for card ${cardId}; comment stays local`);
+                return;
+            }
+
+            // Set status to 'syncing' before publishing
+            comment.syncStatus = 'syncing';
 
             // IMPORTANT: `e`-tag must reference the actual Nostr event id of the card (not the d-tag)
             const event = createCommentEvent(comment.text, cardRef, card.eventId || '');
@@ -900,19 +862,13 @@ export class NostrIntegration {
             console.warn('[NostrIntegration] deleteBoard: Nostr nicht initialisiert');
             return;
         }
-        return deleteBoardImpl(board);
-    }
-
-    /**
-     * Löscht eine Card auf Nostr durch Senden eines NIP-09 Deletion Events
-     * @param card - Card die gelöscht werden soll
-     */
-    public async deleteCard(card: Card): Promise<void> {
-        if (!this.ready) {
-            console.warn('[NostrIntegration] deleteCard: Nostr nicht initialisiert');
-            return;
+        // a deferred publish would go out after the kind 5 and outlive the delete
+        const me = signerPubkey();
+        if (!board.author || board.author === me) {
+            cancelPending(`30301:${me}:${board.id}`);
+            for (const card of board.getAllCards()) cancelPending(`30302:${me}:${card.id}`);
         }
-        return deleteCardImpl(card);
+        return deleteBoardImpl(board);
     }
 
     // ============================================================================

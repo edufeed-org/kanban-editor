@@ -838,13 +838,7 @@ export async function publishBoardToEdufeed(
                 for (const card of column.cards) {
                     try {
                         const rank = column.cards.indexOf(card);
-                        const cardEvent = cardToNostrEvent(
-                            card,
-                            column.id,
-                            column.name,
-                            rank,
-                            boardRef
-                        );
+                        const cardEvent = cardToNostrEvent(card, column.name, rank, boardRef);
                         
                         // Dry-run mode: log card event but don't publish
                         if (options.dryRun) {

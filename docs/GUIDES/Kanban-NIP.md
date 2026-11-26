@@ -14,41 +14,144 @@ Key points:
 - Use snapshot events (`30303`) for complete-state snapshots and for restore/rollback workflows.
 - For encrypted/private payloads prefer application-level encryption of snapshots or external encrypted storage rather than protocol-level gift-wraps.
 
-See `docs/STORES.md` and `docs/COLLABORATION/BOARD-SHARING.md` for permission and private-board details.
-        ["d", "<card-d-identifier>"],
-        ["title", "Card Title"],
-        ["description","Card Description"], //can contain markdown too
-        ["pub","private"], //publication state: 'private' or 'published'
-        ["alt","A card representing a task"], //Human-readable plaintext summary to be shown in non-supporting clients - as per NIP-31
-        ["s", "col2-id"],              // PRIMARY: Unique column reference
-        ["col_label", "In Progress"],  // SECONDARY: Human-readable for display
-        ["rank","10"], // order of the card in the column - cards may be displayed in the ascending order of rank by default
+## Wire format v2 (this project)
 
-        // card url attachments with 'u' tags similar to NIP-98
-        ["u","https://attachment1"],
-        ["u","https://attachment2"],
+The wire format follows what Kanbanstr and NoorNote implement of the NIP-100 draft, so boards can be edited in all three clients. Tags marked *ext* are project extensions; other clients ignore them. They are all multi-letter, so relays do not index them. Source of truth: `docs/superpowers/specs/2026-11-25-nip100-interop-design.md`.
 
-        // add assignees using 'p' tag (METADATA ONLY - NOT EDIT PERMISSION)
-        [ "p", "82341f882b6eabcd2ba7f1ef90aad961cf074af15b9ef44a09f9d2a8fbfbe6a2"],
-        [ "p", "fa984bd7dbb282f07e16e7ae87b26a2a7b9b90b7246a44771f0cf5ae58018f52"],  
-        [ "p", "460c25e682fda7832b52d1f22d3d22b3176d972f60dcdc3212ed8c92ef85065c"], 
+### Board event (kind 30301)
 
-        // The board this card will be a part of. 
-        ["a", "30301:<board-creator-pubkey>:<board-d-identifier>", "<optional-relay-url>"],  
-       
-    ],
-    // other fields...
+Published only by the board owner.
+
+```javascript
+{
+    "kind": 30301,
+    "content": "",                       // MUST be empty (Kanbanstr runs JSON.parse on it)
+    "tags": [
+        ["d", "<board-d-identifier>"],
+        ["title", "Board Name"],
+        ["description", "Board description (markdown)"],
+        ["alt", "Kanban board: Board Name"],   // NIP-31
+        ["col", "<col-id>", "<col-name>", "<order>", "<color>"],  // 5th element ext
+        ["p", "<maintainer-pubkey>"],    // one per maintainer, never the owner
+        ["t", "<tag>"],                  // one t tag per value
+        ["license", "cc-by-4.0"],        // ext
+        ["state", "draft|published|archived"]  // ext
+    ]
 }
 ```
 
-**⚠️ CRITICAL:** Card `p` tags are for **assignees only** (metadata), NOT edit permission!
-- Only Board p-tags (from the 30301 event) grant write permission
-- To publish a Card, signer MUST be: Card author OR Board creator OR Board maintainer
-- Card assignees have NO special permissions (it's just metadata for UI)
+- The owner is `event.pubkey`. It is never derived from a `p` tag; parsing drops any `p` equal to `event.pubkey` (legacy boards listed the owner as first `p`).
+- A board event carries no `a` tag (Kanbanstr would treat it as a legacy board and parse `content` as JSON).
+- Column names are unique within a board (case-insensitive, trimmed), because the name is the key cards use. Older boards may still have duplicates: before the owner publishes the board, later duplicates are renamed to "Name 2", "Name 3" (first free number) and their cards are republished. A maintainer on a board that still has duplicates writes the column id to the card's `s` for the affected columns.
 
-When editing a card, the maintainers can copy the card event with the `d` tag intact and publish a new event. 
+### Card event (kind 30302)
 
-When a client gets multiple card events with the same `d` tag, it takes the latest one by any maintainer or the creator of the board event as the source of truth.
+Published by the owner or a maintainer.
+
+```javascript
+{
+    "kind": 30302,
+    "content": "",
+    "tags": [
+        ["d", "<card-d-identifier>"],
+        ["a", "30301:<board-creator-pubkey>:<board-d-identifier>"],
+        ["title", "Card Title"],
+        ["description", "Card Description"],    // can contain markdown
+        ["alt", "Kanban card: Card Title"],
+        ["s", "In Progress"],                   // column NAME
+        ["rank", "10"],                         // order within the column, ascending
+        ["u", "https://attachment1", "Link title"],  // title element ext
+        ["p", "<assignee-pubkey>"],             // plain assignee, no role element
+        ["t", "<label>"],                       // one per label
+        ["author", "<original-author-pubkey>"], // ext, carried forward on every edit
+        ["name", "<author display name>"],      // ext
+        ["color", "..."], ["image", "..."], ["state", "..."],  // ext
+        ["ts", "<updated-at-ms>"],              // ext, last-write-wins tiebreak
+        ["archived", "1"], ["binned"]           // ext, tombstone (see Delete)
+    ]
+}
+```
+
+- **Identity** is the `d` tag across authors. Each maintainer's edit is its own addressable event (`30302:<their pubkey>:<d>`). The card's state is the newest version (`ts`, else `created_at`) among events signed by the owner or a maintainer. Every publish carries all fields forward.
+- **One publish per address per second.** Relays compare `created_at` in whole seconds and drop a second event at the same address within one second. A client publishes each board/card address at most once per second, with `created_at` greater than the last one for that address and never ahead of the clock; a request in the same second is deferred to the next second and built from the state at that moment. `ts` stays the real millisecond time.
+- **Column** is resolved from `s`: exact name, then case-insensitive name, then legacy column id, then the legacy `col_label`. On a miss a card that already exists locally keeps its column; a new card goes to the first column.
+- **Board reference** is the `a` tag whose value starts with `30301:` (tracker cards may carry a second `a` tag).
+- **Tracker cards** (any `k` tag) are skipped by the loader for now.
+- **Delete** = republish with BOTH `["archived","1"]` (NoorNote) and `["binned"]` (Kanbanstr); neither tag is in the NIP-100 draft. A card is hidden when its winning version carries either tag; a newer version without them restores it. No NIP-09 kind 5: an `a`-addressed deletion would also remove the tombstone just published at the same address, and other maintainers' older versions would resurface.
+- **Column rename** (owner only) republishes the board and every card in that column with the new `s` and a fresh `ts`.
+- Card `p` tags are assignees only (metadata), NOT edit permission. Only the board's `p` tags (maintainers) grant write permission.
+- Legacy tags are still read, never written: `col_label` (column fallback), `label`, `r` (links), `comment-count`, role element on `p`.
+
+### Comment event (kind 1111, NIP-22)
+
+```javascript
+{
+    "kind": 1111,
+    "content": "Comment text",
+    "tags": [
+        ["A", "30302:<card-version-pubkey>:<card-d-identifier>"], ["K", "30302"], ["P", "<card-version-pubkey>"],
+        ["a", "30302:<card-version-pubkey>:<card-d-identifier>"], ["e", "<card-event-id>"],
+        ["k", "30302"], ["p", "<card-version-pubkey>"]
+    ]
+}
+```
+
+- A card has one address per maintainer who edited it. Readers query every address (`30302:<pk>:<d>` for each pubkey in owner, maintainers and card `author`): `{kinds:[1111], "#A":[...]}` plus legacy `{kinds:[1], "#a":[...]}`. Writers publish kind 1111 only.
+- Comments stay flat (no threaded replies). Deletion stays NIP-09 by the comment's author.
+
+### Removed: kind 8571 (column order patch)
+
+The project-private column order patch event is no longer published or subscribed. Column add, rename, reorder and delete are owner-only (they go through the board event). Maintainers can move cards between columns (card `s` and `rank`) but cannot change the column set.
+
+### Migration
+
+When the owner opens their own board while logged in, the client republishes in v2 only what is still legacy: the board event if it is legacy (owner in `p`, non-empty `content`, multi-value `t`), and each card whose winning version is legacy (`col_label`, `label` or `r`), with a fresh `ts`. Cards already in v2 are left alone. This is silent and resets `updatedAt` only of the migrated cards. A legacy card whose column cannot be resolved (`s` and `col_label` both miss) is shown in the first column and not republished. Duplicate column names are made unique first. The check looks only at winning versions, so it is idempotent.
+
+### Open questions for the NIP-100 draft
+
+Gaps we hit while making this app interoperate with Kanbanstr and NoorNote (2026-11). Each is something
+the draft (nostr-protocol/nips#1665) does not define, so clients diverged. Kept here as input for a
+proposal to the NIP.
+
+1. **Bin, archive and delete are three different things, and the draft defines none.**
+
+   | Client | Tag | Meaning | Reversible |
+   |---|---|---|---|
+   | Kanbanstr | `["binned"]` | Card is in the bin; hidden by default, a toggle shows it | Yes, un-bin |
+   | NoorNote | `["archived","1"]` | Ticket is done and out of the way; real deletion is a separate NIP-09 kind 5 | Not in the UI |
+   | This app | both tags | Card was deleted | No UI to restore |
+
+   Because we write both tags, a card deleted here appears in Kanbanstr's bin and a maintainer can
+   restore it there. We also cannot tell an incoming "binned" from an incoming "archived": both are
+   simply hidden. A NIP rule should name the states separately, for example one tag with a value
+   (`["status-flag","binned"|"archived"|"deleted"]`) or distinct tags with defined meaning, and say which
+   of them a client may undo. It should also say how a delete works for a card that several
+   maintainers have published versions of, since NIP-09 only removes the signer's own version.
+2. **`s` holds the column name.** Renaming a column forces a republish of every card in it, and a card
+   whose `s` matches no column is lost or parked. A column id in `s` (the `col` tag already has one)
+   would make renames free.
+3. **Card identity across authors is implied, not specified.** The draft says the latest event by a
+   maintainer wins, but not that cards are folded by `d` across pubkeys, nor how ties in the same
+   second are broken. We use an extra `ts` tag (milliseconds) and the larger event id.
+4. **Who may publish a card.** The draft allows owner and maintainers only. NoorNote accepts the
+   card's original author as well (open intake), so its user tickets are invisible in Kanbanstr.
+5. **Comments are not specified.** NoorNote and this app use NIP-22 (kind 1111); a card has one
+   address per editor, so a reader must query all of them.
+6. **Tracker cards reuse the `a` tag** for the tracked event, next to the `a` tag for the board. A
+   reader has to pick the board by its `30301:` prefix. Kanbanstr also treats a *board* event that
+   carries any `a` tag as its legacy format, so a board cannot link to anything with an `a` tag.
+7. **Fields a client does not know are dropped on edit.** Kanbanstr rewrites a card from its own
+   model, so our ext tags (author, colour, image, state) disappear after an edit there. A rule to
+   carry unknown tags forward would fix this.
+8. **Board `content` is not constrained.** Kanbanstr parses a non-empty board `content` as JSON (its
+   old format) and drops the board when that fails, so a board with a plain-text description in
+   `content` is invisible there. The draft should say `content` is empty.
+9. **Two publishes of one address within a second.** `created_at` has whole-second resolution and
+   relays keep one event per address, so the second publish is dropped. The draft's "use the event
+   timestamp to resolve conflicts" does not cover this; we defer the second publish to the next second.
+
+Status: not raised upstream. The draft's pull request is still open (last author activity
+2025-02); these notes are ours until someone turns them into a comment or proposal there.
 
 ### Tracker Card Event
 
@@ -124,7 +227,9 @@ Clients MAY show easy drop-downs to designate the link labels so that the users 
 
 - 30301: Kanban Board Definition
 - 30302: Kanban Card
-- 8571: Column Order Patch (Project Extension)
+- 30303: Board Snapshot (project extension, addressable)
+- 1111: Card comment (NIP-22); legacy kind 1 comments are still read
+- 8571 (column order patch) was removed, see "Wire format v2"
 
 ### Required Tags
 
@@ -137,29 +242,6 @@ Clients MAY show easy drop-downs to designate the link labels so that the users 
 - `title`: Card title
 - `a`: This points to the board that this card belongs to
 
-#### Column Order Patch Events (kind: 8571) (Project Extension)
-
-This project uses a dedicated patch event to synchronize **board-level column changes** (order + column metadata) without requiring maintainers to republish the Board event (kind `30301`).
-
-Rationale: Board events are parameterized replaceable (`30301:<publisherPubkey>:<d>`). If a maintainer/editor republishes kind `30301`, it creates a **fork board** under their pubkey. A separate regular-kind patch avoids this.
-
-Required tags:
-- `d`: The board id (same value as the board's `d` tag). Allows reliable subscriptions via `#d`.
-- `a`: The canonical board address: `30301:<board-creator-pubkey>:<board-d-identifier>`
-- `updated_at_ms`: Millisecond timestamp for Last-Write-Wins (LWW) ordering
-
-Optional tags:
-- `order`: The column IDs in their desired order (one tag with multiple values). This tag MAY be omitted for “metadata-only” patches.
-- `col`: Repeatable column metadata update tags.
-
-`col` tag format (repeatable):
-- `['col', '<columnId>', '<nameOrEmpty>', '<colorOrEmpty>']`
-
-Semantics:
-- Empty strings in `col` mean “no update” (they do not clear existing values).
-- A patch event MUST include at least one meaningful change (`order` and/or at least one `col` tag with a non-empty name or color). Clients SHOULD ignore empty/no-op patches.
-- LWW ordering MUST use `updated_at_ms` (millisecond precision). If multiple patches exist, clients MUST apply only the most recent one.
-
 ### Access Control
 
 1. Only the board creator can:
@@ -168,7 +250,8 @@ Semantics:
 2. Only the board maintainers can:
    - Add a card to the board
    - Publish edits to the existing cards (including the status)
-    - Publish column patches (kind `8571`) referencing the canonical board address
+
+   Column add, rename, reorder and delete are owner-only (board event); maintainers cannot change the column set.
 
 3. Any user can:
    - View the board and cards
@@ -212,17 +295,11 @@ To maintain a consistent board state:
 "#a": ["30301:<board-creator-pubkey>:<board-d-identifier>"]
 }
 
-// Subscribe to column-order patches (recommended: filter by canonical board ref and by board id)
-[
-    {
-        "kinds": [8571],
-        "#a": ["30301:<board-creator-pubkey>:<board-d-identifier>"]
-    },
-    {
-        "kinds": [8571],
-        "#d": ["<board-d-identifier>"]
-    }
-]
+// Subscribe to the comments of a card (all card addresses, NIP-22)
+{
+"kinds": [1111],
+"#A": ["30302:<card-version-pubkey>:<card-d-identifier>"]
+}
 ```
 
 ### Private & Collaborative Boards
@@ -242,7 +319,7 @@ Let's assume a board with two members: `<creator-pubkey>` and `<member1-pubkey>`
 -   Context Hash (`t`-tag): `sha256("30301:<creator-pubkey>:my-private-project")` -> `8c8a...`
 
 **2. Create the Inner Board Event (`kind: 30301`):**
-This is a standard board event, but it **must** include `p`-tags for all members.
+This is a standard board event, but it **must** include `p`-tags for all maintainers (the owner is the event pubkey and gets none).
 
 ```javascript
 // Inner Event (The "Gift")
@@ -253,11 +330,11 @@ This is a standard board event, but it **must** include `p`-tags for all members
     "tags": [
         ["d", "my-private-project"],
         ["title", "My Secret Project"],
-        ["p", "<creator-pubkey>"],
+        ["description", "A private board for planning world domination."],
         ["p", "<member1-pubkey>"]
         // ... other board tags like "col"
     ],
-    "content": "A private board for planning world domination."
+    "content": ""
 }
 ```
 
@@ -275,7 +352,7 @@ This is the event that gets published to relays.
         ["p", "<member1-pubkey>"],
         ["t", "8c8a..."] // The context hash for efficient filtering
     ],
-    "content": "    "content": "<encrypted JSON of the inner kind: 1 event>"
+    "content": "<encrypted JSON of the inner kind: 1111 event>"
 }
 ```
 
@@ -283,14 +360,15 @@ This is the event that gets published to relays.
 
 ## 3. Snapshot Event (Kind 30303)
 
-**Status:** Non-Replaceable  
+**Status:** Addressable (30000-39999); uniqueness comes from the `d` tag  
 **Purpose:** Manual snapshots of complete board state for version control & rollback
 
 ```javascript
 {
-    "kind": 30303,           // Non-replaceable
+    "kind": 30303,           // Addressable, unique d tag per snapshot
     "created_at": 1730000000,
     "tags": [
+        ["d", "<board-d-identifier>:<unix-seconds>"],  // without a unique d, relays keep only the newest snapshot per author
         ["a", "30301:<board-creator-pubkey>:<board-d-identifier>"],
         
         // Snapshot Metadata
@@ -323,7 +401,7 @@ This is the event that gets published to relays.
 ```
 
 **Key Points:**
-- ✅ **Non-replaceable:** Every snapshot creates a new event (no overwrites)
+- ✅ **No overwrites:** The unique `d` tag makes every snapshot its own event
 - ✅ **Complete state:** Full board JSON in content (no need to fetch old 30302s)
 - ✅ **User-labeled:** `v` tag contains user description (e.g. "Before Refactor")
 - ✅ **Rollback:** Restore to any snapshot by loading JSON + reconstructing board
@@ -376,18 +454,22 @@ This is the event that gets published to relays.
 
 | Tag | Kind | Purpose | Example |
 |-----|------|---------|---------|
-| `d` | 30301, 30302, 30303 | Event ID | `"project-alpha"` |
+| `d` | 30301, 30302, 30303 | Event ID (snapshot: `<board-id>:<unix-seconds>`) | `"project-alpha"` |
 | `a` | 30303, 20001 | Reference to other event | `"30301:pubkey:board-id"` |
 | `v` | 30303 | Version/Snapshot label | `"Sprint-3 Planning"` |
 | `r` | 30303 | Reason (manual/auto) | `"manual"` |
-| `t` | 30303 | Timestamp | `"1730000000"` |
+| `t` | 30301, 30302, 30303 | Board tag / card label (one per value); snapshot: timestamp | `"physics"` |
 | `title` | 30301 | Board name | `"Project Alpha"` |
 | `description` | 30301 | Board description | `"..."` |
 | `pub` | 30301, 30302 | Publish state | `"private"` or `"published"` |
-| `col` | 30301 | Column definition | `["col", "id", "name", "order"]` |
-| `s` | 30302 | Column reference | `"col-id"` |
-| `p` | 30301, 30302, 30303 | Pubkey (maintainer/author) | `"82341f..."` |
-| `u` | 30302 | URL attachment | `"https://..."` |
+| `col` | 30301 | Column definition | `["col", "id", "name", "order", "color"]` |
+| `s` | 30302 | Column reference (column NAME) | `"In Progress"` |
+| `alt` | 30301, 30302 | Human-readable summary (NIP-31) | `"Kanban card: ..."` |
+| `author` | 30302 | Original author pubkey (ext) | `"82341f..."` |
+| `archived` | 30302 | Delete tombstone (ext, NoorNote) | `"1"` |
+| `binned` | 30302 | Delete tombstone (ext, Kanbanstr, no value) | `["binned"]` |
+| `p` | 30301, 30302, 30303 | Pubkey (board: maintainer, never the owner; card: assignee) | `"82341f..."` |
+| `u` | 30302 | URL attachment (title as 3rd element) | `["u", "https://...", "Title"]` |
 | `expires` | 20001 | Expiration timestamp | `"1730000300"` |
 
 ---
@@ -400,7 +482,7 @@ This is the event that gets published to relays.
 #### Example 2: Adding a Card to the Private Board
 
 **1. Create the Inner Card Event (`kind: 30302`):**
-The card references the board via the `a`-tag and also includes `p`-tags for the group.
+The card references the board via the `a`-tag; its `p` tags are plain assignees.
 
 ```javascript
 // Inner Event (The "Gift")
@@ -411,11 +493,12 @@ The card references the board via the `a`-tag and also includes `p`-tags for the
     "tags": [
         ["d", "new-card-123"],
         ["title", "Design the Lair"],
+        ["description", "The lair needs a volcano."],
         ["a", "30301:<creator-pubkey>:my-private-project"],
-        ["p", "<creator-pubkey>"],
+        ["s", "Backlog"],
         ["p", "<member1-pubkey>"]
     ],
-    "content": "The lair needs a volcano."
+    "content": ""
 }
 ```
 
@@ -441,19 +524,19 @@ The wrapper uses the **same context hash (`t`-tag)** as the board.
 
 #### Example 3: Commenting on a Private Card
 
-**1. Create the Inner Comment Event (`kind: 1`):**
-The comment references the card via the `a`-tag.
+**1. Create the Inner Comment Event (`kind: 1111`, NIP-22):**
+The comment references the card via the `A`/`a` tags.
 
 ```javascript
 // Inner Event (The "Gift")
 {
-    "kind": 1,
+    "kind": 1111,
     "pubkey": "<member1-pubkey>",
     "created_at": ...,
     "tags": [
-        ["a", "30302:<creator-pubkey>:new-card-123"],
-        ["p", "<creator-pubkey>"],
-        ["p", "<member1-pubkey>"]
+        ["A", "30302:<creator-pubkey>:new-card-123"], ["K", "30302"], ["P", "<creator-pubkey>"],
+        ["a", "30302:<creator-pubkey>:new-card-123"], ["e", "<card-event-id>"],
+        ["k", "30302"], ["p", "<creator-pubkey>"]
     ],
     "content": "A shark tank would also be a great addition."
 }
@@ -473,6 +556,6 @@ Again, the wrapper uses the same board context hash.
         ["p", "<member1-pubkey>"],
         ["t", "8c8a..."] // The SAME context hash
     ],
-    "content": "<encrypted JSON of the inner kind: 1 event>"
+    "content": "<encrypted JSON of the inner kind: 1111 event>"
 }
 ```

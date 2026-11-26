@@ -8,6 +8,8 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
+- Nostr-Format NIP-100 v2: Boards und Karten sind jetzt auch in Kanbanstr und NoorNote lesbar und bearbeitbar; Boards mit Beschreibung erscheinen damit erstmals in Kanbanstr. Kommentare werden als Kind 1111 (NIP-22) geschrieben (alte Kind-1-Kommentare werden weiter gelesen). Ein Board wird automatisch umgestellt, sobald sein Owner es oeffnet; zurueckgesetzt werden dabei nur die "aktualisiert"-Zeiten von Karten, die noch im Legacy-Format waren. Maintainer koennen keine Spalten mehr anlegen, umbenennen, umsortieren oder loeschen (nur der Owner). Karten loeschen setzt einen Archiv-Tombstone; Snapshots ueberschreiben sich nicht mehr. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-25---nip-100-v2-interop).
+
 - Kommentar-Loeschungen aus dem Karten-Dialog erreichen jetzt Nostr (Kommentare speichern den Pubkey als Autor, den Namen separat). Kurzlink-Dialog haengt nicht mehr an langsamen Relays (Timeout 10 s); Tests und Dev-Builds publizieren nicht mehr auf oeffentliche Relays, bevor `config.json` geladen ist. Pre-commit-Hook laeuft wieder. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-25---e2e-pruefung).
 
 - Kurzlinks enthalten jetzt den Autor: `/b/<nip05 oder npub>/<slug>` statt `/b/<slug>`, damit niemand fremde Slugs kapern kann; Editoren koennen eigene Kurzlinks erstellen, alte Links funktionieren weiter. Geloeschte eigene Kommentare verschwinden jetzt auch bei anderen Nutzern. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-24---audit-follow-ups).

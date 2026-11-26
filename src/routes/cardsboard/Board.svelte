@@ -76,7 +76,11 @@
 		pendingScrollToNewColumn = true;
 
 		try {
-			boardStore.createColumn('Neue Spalte');
+			// Column names must be unique: "Neue Spalte", "Neue Spalte 2", …
+			const taken = new Set(columns.map((c) => c.name.trim().toLowerCase()));
+			let name = 'Neue Spalte';
+			for (let i = 2; taken.has(name.toLowerCase()); i++) name = `Neue Spalte ${i}`;
+			boardStore.createColumn(name);
 		} catch (error) {
 			pendingScrollToNewColumn = false;
 			console.error('❌ Fehler beim Erstellen der Spalte:', error);
@@ -196,6 +200,11 @@
 	onFinalUpdate: BoardUpdateHandler;
 	readOnly?: boolean;
    } = $props();
+
+	// Columns live in the owner's board event (30301): only the owner adds, renames, reorders or deletes them
+	let columnsReadOnly = $derived(
+		readOnly || !(boardStore.getCurrentUserRole() === BoardRole.OWNER || boardStore.data?.id === 'demo-board')
+	);
 
 	previousColumnCount = columns_inner.length;
 
@@ -529,7 +538,7 @@
 	class="board" 
 	aria-label="Kanban Board mit Spalten"
 	bind:this={boardElement}
-	use:dragHandleZone={{items:columns, flipDurationMs, type:'column', dragDisabled: readOnly, dropTargetStyle: {outline: '1px solid var(--accent)', 'outline-offset': '-2px'}, delayTouchStart: 300}} 
+	use:dragHandleZone={{items:columns, flipDurationMs, type:'column', dragDisabled: columnsReadOnly, dropTargetStyle: {outline: '1px solid var(--accent)', 'outline-offset': '-2px'}, delayTouchStart: 300}} 
 	onconsider={handleDndConsiderColumns} 
 	onfinalize={handleDndFinalizeColumns}
 >
@@ -550,11 +559,12 @@
  						onSidebarAction={handleSidebarAction}
 					maxCardsBeforeScroll={settings?.maxCardsBeforeScroll ?? 20}
 					readOnly={readOnly}
+					{columnsReadOnly}
  					/>
  			</div>
      {/each}
 	<!-- Add Column Button - scrolls with board content -->
-	{#if !readOnly}
+	{#if !columnsReadOnly}
 	<div class="add-column-button" bind:this={scrollableButtonElement}>
 		<button
 			title="Neue Spalte hinzufügen"
@@ -567,7 +577,7 @@
 	{/if}
 	
 	<!-- Sticky Add Column Button - only visible when scrollable button is out of view -->
-	{#if !readOnly && showStickyButton}
+	{#if !columnsReadOnly && showStickyButton}
 		<div class="sticky-add-column">
 			<button
 				title="Neue Spalte hinzufügen"

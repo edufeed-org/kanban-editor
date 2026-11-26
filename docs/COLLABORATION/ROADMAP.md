@@ -84,7 +84,7 @@
 - Implementation: `src/lib/stores/boardstore/nostr.ts` (1641 Zeilen!)
   - `boardToNostrEvent()` - Board zu Kind 30301
   - `cardToNostrEvent()` - Card zu Kind 30302
-  - `createCommentEvent()` - Kommentare zu Kind 1
+  - `createCommentEvent()` - Kommentare zu Kind 1111 (NIP-22; Kind 1 nur noch lesend, seit NIP-100 v2)
   - `createDeletionEvent()` - Kind 5 Events
 - Features: Last-Write-Wins, Echo-Loop Prevention, Event Deduplication
 - Tests: 4 spec-Dateien mit 328+ Tests
@@ -847,7 +847,7 @@ JANUAR 2026
 
 ### Meilenstein 1.3: Kommentar-System Grundlagen (Priorität: Hoch)
 
-**Ziel:** Kommentare werden als Nostr Kind 1 Events gespeichert  
+**Ziel:** Kommentare werden als Nostr Kind 1111 Events (NIP-22) gespeichert (urspruenglich Kind 1, seit NIP-100 v2 nur noch lesend)  
 **Status:** ✅ PHASE A+B DONE | ✅ Phase D DONE | ⏳ Phase C+E PLANNED
 
 #### Phase A+B: Implementiert ✅
@@ -892,8 +892,8 @@ JANUAR 2026
   - **Geschätzter Aufwand:** 2-3 Stunden | **Dokumentation:** [`STORES/AUTHSTORE.md`](../ARCHITECTURE/STORES/AUTHSTORE.md), [`AUTH-UI-COMPONENTS.md`](../ARCHITECTURE/AUTH-UI-COMPONENTS.md)
 
 - [x] **Phase D: Nostr Events Publishing** (Priorität: Hoch)
-  - [x] `nostrEvents.ts`: `createCommentEvent()` für Kind 1 Events
-  - [x] Event-Tags: `a` (CardRef), `e` (Reply auf Card Event-ID), `p` (Mention Card-Autor)
+  - [x] `nostrEvents.ts`: `createCommentEvent()` für Kind 1111 Events (NIP-22)
+  - [x] Event-Tags (NIP-22): `A`/`a` (CardRef), `K`/`k`, `P`/`p` (Card-Autor), `e` (Card Event-ID)
   - [x] Publishing via SyncManager (publishOrQueue)
   - [x] Comment-Deletion via NIP-09 Kind 5 Events (für synced comments)
   - [x] Live-Updates: Subscriptions über `#a` (Board-weit möglich)
@@ -916,8 +916,8 @@ JANUAR 2026
 - ✅ Kommentare werden mit Author & Timestamp gespeichert
 
 **Acceptance Criteria (Phase D - ERFÜLLT):**
-- ✅ Kommentare werden als Kind 1 Events publiziert
-- ✅ Kommentare haben korrekte Tags (`a`, `p`, `e`)
+- ✅ Kommentare werden als Kind 1111 Events (NIP-22) publiziert; Kind 1 wird weiter gelesen
+- ✅ Kommentare haben korrekte Tags (`A`, `K`, `P`, `a`, `e`, `k`, `p`)
 - ✅ Kommentar-Löschung erzeugt Kind 5 Event
 - ✅ Neue Kommentare erscheinen in Echtzeit über Relays
 

@@ -26,3 +26,8 @@ export function unknownTimestampToMs(value: unknown): number {
 	}
 	return 0;
 }
+
+/** Card deletion times come from tags the signer controls: cap them so a forged future ts cannot block a card for good. */
+export function capDeletionMs(ms: number): number {
+	return Math.min(ms, Date.now() + 5 * 60_000);
+}

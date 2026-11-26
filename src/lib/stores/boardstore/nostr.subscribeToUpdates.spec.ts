@@ -6,7 +6,6 @@ import { pool, setDefaultRelays } from '$lib/nostr/pool';
 import { Board, Card } from '$lib/classes/BoardModel';
 import { cardToNostrEvent } from '$lib/utils/nostrEvents';
 import { NostrIntegration } from './nostr';
-import { handleColumnOrderPatchEvent } from './nostr/handlers/columnOrderPatch.js';
 import { liveEvents } from './nostr/subscriptions.js';
 import { BoardStorage } from './storage.js';
 
@@ -17,41 +16,22 @@ vi.mock('./nostr/auth.js', () => ({
 	getCurrentPubkeyOrNull: () => me,
 	hasCurrentPubkey: () => true
 }));
-vi.mock('./nostr/handlers/columnOrderPatch.js', () => ({
-	handleColumnOrderPatchEvent: vi.fn(async () => true)
-}));
 vi.mock('$lib/stores/syncManager.svelte.js', () => ({
 	getSyncManager: () => ({ isMyEvent: () => false, clearMyEvent: () => {} })
 }));
 
 let subjects: Subject<any>[];
-let relaySubjects: Subject<any>[];
-let relaySubscriptionOpts: any[];
 
 beforeEach(() => {
 	vi.restoreAllMocks();
 	setDefaultRelays(['wss://r']);
-	vi.mocked(handleColumnOrderPatchEvent).mockClear();
 	subjects = [];
-	relaySubjects = [];
-	relaySubscriptionOpts = [];
 	const next = () => {
 		const s = new Subject<any>();
 		subjects.push(s);
 		return s;
 	};
 	vi.spyOn(pool, 'subscription').mockImplementation(() => next() as any);
-	vi.spyOn(pool, 'relay').mockImplementation(
-		() =>
-			({
-				subscription: (_f: any, opts: any) => {
-					relaySubscriptionOpts.push(opts);
-					const s = next();
-					relaySubjects.push(s);
-					return s;
-				}
-			}) as any
-	);
 });
 
 const makeBoard = (id: string) =>
@@ -84,7 +64,7 @@ describe('NostrIntegration.subscribeToUpdates()', () => {
 
 		const card = new Card({ id: 'card-1', heading: 'Live card' });
 		const event = finalizeEvent(
-			cardToNostrEvent(card, 'col-a', 'A', 0, `30301:${me}:board-c`),
+			cardToNostrEvent(card, 'A', 0, `30301:${me}:board-c`),
 			sk
 		);
 		// the card filter is the one with '#a' and kind 30302
@@ -102,7 +82,7 @@ describe('NostrIntegration.subscribeToUpdates()', () => {
 		n.subscribeToUpdates(makeBoard('board-d'), boardStore);
 
 		const card = new Card({ id: 'card-2', heading: 'Forged' });
-		const event = finalizeEvent(cardToNostrEvent(card, 'col-a', 'A', 0, `30301:${me}:board-d`), sk);
+		const event = finalizeEvent(cardToNostrEvent(card, 'A', 0, `30301:${me}:board-d`), sk);
 		const idx = vi
 			.mocked(pool.subscription)
 			.mock.calls.findIndex(([, f]: any) => f?.kinds?.[0] === 30302);
@@ -112,36 +92,11 @@ describe('NostrIntegration.subscribeToUpdates()', () => {
 		expect(boardStore.upsertCardFromNostr).not.toHaveBeenCalled();
 	});
 
-	it('column-order patches: buffers the newest until EOSE, then applies live', async () => {
-		const n = integration();
-		n.subscribeToUpdates(makeBoard('board-f'), {});
-		// inside the filter's 7-day `since` window
-		const now = Math.floor(Date.now() / 1000);
-		const patch = (offset: number) =>
-			finalizeEvent({ kind: 8571, created_at: now - 1000 + offset, tags: [['d', 'board-f']], content: '' }, sk);
-		const [relay] = relaySubjects;
-		const older = patch(100);
-		const newer = patch(200);
-		relay.next(newer);
-		relay.next(older);
-		await new Promise((r) => setTimeout(r, 10));
-		expect(handleColumnOrderPatchEvent).not.toHaveBeenCalled();
-
-		relay.next('EOSE');
-		await vi.waitFor(() => expect(handleColumnOrderPatchEvent).toHaveBeenCalledTimes(1));
-		expect(vi.mocked(handleColumnOrderPatchEvent).mock.calls[0][1]).toBe(newer);
-
-		const live = patch(300);
-		relay.next(live);
-		await vi.waitFor(() => expect(handleColumnOrderPatchEvent).toHaveBeenCalledTimes(2));
-		expect(vi.mocked(handleColumnOrderPatchEvent).mock.calls[1][1]).toBe(live);
-	});
-
 	it('long-lived subscriptions reconnect forever and resubscribe after CLOSED', () => {
 		const n = integration();
 		n.subscribeToUpdates(makeBoard('board-g'), {});
-		const opts = [...vi.mocked(pool.subscription).mock.calls.map((c) => c[2] as any), ...relaySubscriptionOpts];
-		expect(relaySubscriptionOpts.length).toBeGreaterThan(0);
+		const opts = vi.mocked(pool.subscription).mock.calls.map((c) => c[2] as any);
+		expect(opts.length).toBeGreaterThan(0);
 		for (const o of opts) {
 			expect(o.reconnect).toBe(Infinity);
 			expect(o.resubscribe).toBeTruthy();
@@ -153,20 +108,10 @@ describe('NostrIntegration.subscribeToUpdates()', () => {
 		const onEvent = vi.fn();
 		liveEvents({ kinds: [30302], '#a': ['30301:x:wanted'] }, onEvent);
 		const card = new Card({ id: 'card-3', heading: 'Injected' });
-		const injected = finalizeEvent(cardToNostrEvent(card, 'col-a', 'A', 0, `30301:${me}:other`), sk);
+		const injected = finalizeEvent(cardToNostrEvent(card, 'A', 0, `30301:${me}:other`), sk);
 		subjects[0].next(injected);
 		await new Promise((r) => setTimeout(r, 20));
 		expect(onEvent).not.toHaveBeenCalled();
-	});
-
-	it('column-order patches ignore events that do not match the filter', async () => {
-		const n = integration();
-		n.subscribeToUpdates(makeBoard('board-h'), {});
-		const [relay] = relaySubjects;
-		relay.next('EOSE');
-		relay.next(finalizeEvent({ kind: 8571, created_at: Math.floor(Date.now() / 1000), tags: [['d', 'board-x']], content: '' }, sk));
-		await new Promise((r) => setTimeout(r, 20));
-		expect(handleColumnOrderPatchEvent).not.toHaveBeenCalled();
 	});
 
 	it('dispose() stops every live subscription', () => {
@@ -189,23 +134,6 @@ describe('NostrIntegration.subscribeToUpdates()', () => {
 		n.subscribeToUpdates(board, {});
 		expect(first.every((s) => !s.observed)).toBe(true);
 		expect(subjects.length).toBeGreaterThan(first.length);
-	});
-
-	it("column-order catch-up never buffers a stranger's patch and uses the store's live board", async () => {
-		const n = integration();
-		const board = makeBoard('board-j');
-		const live = makeBoard('board-j');
-		n.subscribeToUpdates(board, { data: live });
-		const now = Math.floor(Date.now() / 1000);
-		const owner = finalizeEvent({ kind: 8571, created_at: now - 100, tags: [['d', 'board-j']], content: '' }, sk);
-		const spoof = finalizeEvent({ kind: 8571, created_at: now, tags: [['d', 'board-j']], content: '' }, generateSecretKey());
-		const [relay] = relaySubjects;
-		relay.next(owner);
-		relay.next(spoof);
-		relay.next('EOSE');
-		await vi.waitFor(() => expect(handleColumnOrderPatchEvent).toHaveBeenCalledTimes(1));
-		expect(vi.mocked(handleColumnOrderPatchEvent).mock.calls[0][1]).toBe(owner);
-		expect(vi.mocked(handleColumnOrderPatchEvent).mock.calls[0][2]).toBe(live);
 	});
 
 	describe('shared-board discovery (30301 #p)', () => {
@@ -259,15 +187,15 @@ describe('NostrIntegration.loadCardsForBoard()', () => {
 		const n = integration();
 		const board = makeBoard('board-load');
 		const ref = `30301:${me}:board-load`;
-		const mine = finalizeEvent(cardToNostrEvent(new Card({ id: 'card-mine', heading: 'm' }), 'col-a', 'A', 0, ref), sk);
+		const mine = finalizeEvent(cardToNostrEvent(new Card({ id: 'card-mine', heading: 'm' }), 'A', 0, ref), sk);
 		const foreign = finalizeEvent(
-			cardToNostrEvent(new Card({ id: 'card-foreign', heading: 'f' }), 'col-a', 'A', 1, ref),
+			cardToNostrEvent(new Card({ id: 'card-foreign', heading: 'f' }), 'A', 1, ref),
 			generateSecretKey()
 		);
 		vi.spyOn(pool, 'request').mockReturnValue(from([mine, foreign]) as any);
 
 		const loaded: any[] = [];
-		await n.loadCardsForBoard(board, (c) => loaded.push(c));
+		await n.loadCardsForBoard(board, (c) => (loaded.push(c), true));
 
 		expect(loaded.map((c) => c.id)).toEqual(['card-mine']);
 	});

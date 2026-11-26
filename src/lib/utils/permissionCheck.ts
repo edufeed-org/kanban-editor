@@ -110,14 +110,15 @@ export const PermissionChecks = {
     canMoveCard: (userRole: BoardRole | null, boardId?: string) => 
         requirePermission('canEdit', userRole, 'Karten verschieben', boardId),
     
+    // 🔒 Columns live in the owner's board event (30301), so column edits are owner-only ('canDelete' = owner)
     canCreateColumn: (userRole: BoardRole | null, boardId?: string) => 
-        requirePermission('canEdit', userRole, 'eine neue Spalte erstellen', boardId),
+        requirePermission('canDelete', userRole, 'eine neue Spalte erstellen', boardId),
     
     canEditColumn: (userRole: BoardRole | null, boardId?: string) => 
-        requirePermission('canEdit', userRole, 'Spalten bearbeiten', boardId),
+        requirePermission('canDelete', userRole, 'Spalten bearbeiten', boardId),
     
     canDeleteColumn: (userRole: BoardRole | null, boardId?: string) => 
-        requirePermission('canEdit', userRole, 'Spalten löschen', boardId),
+        requirePermission('canDelete', userRole, 'Spalten löschen', boardId),
     
     canAddComment: (userRole: BoardRole | null, boardId?: string) => 
         requirePermission('canEdit', userRole, 'Kommentare hinzufügen', boardId),

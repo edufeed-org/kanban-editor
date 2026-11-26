@@ -1,17 +1,17 @@
 # 📊 Test Suite Status Report
 
-**Letzte Aktualisierung:** 06.03.2026 (Markdown/TipTap Regressionstest fuer Zeilenumbrueche ergaenzt)
+**Letzte Aktualisierung:** 25.11.2026 (NIP-100 v2 Interop: voller Vitest-Lauf 56 Dateien, 640 bestanden, 1 uebersprungen)
 **Status:** Vollstaendig funktional (letzter Stand: gezielter Playwright-Lauf + svelte-check gruen)
 
 ## 🎯 Test-Übersicht
 
 | Kategorie | Status | Tests | Tool |
 |-----------|--------|--------|------|
-| **Vitest (Unit+Integration)** | ✅ Aktiv | 511 (508 passed, 3 skipped; letzter Stand nach Markdown-Regressionstest) | Vitest |
+| **Vitest (Unit+Integration)** | ✅ Aktiv | 641 (640 passed, 1 skipped; Stand nach NIP-100 v2 Interop) | Vitest |
 | **E2E Tests** | Verifiziert (gezielter Lauf) | 1 (board-sharing Owner/Editor) | Playwright |
 | **Coverage** | ✅ 95% | - | Phase 1.5 Complete |
 
-**Letzter Vitest-Lauf:** `pnpm run test:unit -- --run src/lib/components/ui/markdown/conversion.spec.ts` → `Tests 3 passed (3)`
+**Letzter Vitest-Lauf:** `pnpm vitest run` → `Test Files 56 passed (56)`, `Tests 640 passed | 1 skipped (641)`
 
 > Voller Projektlauf ist historisch weiter in diesem Dokument referenziert; fuer den aktuellen Fix wurde zusaetzlich ein gezielter Regressionstest fuer Markdown/TipTap-Zeilenumbrueche aufgenommen.
 
@@ -396,7 +396,7 @@ describe('getContextData() Serialization', () => {
 describe('Nostr Event Serialization', () => {
   it('boardToNostrEvent() creates valid Kind 30301')
   it('cardToNostrEvent() creates valid Kind 30302')
-  it('createCommentEvent() creates valid Kind 1')
+  it('createCommentEvent() creates valid Kind 1111 (NIP-22)')
   it('All events include required tags')
 });
 

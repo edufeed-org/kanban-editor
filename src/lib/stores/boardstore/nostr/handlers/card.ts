@@ -1,6 +1,6 @@
 import type { Board } from '../../../../classes/BoardModel.js';
 import { BoardStorage } from '../../storage.js';
-import { unixSecondsToMs, unknownTimestampToMs } from '../time.js';
+import { capDeletionMs, unixSecondsToMs, unknownTimestampToMs } from '../time.js';
 
 export type CardEventHandlerContext = {
 	processedEvents: Set<string>;
@@ -48,11 +48,13 @@ export async function handleCardEvent(
 		// Deserialisiere Card-Event
 		const { nostrEventToCard } = await import('../../../../utils/nostrEvents.js');
 		const cardProps = nostrEventToCard(cardEvent);
+		// Tracker cards (any `k` tag) are skipped until the tracker spec ships
+		if (cardProps.isTracker) return;
 
 		// Prefer ms timestamp from custom tag (ts) for deterministic LWW.
 		// Fallback to created_at (seconds) when not present.
 		const eventTimeMs = (() => {
-			const ms = (cardProps as any).updatedAtMs;
+			const ms = cardProps.updatedAtMs;
 			if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) return ms;
 			return unixSecondsToMs(cardEvent.created_at);
 		})();
@@ -77,7 +79,9 @@ export async function handleCardEvent(
 
 		// ⚡ v2.0: Timestamp-Based Conflict Resolution
 		// Prüfe ob Card später gelöscht wurde
-		const deleteTime = ctx.cardDeletionTimestamps.get(cardProps.id!);
+		// Keyed per board (`${boardId}:${cardId}`): a tombstone on one board must not suppress another board's card
+		const deletionKey = `${targetBoardId}:${cardProps.id}`;
+		const deleteTime = ctx.cardDeletionTimestamps.get(deletionKey);
 		if (deleteTime) {
 			if (eventTimeMs < deleteTime) {
 				console.log(
@@ -116,12 +120,6 @@ export async function handleCardEvent(
 			);
 		}
 
-		// columnId ist KRITISCH - ohne geht nichts!
-		if (!cardProps.columnId) {
-			console.error(`❌ Card ${cardProps.id} hat keine columnId!`);
-			return;
-		}
-
 		// 🔒 Authorization Guard: Nur Owner + Maintainers dürfen Card-Events anwenden
 		const eventPubkey = typeof cardEvent.pubkey === 'string' ? cardEvent.pubkey : '';
 
@@ -143,9 +141,22 @@ export async function handleCardEvent(
 				}
 			}
 
+			// Archive tombstone: a newer archived version deletes the card; it never creates one
+			if (cardProps.archived) {
+				// Remember it even without a local card: replays arrive in any order, an older version must not recreate it
+				ctx.cardDeletionTimestamps.set(deletionKey, Math.max(capDeletionMs(eventTimeMs), deleteTime ?? 0));
+				if (result) boardStore.deleteCardFromNostr(cardProps.id!);
+				return;
+			}
+
+			// On a miss the raw `s` becomes the key: the store queues the card until that column arrives
+			cardProps.columnId = (currentBoard.findColumnByStatus(cardProps.columnName)
+				?? currentBoard.findColumnByStatus(cardProps.legacyColumnName))?.id ?? cardProps.columnName;
 			console.log(`✅ Card ${cardProps.id} ist für aktuelles Board - normale Verarbeitung`);
 			boardStore.upsertCardFromNostr(cardProps);
 		} else {
+			// shortcut: background boards ignore tombstones (card stays until that board reloads), add a background delete if this shows up
+			if (cardProps.archived) return;
 			// 🔒 Guard für Background-Board
 			const backgroundBoard = BoardStorage.loadBoard(targetBoardId);
 			if (backgroundBoard) {

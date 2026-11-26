@@ -10,7 +10,6 @@ import { BoardStorage } from '../storage.js';
 
 import {
 	boardToNostrEvent,
-	cardToNostrEvent,
 	createCommentEvent,
 	createDeletionEvent
 } from '$lib/utils/nostrEvents.js';
@@ -18,9 +17,8 @@ import { getTargetRelays } from '$lib/utils/relaySelection.js';
 import { query } from '$lib/nostr/pool';
 import { buildCardRef } from './comments.js';
 
-export async function publishBoard(board: Board): Promise<string | null> {
+export async function publishBoard(board: Board, event: EventTemplate = boardToNostrEvent(board)): Promise<string | null> {
 	try {
-		const event = boardToNostrEvent(board);
 		const publishState = board.publishState || 'private';
 		const normalizedState = publishState as 'published' | 'private';
 
@@ -82,73 +80,6 @@ export async function publishBoard(board: Board): Promise<string | null> {
 }
 
 /**
- * Publiziert Card zu Nostr
- *
- * ⚠️ WICHTIG: Sendet Column-ID UND Name (laut Kanban-NIP)
- * - s-Tag: Column-ID (PRIMARY)
- * - col_label-Tag: Column-Name (SECONDARY)
- * - rank: Position in der Spalte
- */
-export async function publishCard(board: Board, cardId: string): Promise<void> {
-	try {
-		const result = board.findCardAndColumn(cardId);
-		if (!result) {
-			console.warn(`⚠️ Card ${cardId} not found for publishing`);
-			return;
-		}
-
-		const { card, column } = result;
-
-		// ⚠️ FIX: rank ist die Position der Karte IN der Spalte (nicht columnIndex!)
-		const rank = column.cards.indexOf(card);
-
-		// ⚠️ FIX: boardRef muss Kind 30301 sein (nicht 30302!)
-		const boardRef = `30301:${board.author || 'unknown'}:${board.id}`;
-
-		// ⚠️ GEÄNDERT: Jetzt columnId UND columnName übergeben
-		const event = cardToNostrEvent(
-			card,
-			column.id, // ⚠️ Column-ID (nicht Name!)
-			column.name, // ⚠️ Column-Name (für Display)
-			rank, // ⚠️ Position in Spalte
-			boardRef
-		);
-
-		const publishState = card.publishState || 'private';
-		const normalizedState = publishState as
-			| 'published'
-			| 'private';
-
-		const targetRelays = getTargetRelays({
-			publishState: normalizedState,
-			privatePublishingMode: settingsStore.settings.privatePublishingMode,
-			relaysPublic: settingsStore.settings.relaysPublic,
-			relaysPrivate: settingsStore.settings.relaysPrivate
-		});
-
-		const syncManager = getSyncManager();
-		const publishedEvent = await syncManager.publishOrQueue(
-			event,
-			'card',
-			'normal',
-			normalizedState,
-			targetRelays
-		);
-
-		// ⚡ NEU: Event-ID erfassen nach erfolgreichem Publish!
-		if (publishedEvent?.id) {
-			card.eventId = publishedEvent.id;
-
-			// ⚡ KRITISCH: Speichere eventId SOFORT zu localStorage!
-			const { BoardStorage } = await import('../storage.js');
-			await BoardStorage.saveBoard(board);
-		}
-	} catch (error) {
-		console.error(`❌ Error publishing card ${cardId}:`, error);
-	}
-}
-
-/**
  * Publiziert Comment zu Nostr
  */
 export async function publishComment(
@@ -170,10 +101,15 @@ export async function publishComment(
 			return;
 		}
 
+		const cardRef = buildCardRef(board, cardId, card.author);
+		if (!cardRef) {
+			console.warn(`⚠️ No hex pubkey for card ${cardId}; comment stays local`);
+			return;
+		}
+
 		// Set status to 'syncing' before publishing
 		comment.syncStatus = 'syncing';
 
-		const cardRef = buildCardRef(board, cardId, card.author);
 		// IMPORTANT: `e`-tag should reference the actual Nostr event id of the card (not the d-tag)
 		const event = createCommentEvent(comment.text, cardRef, card.eventId || '');
 		const publishState = card.publishState || 'private';
@@ -288,16 +224,9 @@ export async function deleteBoard(board: Board): Promise<void> {
 
 		const allCards = board.getAllCards();
 		for (const card of allCards) {
-			// NIP-09: Nur der ursprüngliche Autor kann sein Replaceable-Event löschen.
-			// Cards anderer Autoren zu löschen erzeugt nur Auth-Mismatch-Warnungen und wird am Relay abgelehnt.
-			if (card.author && currentPubkey && card.author !== currentPubkey) {
-				console.log(
-					`  ⏭️ Skip remote delete for card "${card.heading}" (author mismatch: ${card.author.slice(0, 16)}...)`
-				);
-				continue;
-			}
-
-			await deleteCard(card);
+			// NIP-09 only removes the signer's own version: address the deleter's copy (`card.author` is the
+			// original author, while the owner holds a version of every card after migration/edits)
+			await deleteCard(card, currentPubkey ?? card.author);
 			console.log(`  ✓ Deleted card: ${card.heading}`);
 		}
 
@@ -356,12 +285,12 @@ export async function deleteBoard(board: Board): Promise<void> {
  * Löscht eine Card auf Nostr durch Senden eines NIP-09 Deletion Events
  * @param card - Card die gelöscht werden soll
  */
-export async function deleteCard(card: Card): Promise<void> {
+export async function deleteCard(card: Card, versionPubkey = card.author): Promise<void> {
 	try {
 		const currentPubkey = authStore.getPubkey();
-		if (card.author && currentPubkey && card.author !== currentPubkey) {
+		if (versionPubkey && currentPubkey && versionPubkey !== currentPubkey) {
 			console.warn(
-				`[NostrIntegration] ⏭️ Skip remote card deletion: author mismatch (card.author=${card.author.slice(0, 16)}..., me=${currentPubkey.slice(0, 16)}...)`
+				`[NostrIntegration] ⏭️ Skip remote card deletion: author mismatch (version=${versionPubkey.slice(0, 16)}..., me=${currentPubkey.slice(0, 16)}...)`
 			);
 			return;
 		}
@@ -382,7 +311,7 @@ export async function deleteCard(card: Card): Promise<void> {
 
 		// 1. Bestimme die Event-ID des Card-Events
 		// Format für addressable events: "30302:<author-pubkey>:<d-tag>"
-		const cardEventIdentifier = `30302:${card.author || 'unknown'}:${card.id}`;
+		const cardEventIdentifier = `30302:${versionPubkey || 'unknown'}:${card.id}`;
 
 		console.log(`[NostrIntegration] 🗑️ Deleting card on Nostr: ${card.heading} (${cardEventIdentifier})`);
 
@@ -390,7 +319,7 @@ export async function deleteCard(card: Card): Promise<void> {
 		let actualEventId: string | undefined = undefined;
 		try {
 			const [existingEvent] = (
-				await query({ kinds: [30302], authors: [card.author || ''], '#d': [card.id] })
+				await query({ kinds: [30302], authors: [versionPubkey || ''], '#d': [card.id] })
 			).sort((a, b) => b.created_at - a.created_at);
 
 			if (existingEvent?.id) {
@@ -459,11 +388,13 @@ export async function publishSnapshot(
 
 		// Build tags according to BOARD-VERSIONING.md spec
 		const boardData = board.getContextData(true); // full = true for all details
-		// Kind 30303 is non-replaceable - each snapshot is a unique record
+		// Kind 30303 is addressable - the unique d tag below keeps each snapshot a separate record
 		const snapshotEvent: EventTemplate = {
 			kind: 30303,
 			created_at: timestamp,
 			tags: [
+				// shortcut: two snapshots of one board in the same second share a d and replace each other, add a counter if auto-snapshots ever fire that fast
+				['d', `${board.id}:${timestamp}`], // 30303 is addressable: unique d keeps every snapshot
 				['a', `30301:${boardAuthor}:${board.id}`], // Reference to board
 				['v', label], // User label/description
 				['r', reason], // Snapshot reason

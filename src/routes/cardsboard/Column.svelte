@@ -76,7 +76,8 @@
 		onCardAction,
 		onSidebarAction,
 		maxCardsBeforeScroll = 20,
-		readOnly = false
+		readOnly = false,
+		columnsReadOnly = readOnly
  	}: {
 		name: string;
 		items: CardItem[];
@@ -87,6 +88,8 @@
 		onSidebarAction?: (cardId: string, action: string) => void;
 		maxCardsBeforeScroll?: number;
 		readOnly?: boolean;
+		/** column rename/color/move/delete (owner-only); card controls follow readOnly */
+		columnsReadOnly?: boolean;
 	} = $props();
 
 	// Local state for column editing
@@ -336,9 +339,13 @@
 				boardStore.updateColumn(columnId, { name: editName });
 			} catch (error) {
 				console.error('❌ Fehler beim Umbenennen:', error);
-				showEditorPermissionToast(
-					'Du brauchst Editorrechte, um Spalten umzubenennen.'
-				);
+				if (error instanceof Error && error.message === 'Column name already exists') {
+					toast.error('Eine Spalte mit diesem Namen gibt es schon.');
+				} else {
+					showEditorPermissionToast(
+						'Du brauchst Editorrechte, um Spalten umzubenennen.'
+					);
+				}
 				// Setze den Namen zurück
 				editName = name;
 			}
@@ -348,7 +355,7 @@
 	
 	// Funktionen für Inline-Editing des Column-Titels
 	function startEditingColumnTitle(e: MouseEvent) {
-		if (readOnly) return;
+		if (columnsReadOnly) return;
 		e.stopPropagation();
 		editName = name;
 		isEditingTitle = true;
@@ -541,6 +548,7 @@
 		<div class="flex items-center justify-between w-full">
 			<!-- Drag Handle + Title -->
 			<div class="flex items-center gap-2 flex-1">
+				{#if !columnsReadOnly}
 				<button
 					type="button"
 					use:dragHandle
@@ -552,7 +560,8 @@
 				>
 					<GripVerticalIcon class="h-4 w-4" />
 				</button>
-				{#if isEditingTitle && !readOnly}
+				{/if}
+				{#if isEditingTitle && !columnsReadOnly}
 					<input
 						bind:this={titleInputRef}
 						bind:value={editName}
@@ -566,8 +575,8 @@
 						onclick={startEditingColumnTitle}
 						onpointerdown={(e) => e.stopPropagation()}
 						class="column-title hover:bg-muted/50 px-1 rounded cursor-text transition-colors text-left"
-						title={readOnly ? name : "Klicken zum Bearbeiten"}
-						disabled={readOnly}
+						title={columnsReadOnly ? name : "Klicken zum Bearbeiten"}
+						disabled={columnsReadOnly}
 					>
 						{name}
 					</button>
@@ -607,6 +616,7 @@
 					</Popover.Trigger>
 					<Popover.Content align="end" class="w-64">
 						<div class="space-y-4">
+							{#if !columnsReadOnly}
 							<div class="space-y-2">
 								<h4 class="font-medium text-sm">Spalte umbenennen</h4>
 								<Input 
@@ -651,10 +661,12 @@
 							</div>
 							
 						<Separator />
+							{/if}
 						
 						<!-- Link hinzufügen -->
 							<LinkAddPopover columnId={columnId || ''} />
 							
+						{#if !columnsReadOnly}
 						<Separator />
 						
 						<!-- Spalte verschieben (Collapsible) -->
@@ -733,6 +745,7 @@
 								<TrashIcon class="h-4 w-4"  />
 								Spalte löschen
 							</Button>
+						{/if}
 						</div>
 					</Popover.Content>
 				</Popover.Root>
