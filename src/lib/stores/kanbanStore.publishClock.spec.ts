@@ -6,6 +6,8 @@ import { authStore } from './authStore.svelte.js';
 import { isCardTombstoned } from './boardstore/deletedCards.js';
 import { cancelPending } from './boardstore/nostr/publishClock.js';
 import { Board } from '../classes/BoardModel.js';
+import { handleBoardEvent } from './boardstore/nostr/handlers/board.js';
+import { boardToNostrEvent } from '../utils/nostrEvents.js';
 import { BoardStorage } from './boardstore/storage.js';
 import { settingsStore } from './settingsStore.svelte.js';
 
@@ -18,6 +20,7 @@ vi.mock('$lib/nostr/pool', async (orig) => {
 vi.mock('./syncManager.svelte', async (orig) => ({
 	...(await orig<any>()),
 	getSyncManager: () => ({
+		isMyEvent: () => false,
 		publishOrQueue: async (e: any, ...args: any[]) => {
 			const signed = { ...e, tags: e.tags.map((t: string[]) => [...t]), id: `ev-${sm.published.length}` };
 			sm.published.push(signed);
@@ -462,6 +465,24 @@ describe('BoardStore: one publish per address per second', () => {
 			expect(dedupe).not.toHaveBeenCalled();
 			expect(batch).not.toHaveBeenCalled();
 			expect(localStorage.getItem(KEY)).toBeNull();
+		});
+
+		// Reported sequence: after a reload the relay replays the older version of a board whose recovery is in flight
+		it('the older relay version of the recovered board does not replace its 6 columns', async () => {
+			(globalThis as any).window = globalThis; // BoardStorage persists only in a browser
+			onTestFinished(() => { delete (globalThis as any).window; });
+			while (board.columns.length < 6) board.addColumn({ name: `Col ${board.columns.length}` });
+			BoardStorage.saveBoard(board);
+			const older = new Board({ id: board.id, name: board.name, author: HEX, columns: board.columns.slice(0, 5).map((c: any) => ({ id: c.id, name: c.name })) });
+			const relayEvent = { ...boardToNostrEvent(older), id: 'relay-old', pubkey: HEX, created_at: nowSec() - 60 };
+			store_({ [`30301:${HEX}:${board.id}`]: { template: tpl(30301, [['d', board.id]]), after: 0 } });
+
+			await store.recoverPendingPublishes(); // hands the board to the publish path: its stamp is set
+			expect(sm.published.filter((e) => e.kind === 30301)).toHaveLength(1);
+			await handleBoardEvent({ processedEvents: new Set(), boardDeletionTimestamps: new Map() }, relayEvent, board, store);
+
+			expect((store as any).board.columns).toHaveLength(6);
+			expect(BoardStorage.loadBoard(board.id)?.columns).toHaveLength(6);
 		});
 
 		// M-1: records are gated on `me`'s role; a different account must not sign them
