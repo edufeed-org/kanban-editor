@@ -138,10 +138,20 @@ proposal to the NIP.
 5. **Comments are not specified.** NoorNote and this app use NIP-22 (kind 1111); a card has one
    address per editor, so a reader must query all of them.
 6. **Tracker cards reuse the `a` tag** for the tracked event, next to the `a` tag for the board. A
-   reader has to pick the board by its `30301:` prefix.
+   reader has to pick the board by its `30301:` prefix. Kanbanstr also treats a *board* event that
+   carries any `a` tag as its legacy format, so a board cannot link to anything with an `a` tag.
 7. **Fields a client does not know are dropped on edit.** Kanbanstr rewrites a card from its own
    model, so our ext tags (author, colour, image, state) disappear after an edit there. A rule to
    carry unknown tags forward would fix this.
+8. **Board `content` is not constrained.** Kanbanstr parses a non-empty board `content` as JSON (its
+   old format) and drops the board when that fails, so a board with a plain-text description in
+   `content` is invisible there. The draft should say `content` is empty.
+9. **Two publishes of one address within a second.** `created_at` has whole-second resolution and
+   relays keep one event per address, so the second publish is dropped. The draft's "use the event
+   timestamp to resolve conflicts" does not cover this; we defer the second publish to the next second.
+
+Status: not raised upstream. The draft's pull request is still open (last author activity
+2025-02); these notes are ours until someone turns them into a comment or proposal there.
 
 ### Tracker Card Event
 
