@@ -879,13 +879,12 @@ export class BoardStore {
         console.log('[BoardStore] ✅ Nostr ready signal set - components can now use Nostr');
     }
 
-    /** Republishes deferred publishes a reload/close interrupted (see publishClock); before the relay load, from local state. */
+    /** Republishes deferred publishes a reload/close interrupted (see publishClock), unless the relay has newer. */
     public recoverPendingPublishes(): Promise<void> {
         return this.nostrIntegration.recoverPendingPublishes((id) => (id === this.board.id ? this.board : BoardStorage.loadBoard(id)));
     }
 
     public async loadBoardsFromNostr(): Promise<void> {
-        void this.recoverPendingPublishes();
         const relayBoards = await this.nostrIntegration.loadBoardsFromNostr(
             this.board,
             (updatedBoardIds: string[], switched: boolean, newBoard?: Board) => {
@@ -957,6 +956,8 @@ export class BoardStore {
             }
         );
         this.settleDemoBoardAfterRelayLoad(relayBoards);
+        // after the load, so recovery cannot race it for the same board
+        void this.recoverPendingPublishes();
     }
 
     /**

@@ -6,7 +6,12 @@ import { authStore } from './authStore.svelte.js';
 import { isCardTombstoned } from './boardstore/deletedCards.js';
 import { cancelPending } from './boardstore/nostr/publishClock.js';
 
-const sm = vi.hoisted(() => ({ published: [] as any[] }));
+const sm = vi.hoisted(() => ({ published: [] as any[], query: null as any }));
+vi.mock('$lib/nostr/pool', async (orig) => {
+	const { vi: v } = await import('vitest');
+	sm.query = v.fn(async (): Promise<any[]> => []);
+	return { ...(await orig<any>()), query: (...a: any[]) => sm.query(...a) };
+});
 vi.mock('./syncManager.svelte', async (orig) => ({
 	...(await orig<any>()),
 	getSyncManager: () => ({
@@ -40,6 +45,7 @@ describe('BoardStore: one publish per address per second', () => {
 		board = (store as any).board;
 		(store as any).nostrIntegration.ready = true;
 		sm.published = [];
+		sm.query.mockReset().mockResolvedValue([]);
 	});
 
 	afterEach(() => {
@@ -199,6 +205,83 @@ describe('BoardStore: one publish per address per second', () => {
 			expect(b).toHaveLength(1);
 			expect(b[0].created_at).toBe(nowSec()); // after + 1
 			expect(localStorage.getItem(KEY)).toBeNull();
+		});
+
+		// C1: a record can be days old; what was published (or deleted) since, here or elsewhere, must win
+		describe('the relay decides before a record is published', () => {
+			const relayEv = (kind: number, d: string, created_at: number, tags: string[][] = []) =>
+				({ kind, pubkey: HEX, created_at, tags: [['d', d], ...tags], content: '', id: `r-${kind}-${d}`, sig: 's' });
+
+			it('relay holds a newer version of the address: nothing published, record gone', async () => {
+				const after = nowSec() - 10;
+				store_({ [`30301:${HEX}:${board.id}`]: { template: tpl(30301, [['d', board.id]]), after } });
+				sm.query.mockResolvedValueOnce([relayEv(30301, board.id, after + 5)]);
+				await store.recoverPendingPublishes();
+				await vi.advanceTimersByTimeAsync(1500);
+				expect(sm.published).toHaveLength(0);
+				expect(localStorage.getItem(KEY)).toBeNull();
+				expect(sm.query).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ requireRelay: true }));
+			});
+
+			it('relay holds only the version of our last publish: published from current state, record gone', async () => {
+				const after = nowSec() - 10;
+				const live = board.columns[0].addCard({ heading: 'Now' });
+				store_({ [`30302:${HEX}:${live.id}`]: { template: tpl(30302, [['d', live.id], ['a', `30301:${HEX}:${board.id}`]]), after } });
+				sm.query.mockResolvedValueOnce([relayEv(30302, live.id, after)]);
+				await store.recoverPendingPublishes();
+				await vi.advanceTimersByTimeAsync(1500);
+				expect(sm.published.filter((e) => tag(e, 'd') === live.id)).toHaveLength(1);
+				expect(localStorage.getItem(KEY)).toBeNull();
+			});
+
+			it('relay not reached: nothing published, every record kept for the next start', async () => {
+				const records = { [`30301:${HEX}:${board.id}`]: { template: tpl(30301, [['d', board.id]]), after: 1 } };
+				store_(records);
+				sm.query.mockRejectedValueOnce(new Error('no relay'));
+				await store.recoverPendingPublishes();
+				await vi.advanceTimersByTimeAsync(1500);
+				expect(sm.published).toHaveLength(0);
+				expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual(records);
+			});
+
+			it('a newer kind 5 of ours for the board drops the board record and its card records', async () => {
+				const after = nowSec() - 10;
+				const live = board.columns[0].addCard({ heading: 'Now' });
+				const boardAddr = `30301:${HEX}:${board.id}`;
+				store_({
+					[boardAddr]: { template: tpl(30301, [['d', board.id]]), after },
+					[`30302:${HEX}:${live.id}`]: { template: tpl(30302, [['d', live.id], ['a', boardAddr]]), after }
+				});
+				sm.query.mockResolvedValueOnce([{ kind: 5, pubkey: HEX, created_at: after + 1, tags: [['a', boardAddr]], content: '', id: 'k5', sig: 's' }]);
+				await store.recoverPendingPublishes();
+				await vi.advanceTimersByTimeAsync(1500);
+				expect(sm.published).toHaveLength(0);
+				expect(localStorage.getItem(KEY)).toBeNull();
+			});
+
+			it('an older kind 5 does not drop the record', async () => {
+				const after = nowSec() - 10;
+				const boardAddr = `30301:${HEX}:${board.id}`;
+				store_({ [boardAddr]: { template: tpl(30301, [['d', board.id]]), after } });
+				sm.query.mockResolvedValueOnce([{ kind: 5, pubkey: HEX, created_at: after - 1, tags: [['a', boardAddr]], content: '', id: 'k5', sig: 's' }]);
+				await store.recoverPendingPublishes();
+				await vi.advanceTimersByTimeAsync(1500);
+				expect(sm.published.filter((e) => e.kind === 30301)).toHaveLength(1);
+			});
+
+			it('runs after the relay load, not alongside it', async () => {
+				const nostr = (store as any).nostrIntegration;
+				const order: string[] = [];
+				let finishLoad!: (n: number) => void;
+				vi.spyOn(nostr, 'loadBoardsFromNostr').mockImplementation(() => { order.push('load'); return new Promise((r) => (finishLoad = r)); });
+				vi.spyOn(nostr, 'recoverPendingPublishes').mockImplementation(async () => { order.push('recover'); });
+				const done = store.loadBoardsFromNostr();
+				await Promise.resolve();
+				expect(order).toEqual(['load']);
+				finishLoad(1);
+				await done;
+				expect(order).toEqual(['load', 'recover']);
+			});
 		});
 
 		it('a record of a board that no longer exists is dropped, nothing is published', async () => {

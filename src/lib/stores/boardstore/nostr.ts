@@ -542,18 +542,50 @@ export class NostrIntegration {
 
     /**
      * Republishes the deferred publishes a previous page of this browser recorded but never sent (reload or close
-     * inside the one-second wait). Only the signer's own addresses; others stay stored. Built from the current local
-     * state when the board/card still exists, else (a deleted card: its tombstone) from the stored template.
-     * created_at is now and above the stamp the previous page already used.
+     * inside the one-second wait). Only the signer's own addresses; others stay stored. A record may be days old, so
+     * the relay decides first: not reached → every record kept for the next start; a version of the address or a
+     * kind 5 of ours (address or its board) newer than the record's `after` → record dropped, nothing published.
+     * Otherwise built from the current local state when the board/card still exists, else (a deleted card: its
+     * tombstone) from the stored template. created_at is now and above the stamp the previous page already used.
      */
-    public async recoverPendingPublishes(findBoard: (boardId: string) => Board | null): Promise<void> {
+    private recovering: Promise<void> | null = null;
+    public recoverPendingPublishes(findBoard: (boardId: string) => Board | null): Promise<void> {
+        this.recovering ??= this.recover(findBoard).finally(() => (this.recovering = null));
+        return this.recovering;
+    }
+
+    private async recover(findBoard: (boardId: string) => Board | null): Promise<void> {
         const me = signerPubkey();
         if (!this.ready || !me) return;
-        await Promise.all(pendingPublishes(me).map(async ({ address, template, after }) => {
+        const records = pendingPublishes(me).map((r) => {
+            const [kind, , id] = r.address.split(':');
+            const boardRef = kind === '30301' ? r.address : r.template.tags.find((t) => t[0] === 'a')?.[1];
+            return { ...r, kind, id, boardRef, boardId: kind === '30301' ? id : boardRef?.split(':')[2] };
+        });
+        if (records.length === 0) return;
+
+        let onRelay: NostrEvent[];
+        try {
+            onRelay = await query([
+                { kinds: [30301, 30302], authors: [me], '#d': records.map((r) => r.id) },
+                { kinds: [5], authors: [me], '#a': [...new Set(records.flatMap((r) => [r.address, `30301:${me}:${r.boardId}`, r.boardRef ?? '']))].filter(Boolean) }
+            ], { requireRelay: true });
+        } catch (error) {
+            console.warn('[NostrIntegration] relay not reached, deferred publishes kept for the next start:', error);
+            return;
+        }
+        const covers = (e: NostrEvent, r: (typeof records)[number]) => e.kind === 5
+            ? e.tags.some(([n, v]) => n === 'a' && (v === r.address || (v?.startsWith('30301:') && v.split(':')[2] === r.boardId)))
+            : `${e.kind}:${e.pubkey}:${e.tags.find((t) => t[0] === 'd')?.[1]}` === r.address;
+
+        await Promise.all(records.map(async (r) => {
+            const { address, template, after, kind, id, boardId } = r;
             try {
+                if (onRelay.some((e) => e.pubkey === me && e.created_at > after && covers(e, r))) {
+                    return dropPendingPublish(address); // published or deleted since: the record is stale
+                }
                 seenCreatedAt(address, after);
-                const [kind, , id] = address.split(':');
-                const boardId = kind === '30301' ? id : template.tags.find((t) => t[0] === 'a')?.[1]?.split(':')[2];
+                // looked up after the relay load and check: never a stale copy over what the load stored
                 const board = boardId ? findBoard(boardId) : null;
                 // board deleted since: republishing would resurrect it
                 if (!board) return dropPendingPublish(address);
