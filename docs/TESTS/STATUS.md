@@ -1,17 +1,17 @@
 # 📊 Test Suite Status Report
 
-**Letzte Aktualisierung:** 26.11.2026 (Review-Runde 1 zu den fuenf E2E-Bugfixes: Nachreichen verzoegerter Publishes prueft zuerst den Relay und validiert die gespeicherten Eintraege, Sitzungen mit unbekanntem/deaktiviertem Signer-Typ werden verworfen, NIP-07 prueft den Pubkey jedes signierten Events, Demo-Board bleibt bei nicht erreichbarem Relay; 37 Playwright-Tests, alle bestanden; Vitest 61 Dateien, 725 bestanden, 1 uebersprungen)
+**Letzte Aktualisierung:** 26.11.2026 (Review-Runde 2 zu den E2E-Bugfixes: Nachreichen verzoegerter Publishes deckelt den gespeicherten Zeitstempel auf jetzt, speichert nach dem Relay-Laden keine veraltete Board-Kopie, bricht bei Kontowechsel ab, baut Karten-Tombstones nur aus dem Minimum und routet sie ueber das Board; der Live-Board-Handler ignoriert Board-Events, die nicht neuer als unser letzter Publish sind; 37 Playwright-Tests, alle bestanden; Vitest 61 Dateien, 739 bestanden, 1 uebersprungen)
 **Status:** Vollstaendig funktional (voller Playwright-Lauf dreimal in Folge gruen + svelte-check gruen)
 
 ## 🎯 Test-Übersicht
 
 | Kategorie | Status | Tests | Tool |
 |-----------|--------|--------|------|
-| **Vitest (Unit+Integration)** | ✅ Aktiv | 726 (725 passed, 1 skipped) | Vitest |
+| **Vitest (Unit+Integration)** | ✅ Aktiv | 740 (739 passed, 1 skipped) | Vitest |
 | **E2E Tests** | ✅ Aktiv | 37 (37 passed) | Playwright |
 | **Coverage** | ✅ 95% | - | Phase 1.5 Complete |
 
-**Letzter Vitest-Lauf:** `pnpm vitest run` → `Test Files 61 passed (61)`, `Tests 725 passed | 1 skipped (726)`
+**Letzter Vitest-Lauf:** `pnpm vitest run` → `Test Files 61 passed (61)`, `Tests 739 passed | 1 skipped (740)`
 **Letzter E2E-Lauf:** `pnpm run test:e2e` → `37 passed` (3 Laeufe in Folge, 0 failed, 0 flaky)
 
 > Voller Projektlauf ist historisch weiter in diesem Dokument referenziert; fuer den aktuellen Fix wurde zusaetzlich ein gezielter Regressionstest fuer Markdown/TipTap-Zeilenumbrueche aufgenommen.
@@ -298,7 +298,7 @@ jeder Test nutzt einen eigenen Browser-Context und eine frische Identitaet (`new
 | Datei | Tests | Abgedeckt |
 |-------|-------|-----------|
 | `e2e/auth-flows.spec.ts` | 10 | NIP-07/nsec-Login, nsec nur in sessionStorage, Logout, Session-Ablauf, manipulierte Session wird verworfen |
-| `e2e/board-with-auth.spec.ts` | 15 | Board-Zugriff, Karten (anlegen, kommentieren, bearbeiten, per Tastatur verschieben, Reload), Spalten (Zaehlung, anlegen, zwei schnelle Adds in neuer Session), Persistenz ueber Sessions (vom Relay), Aenderung kurz vor Reload (auch bei ganz neuem Board) erreicht andere Sessions, zweite Session legt kein zweites "Mein erstes Board" an |
+| `e2e/board-with-auth.spec.ts` | 15 | Board-Zugriff, Karten (anlegen, kommentieren, bearbeiten, per Tastatur verschieben, Reload), Spalten (Zaehlung, anlegen, zwei schnelle Adds in neuer Session), Persistenz ueber Sessions (vom Relay), Aenderung kurz vor Reload (auch bei ganz neuem Board) erreicht andere Sessions und bleibt auf der neu geladenen Seite, zweite Session legt kein zweites "Mein erstes Board" an |
 | `e2e/board-sharing.spec.ts` | 12 | Owner laedt Editor ein, Spalten-Steuerung nur fuer Owner, Viewer nur lesend, Demo-Board anonym, zwei Editoren gleichzeitig, Bearbeiten/Verschieben hin und zurueck, Spalte umbenennen (Karten folgen), Karten-Tombstone, Kommentare (NIP-22) zwischen Nutzern, Einladungsfehler, offener Dialog behaelt Eingabe bei Fremd-Update (unberuehrte Felder folgen), Board-Steuerung nicht als disabled gemeldet, Listen-Zonen enthalten nur Listeneintraege |
 
 **Ehemals fixme (behoben 26.11.2026, Tests laufen normal):** manipulierte Session, verzoegerter Publish vor
