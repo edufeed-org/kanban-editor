@@ -2,6 +2,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { BoardStore } from './kanbanStore.svelte';
 import { BoardRole } from '../types/sharing.js';
+import { authStore } from './authStore.svelte.js';
+import { isCardTombstoned } from './boardstore/deletedCards.js';
 
 const sm = vi.hoisted(() => ({ published: [] as any[] }));
 vi.mock('./syncManager.svelte', async (orig) => ({

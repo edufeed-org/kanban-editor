@@ -47,7 +47,11 @@ export function publishOncePerSecond<T>(
 	entry.done = new Promise((resolve, reject) => {
 		setTimeout(() => {
 			pending.delete(address);
-			fire(address, entry.build, entry.send as typeof send).then(resolve, reject);
+			try {
+				fire(address, entry.build, entry.send as typeof send).then(resolve, reject);
+			} catch (e) {
+				reject(e);
+			}
 		}, (last + 1) * 1000 - Date.now());
 	});
 	pending.set(address, entry);

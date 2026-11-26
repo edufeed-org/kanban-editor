@@ -63,4 +63,19 @@ describe('publishOncePerSecond', () => {
 		await p;
 		expect(sent[1].created_at).toBe(sec(T0) + 1);
 	});
+
+	it('a deferred build that throws rejects every collapsed caller; the next request publishes normally', async () => {
+		const a = addr();
+		await publishOncePerSecond(a, build('1'), send);
+		const boom = () => { throw new Error('boom'); };
+		const p2 = publishOncePerSecond(a, boom, send);
+		const p3 = publishOncePerSecond(a, boom, send);
+		const r = Promise.allSettled([p2, p3]);
+		await vi.advanceTimersByTimeAsync(1000);
+		expect((await r).map((x) => x.status)).toEqual(['rejected', 'rejected']);
+		const p4 = publishOncePerSecond(a, build('4'), send);
+		await vi.advanceTimersByTimeAsync(1000);
+		await p4;
+		expect(sent.map((e) => e.content)).toEqual(['1', '4']);
+	});
 });
