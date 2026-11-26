@@ -65,6 +65,15 @@ describe('visibleCardEvents', () => {
 		expect(visible.map((e) => e.id)).toEqual(['e2']);
 		expect(archived.map((e) => e.id)).toEqual(['e5']);
 	});
+
+	it('treats a Kanbanstr ["binned"] winner as a tombstone', () => {
+		const { visible, archived } = visibleCardEvents(
+			[card('e1', OWNER, 'c1', 10), card('e2', M1, 'c1', 20, [['binned']])],
+			allowed
+		);
+		expect(visible).toEqual([]);
+		expect(archived.map((e) => e.id)).toEqual(['e2']);
+	});
 });
 
 describe('NostrIntegration.loadCardsForBoard() folding', () => {

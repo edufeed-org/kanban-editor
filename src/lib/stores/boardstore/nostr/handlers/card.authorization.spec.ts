@@ -356,6 +356,23 @@ describe('handleCardEvent Authorization Guard', () => {
 		expect(boardStore.upsertCardFromNostr).not.toHaveBeenCalled();
 	});
 
+	it('a newer Kanbanstr ["binned"] event removes the card; a still newer one without it puts it back', async () => {
+		const T = Date.parse('2026-01-01T00:00:00Z');
+		const withTs = (ms: number, id: string, extra: string[][] = []) => {
+			const e = createCardEvent(EDITOR_PUBKEY, { id });
+			e.tags = [...e.tags.map((t) => (t[0] === 'ts' ? ['ts', String(ms)] : t)), ...extra];
+			return e;
+		};
+		const board = createBoard({ cardUpdatedAt: new Date(T).toISOString() });
+
+		await handleCardEvent(ctx as any, withTs(T + 1000, 'ev-bin', [['binned']]) as any, board as any, boardStore);
+		expect(boardStore.deleteCardFromNostr).toHaveBeenCalledWith('card-1');
+
+		board.findCardAndColumn.mockReturnValue(null as any); // the delete took it off the board
+		await handleCardEvent(ctx as any, withTs(T + 2000, 'ev-unbin') as any, board as any, boardStore);
+		expect(boardStore.upsertCardFromNostr).toHaveBeenCalledWith(expect.objectContaining({ id: 'card-1', archived: false }));
+	});
+
 	it('an archived event for an unknown card is a no-op (does not create it)', async () => {
 		const board = createBoard();
 		const event = createCardEvent(EDITOR_PUBKEY);

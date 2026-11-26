@@ -638,7 +638,15 @@ describe('nostrEvents - Card event v2', () => {
   it('card v2 archived tombstone', () => {
     const e = cardToNostrEvent(new Card({ id: 'c1', heading: 'H' }), 'Done', 0, `30301:${OWNER}:b1`, { archived: true });
     expect(e.tags).toContainEqual(['archived', '1']);
+    expect(e.tags).toContainEqual(['binned']); // Kanbanstr
     expect(nostrEventToCard({ ...e, pubkey: OWNER, id: 'i', sig: 's' }).archived).toBe(true);
+  });
+  it('reads either tombstone tag', () => {
+    const parse = (extra: string[][]) => nostrEventToCard({ kind: 30302, pubkey: OWNER, created_at: 5, id: 'i', sig: 's',
+      content: '', tags: [['d', 'c1'], ...extra] }).archived;
+    expect(parse([['binned']])).toBe(true);
+    expect(parse([['archived', '1']])).toBe(true);
+    expect(parse([])).toBe(false);
   });
   it('parses a Kanbanstr card', () => {
     const p = nostrEventToCard({ kind: 30302, pubkey: A1, created_at: 5, id: 'i', sig: 's', content: '',

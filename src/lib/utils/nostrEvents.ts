@@ -275,7 +275,7 @@ export function nostrEventToBoard(event: NostrEvent): BoardProps {
  * (docs/superpowers/specs/2026-11-25-nip100-interop-design.md).
  *
  * `s` trägt den Spalten-NAMEN; `content` ist leer, die Beschreibung steht im `description`-Tag.
- * `opts.archived` schreibt den Tombstone `["archived","1"]`.
+ * `opts.archived` schreibt den Tombstone als `["archived","1"]` (NoorNote) und `["binned"]` (Kanbanstr).
  */
 export function cardToNostrEvent(
   card: Card,
@@ -308,7 +308,7 @@ export function cardToNostrEvent(
   for (const attendee of card.attendees ?? []) tags.push(['p', attendee]);
   for (const label of card.labels ?? []) tags.push(['t', label]);
   for (const link of card.links ?? []) tags.push(['u', link.url, link.title || '']);
-  if (opts?.archived) tags.push(['archived', '1']);
+  if (opts?.archived) tags.push(['archived', '1'], ['binned']);
 
   return {
     kind: EVENT_KINDS.CARD,
@@ -341,6 +341,11 @@ export function isLegacyCardEvent(e: NostrEvent): boolean {
   return e.tags.some(t => t[0] === 'col_label' || t[0] === 'label' || t[0] === 'r');
 }
 
+/** Card tombstone: NoorNote writes `["archived","1"]`, Kanbanstr a bare `["binned"]`. */
+export function isArchivedCardEvent(e: Pick<NostrEvent, 'tags'>): boolean {
+  return (e.tags ?? []).some(t => (t[0] === 'archived' && t[1] === '1') || t[0] === 'binned');
+}
+
 /**
  * One event per `d`: highest `ts` tag (else created_at * 1000) wins; on a tie the
  * lexicographically larger event id wins (same rule as the live card handler).
@@ -367,11 +372,10 @@ export function visibleCardEvents(
   events: NostrEvent[],
   isAllowedAuthor: (pubkey: string) => boolean
 ): { visible: NostrEvent[]; archived: NostrEvent[] } {
-  const isArchived = (e: NostrEvent) => e.tags.some(t => t[0] === 'archived' && t[1] === '1');
   const winners = foldCardEvents(events.filter(e => isAllowedAuthor(e.pubkey)));
   return {
-    visible: winners.filter(e => !isArchived(e) && !e.tags.some(t => t[0] === 'k')),
-    archived: winners.filter(isArchived),
+    visible: winners.filter(e => !isArchivedCardEvent(e) && !e.tags.some(t => t[0] === 'k')),
+    archived: winners.filter(isArchivedCardEvent),
   };
 }
 
@@ -429,7 +433,7 @@ export function nostrEventToCard(event: NostrEvent): ParsedCard {
     columnName: tag('s'),
     legacyColumnName: tag('col_label'),
     rank,
-    archived: tag('archived') === '1',
+    archived: isArchivedCardEvent(event),
     isTracker: tags.some(t => t[0] === 'k'),
     createdAt: event.created_at,
     updatedAt: updatedAtMs
