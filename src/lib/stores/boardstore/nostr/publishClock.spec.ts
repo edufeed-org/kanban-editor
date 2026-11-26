@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EventTemplate } from 'nostr-tools';
-import { publishOncePerSecond, seenCreatedAt } from './publishClock.js';
+import { cancelPending, publishOncePerSecond, seenCreatedAt } from './publishClock.js';
 
 const T0 = Date.parse('2026-01-01T00:00:10.200Z');
 const sec = (ms: number) => Math.floor(ms / 1000);
@@ -62,6 +62,18 @@ describe('publishOncePerSecond', () => {
 		await vi.advanceTimersByTimeAsync(1000);
 		await p;
 		expect(sent[1].created_at).toBe(sec(T0) + 1);
+	});
+
+	it('cancelPending settles collapsed callers with undefined and nothing is published afterwards', async () => {
+		const a = addr();
+		await publishOncePerSecond(a, build('1'), send);
+		const p2 = publishOncePerSecond(a, build('2'), send);
+		const p3 = publishOncePerSecond(a, build('3'), send);
+		cancelPending(a);
+		expect(await p2).toBeUndefined();
+		expect(await p3).toBeUndefined();
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(sent).toHaveLength(1);
 	});
 
 	it('a deferred build that throws rejects every collapsed caller; the next request publishes normally', async () => {

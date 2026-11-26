@@ -5,7 +5,10 @@ import type { EventTemplate } from 'nostr-tools';
 // created_at <= now. A request in the same second waits for the next one; requests during the wait
 // collapse into that one publish, built from the state at that moment.
 const lastSec = new Map<string, number>();
-const pending = new Map<string, { build: () => EventTemplate | null; send: (e: EventTemplate) => Promise<unknown>; done: Promise<unknown> }>();
+const pending = new Map<
+	string,
+	{ build: () => EventTemplate | null; send: (e: EventTemplate) => Promise<unknown>; done: Promise<unknown>; cancel: () => void }
+>();
 
 const nowSec = () => Math.floor(Date.now() / 1000);
 
@@ -43,9 +46,9 @@ export function publishOncePerSecond<T>(
 	if (last < nowSec()) return fire(address, build, send);
 
 	// shortcut: a publish deferred by <1s is lost if the tab closes in that window; the state is still in localStorage and goes out with the next publish of that address
-	const entry = { build, send } as { build: typeof build; send: typeof send; done: Promise<unknown> };
+	const entry = { build, send } as NonNullable<ReturnType<typeof pending.get>>;
 	entry.done = new Promise((resolve, reject) => {
-		setTimeout(() => {
+		const timer = setTimeout(() => {
 			pending.delete(address);
 			try {
 				fire(address, entry.build, entry.send as typeof send).then(resolve, reject);
@@ -53,7 +56,14 @@ export function publishOncePerSecond<T>(
 				reject(e);
 			}
 		}, (last + 1) * 1000 - Date.now());
+		entry.cancel = () => { clearTimeout(timer); resolve(undefined); };
 	});
 	pending.set(address, entry);
 	return entry.done as Promise<T | undefined>;
+}
+
+/** Drops the deferred publish of an address (its callers resolve with undefined), e.g. before that address is deleted. */
+export function cancelPending(address: string): void {
+	pending.get(address)?.cancel();
+	pending.delete(address);
 }

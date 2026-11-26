@@ -71,4 +71,20 @@ describe('BoardStore: one publish per address per second', () => {
 		expect(Number(tag(cards[1], 'ts'))).toBe(new Date(card.updatedAt).getTime());
 		expect(Number(tag(cards[1], 'ts'))).toBe(T0 + 300);
 	});
+
+	it('deleteBoard cancels deferred board and card publishes: nothing but the kind 5s goes out afterwards', async () => {
+		const card = board.columns[0].addCard({ heading: 'H' });
+		store.editCard(card.id, { heading: 'H1' }); // immediate
+		store.editCard(card.id, { heading: 'H2' }); // deferred
+		store.createColumn('Alpha'); // board: immediate
+		store.createColumn('Beta'); // board: deferred
+		vi.spyOn(authStore, 'getPubkey').mockReturnValue(null);
+		board.author = undefined; // unsigned test board: signer and author checks pass
+		const before = sm.published.length;
+		await (store as any).nostrIntegration.deleteBoard(board);
+		await vi.advanceTimersByTimeAsync(2000);
+		const after = sm.published.slice(before);
+		expect(after.some((e) => e.kind === 5)).toBe(true);
+		expect(after.filter((e) => e.kind === 30301 || e.kind === 30302)).toEqual([]);
+	});
 });

@@ -15,7 +15,7 @@ import { BoardStorage } from './storage.js';
 import { getCurrentPubkeyOrNull, hasCurrentPubkey } from './nostr/auth.js';
 import { loadProcessedDeletions } from './nostr/deletionEventsCache.js';
 import { capDeletionMs, unixSecondsToMs, unknownTimestampToMs } from './nostr/time.js';
-import { publishOncePerSecond, seenCreatedAt } from './nostr/publishClock.js';
+import { cancelPending, publishOncePerSecond, seenCreatedAt } from './nostr/publishClock.js';
 import { boardToNostrEvent } from '../../utils/nostrEvents.js';
 import {
     loadComments as loadCommentsImpl,
@@ -861,6 +861,12 @@ export class NostrIntegration {
         if (!this.ready) {
             console.warn('[NostrIntegration] deleteBoard: Nostr nicht initialisiert');
             return;
+        }
+        // a deferred publish would go out after the kind 5 and outlive the delete
+        const me = signerPubkey();
+        if (!board.author || board.author === me) {
+            cancelPending(`30301:${me}:${board.id}`);
+            for (const card of board.getAllCards()) cancelPending(`30302:${me}:${card.id}`);
         }
         return deleteBoardImpl(board);
     }
