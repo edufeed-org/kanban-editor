@@ -107,6 +107,42 @@ The project-private column order patch event is no longer published or subscribe
 
 When the owner opens their own board while logged in, the client republishes in v2 only what is still legacy: the board event if it is legacy (owner in `p`, non-empty `content`, multi-value `t`), and each card whose winning version is legacy (`col_label`, `label` or `r`), with a fresh `ts`. Cards already in v2 are left alone. This is silent and resets `updatedAt` only of the migrated cards. A legacy card whose column cannot be resolved (`s` and `col_label` both miss) is shown in the first column and not republished. Duplicate column names are made unique first. The check looks only at winning versions, so it is idempotent.
 
+### Open questions for the NIP-100 draft
+
+Gaps we hit while making this app interoperate with Kanbanstr and NoorNote (2026-11). Each is something
+the draft (nostr-protocol/nips#1665) does not define, so clients diverged. Kept here as input for a
+proposal to the NIP.
+
+1. **Bin, archive and delete are three different things, and the draft defines none.**
+
+   | Client | Tag | Meaning | Reversible |
+   |---|---|---|---|
+   | Kanbanstr | `["binned"]` | Card is in the bin; hidden by default, a toggle shows it | Yes, un-bin |
+   | NoorNote | `["archived","1"]` | Ticket is done and out of the way; real deletion is a separate NIP-09 kind 5 | Not in the UI |
+   | This app | both tags | Card was deleted | No UI to restore |
+
+   Because we write both tags, a card deleted here appears in Kanbanstr's bin and a maintainer can
+   restore it there. We also cannot tell an incoming "binned" from an incoming "archived": both are
+   simply hidden. A NIP rule should name the states separately, for example one tag with a value
+   (`["status-flag","binned"|"archived"|"deleted"]`) or distinct tags with defined meaning, and say which
+   of them a client may undo. It should also say how a delete works for a card that several
+   maintainers have published versions of, since NIP-09 only removes the signer's own version.
+2. **`s` holds the column name.** Renaming a column forces a republish of every card in it, and a card
+   whose `s` matches no column is lost or parked. A column id in `s` (the `col` tag already has one)
+   would make renames free.
+3. **Card identity across authors is implied, not specified.** The draft says the latest event by a
+   maintainer wins, but not that cards are folded by `d` across pubkeys, nor how ties in the same
+   second are broken. We use an extra `ts` tag (milliseconds) and the larger event id.
+4. **Who may publish a card.** The draft allows owner and maintainers only. NoorNote accepts the
+   card's original author as well (open intake), so its user tickets are invisible in Kanbanstr.
+5. **Comments are not specified.** NoorNote and this app use NIP-22 (kind 1111); a card has one
+   address per editor, so a reader must query all of them.
+6. **Tracker cards reuse the `a` tag** for the tracked event, next to the `a` tag for the board. A
+   reader has to pick the board by its `30301:` prefix.
+7. **Fields a client does not know are dropped on edit.** Kanbanstr rewrites a card from its own
+   model, so our ext tags (author, colour, image, state) disappear after an edit there. A rule to
+   carry unknown tags forward would fix this.
+
 ### Tracker Card Event
 
 In case one wants to just track another nostr event (like a tracker card, without modifying the original event), one can designate a tracker card using a `k` tag to denote kind and `e` tag to denote the nostr event to be tracked.  

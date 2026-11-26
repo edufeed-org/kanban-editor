@@ -210,3 +210,6 @@ kind 30491 (has a `d`).
   different `pubkey`) will show the editor as owner. The publish guard
   should have prevented these; none are known.
 - Link titles survive only between our own clients (`u` third element).
+- A card deleted here lands in Kanbanstr's bin, where a maintainer can restore it: bin, archive and
+  delete are distinct states that the draft does not define. See "Open questions for the NIP-100
+  draft" in `docs/GUIDES/Kanban-NIP.md`.
