@@ -1,400 +1,274 @@
-import { test, expect, type Page } from '@playwright/test';
-import { clearAuthState, clearBoardState, loginWithNsec, logout } from './test-helpers';
+import { test, expect, type Browser, type Page } from '@playwright/test';
+import {
+    newIdentity,
+    loginAs,
+    createBoard,
+    addEditor,
+    openEditorsDialog,
+    openBoardFromSidebar,
+    addCard,
+    openCard,
+    closeCardDialog,
+    addComment,
+    deleteCard,
+    moveCard,
+    column,
+    card,
+    activate,
+    boardTitle,
+    type Identity,
+} from './test-helpers';
 
-const SHARED_BOARD_APPEAR_TIMEOUT_MS = 60_000;
+// Data from another user arrives over the local relay; a publish may also be deferred by up to ~1 s
+// (one publish per address per second), so cross-user assertions get a longer timeout.
+const SYNC = { timeout: 20_000 };
 
-const TEST_USERS = {
-    owner: {
-        nsec: 'nsec1rv9saz6ss3lyc3gp563n7aj5tmpez5588f7e85xacsm28yf4ghhquhyvh3',
-        name: 'Board Owner',
-        pubkey: 'npub1e8kxnvxuwl49usa345rxfz5f2pfjyeetsxuhhd4wsruwc64tkvvq0v9y8z'
-    },
-    editor: {
-        nsec: 'nsec19vkz0e5e663zsvfqnrp4ezuyn94wslqq5mqkwjrn3qpsy898ermsv8gk4v',
-        name: 'Board Editor', 
-        pubkey: 'npub1h880fcd3dv8qz8up8p7p65ea2hrkj6xn2z8j24wr8npxwup4u7vsgs0asl'
-    },
-    viewer: {
-        nsec: 'nsec1c308uegrk3lsdde4xlck374xnz6adgc734r2rwn0r4ph034gcyjqpel740',
-        name: 'Board Viewer',
-        pubkey: 'npub17gzx4f2capjvy383nhqx69yyeeh6eukguw0gjyuwmaxwstkv24vqaff3ve'
-    },
-    editor2: {
-        nsec: 'nsec1ye8apqrmscmzm96y8hy8ywvugpycp3fyl4m5hy82k6ang72zuy3qp0d0st',
-        name: 'Board Editor Nr. 2',
-        pubkey: 'npub1nm0rd9estmuattglvqf6mzv82emyd9kfexzejmfjwz9a3jac2aaswtq3ra'
+async function userPage(browser: Browser, id: Identity): Promise<Page> {
+    const page = await (await browser.newContext()).newPage();
+    await loginAs(page, id);
+    return page;
+}
+
+/** Owner creates a board named `name` with editor(s) added; each editor opens it from their sidebar. */
+async function sharedBoard(browser: Browser, name: string, editorCount = 1) {
+    const ownerId = newIdentity();
+    const editorIds = Array.from({ length: editorCount }, () => newIdentity());
+    const owner = await userPage(browser, ownerId);
+    await createBoard(owner, name);
+    for (const e of editorIds) await addEditor(owner, e);
+    const editors: Page[] = [];
+    for (const e of editorIds) {
+        const page = await userPage(browser, e);
+        await expect(page.getByRole('complementary').getByRole('button', { name: new RegExp(`^${name}`) })).toBeVisible(SYNC);
+        await openBoardFromSidebar(page, name);
+        editors.push(page);
     }
-};
+    return { owner, editors, ownerId, editorIds };
+}
 
-// MAJOR TODO: Unfortunately, most tests are flaky, even though they work manually. Improve productive or test code.
+function uniqueName(prefix: string) {
+    return `${prefix} ${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
 
-// Test Suites
 test.describe('Board Sharing - Permission System', () => {
+    test.describe.configure({ timeout: 90_000 });
 
-    // TODO: skipped because it is creating dummy boards at real relays. It should use only localhost:7000.
-    test.skip('Owner kann Editoren einladen und Editor kann Karten erstellen und bearbeiten', async ({ page }) => {
-        test.setTimeout(120000);
+    test('Owner lädt Editor ein; Editor erstellt und bearbeitet Karten, darf das Board nicht löschen', async ({ browser }) => {
+        const name = uniqueName('Shared');
+        const { owner, editors: [editor] } = await sharedBoard(browser, name);
 
-        await page.goto('/cardsboard');
-        await loginWithNsec(page, TEST_USERS.owner.nsec);
+        await addCard(editor, 'Material', 'Editor Karte');
+        await openCard(editor, 'Editor Karte');
+        const title = editor.getByRole('dialog').getByPlaceholder('Kartentitel eingeben...');
+        await title.fill('Editor Karte bearbeitet');
+        await title.press('Enter');
+        await closeCardDialog(editor);
+        await expect(card(column(editor, 'Material'), 'Editor Karte bearbeitet')).toBeVisible();
 
-        const now = Date.now().toString();
+        // The owner sees the editor's card
+        await expect(card(column(owner, 'Material'), 'Editor Karte bearbeitet')).toBeVisible(SYNC);
 
-        const boardName = `Shared ${now.slice(now.length - 5, now.length)}`;
-        await createSharedBoard(page, boardName);
-        await shareBoard(page, TEST_USERS.editor.pubkey, 'editor');
-
-        await logout(page);
-        await loginWithNsec(page, TEST_USERS.editor.nsec);
-
-        await page.reload();
-        await page.waitForLoadState('networkidle');
-        await page.waitForTimeout(1500);
-
-        await waitForBoardInSidebar(page, boardName, SHARED_BOARD_APPEAR_TIMEOUT_MS);
-        await openBoardFromSidebar(page, boardName);
-        await page.waitForLoadState('networkidle');
-
-        const createResult = await attemptCardCreate(page);
-        if (!createResult.success) {
-            throw new Error(createResult.error);
-        }
-
-        const deleteResult = await attemptBoardDelete(page);
-        expect(deleteResult.success).toBe(false);
-        
+        // The editor can only leave the shared board, not delete it
+        const entry = editor.locator('.board-list-item').filter({ hasText: name });
+        await expect(entry.getByRole('button', { name: 'Board verlassen' })).toBeVisible();
+        await expect(entry.getByRole('button', { name: 'Board löschen' })).toHaveCount(0);
     });
 
-    test.skip('Viewer kann NUR lesen, nicht bearbeiten', async ({ browser }) => {
-        // Owner-Session
-        const ownerPage = await browser.newPage();
-        await ownerPage.goto('/cardsboard');
+    test('Editor sieht keine Spalten-Steuerung und kann keine Spalte anlegen; Owner schon', async ({ browser }) => {
+        const { owner, editors: [editor] } = await sharedBoard(browser, uniqueName('Columns'));
 
-        await loginWithNsec(ownerPage, TEST_USERS.owner.nsec);
-        
-        const now = Date.now().toString()
+        await expect(owner.getByRole('button', { name: 'Neue Spalte hinzufügen' }).first()).toBeVisible();
+        await expect(column(owner, 'Material').getByRole('button', { name: 'Spalte verschieben' })).toBeVisible();
 
-        const boardName = `View-Only ${now.slice(now.length - 5, now.length)}`;
-        await createSharedBoard(ownerPage, boardName);
+        await expect(column(editor, 'Material')).toBeVisible();
+        await expect(editor.getByRole('button', { name: 'Neue Spalte hinzufügen' })).toHaveCount(0);
+        await expect(editor.getByRole('button', { name: 'Spalte verschieben' })).toHaveCount(0);
+        await expect(column(editor, 'Material').getByRole('button', { name: 'Material', exact: true })).toBeDisabled();
+        await activate(column(editor, 'Material').getByRole('button', { name: /Spalten-Optionen/ }));
+        await expect(editor.getByText('Link hinzufügen')).toBeVisible();
+        await expect(editor.getByText('Spalte umbenennen')).toHaveCount(0);
+        await expect(editor.getByRole('button', { name: 'Spalte löschen' })).toHaveCount(0);
 
-        const viewerLink = await getViewerLink(ownerPage);
-
-        // Viewer-Session
-        const viewerPage = await browser.newPage();
-        await viewerPage.goto('/cardsboard');
-
-        await loginWithNsec(viewerPage, TEST_USERS.viewer.nsec);
-
-        await viewerPage.goto(viewerLink);
-        await viewerPage.waitForLoadState('networkidle');
-
-        // ShareLinkPreview Dialog sollte automatisch geöffnet werden
-        // Wähle "Nur Beobachten" Modus aus, um den "Board folgen" Button zu aktivieren
-        await viewerPage.getByRole('radio', { name: /Nur Beobachten/i }).click();
-        await viewerPage.getByRole('button', { name: 'Board folgen' }).click();
-        
-        // Warte auf Board-Synchronisation nach "folgen" - Board muss von Nostr geladen werden
-        await viewerPage.waitForTimeout(4000);
-        
-        // Navigiere zurück zur Board-Liste um das gefolgten Board zu sehen
-        await viewerPage.goto('/cardsboard');
-        await viewerPage.waitForLoadState('networkidle');
-        await viewerPage.waitForTimeout(2000);
-        
-        // Warte explizit dass Board in Liste erscheint
-        await expect(viewerPage.getByRole('button', { name: boardName })).toBeVisible({ timeout: 15000 });
-        await viewerPage.getByRole('button', { name: boardName }).click({timeout: 2000});
-
-        await viewerPage.waitForLoadState('networkidle');
-
-        const createResult = await attemptCardCreate(viewerPage);
-        expect(createResult.success).toBe(false);
-        
-        const deleteResult = await attemptBoardDelete(viewerPage);
-        expect(deleteResult.success).toBe(false);
-        
-        await ownerPage.close();
-        await viewerPage.close();
+        // The owner can add one
+        await activate(owner.getByRole('button', { name: 'Neue Spalte hinzufügen' }).first());
+        await expect(column(owner, 'Neue Spalte')).toBeVisible();
     });
 
-    test.skip('Demo-Board erlaubt alle Operationen für anonyme Benutzer', async ({ page }) => {
-        await page.goto('/cardsboard');
+    test('Viewer kann NUR lesen, nicht bearbeiten', async ({ browser }) => {
+        const owner = await userPage(browser, newIdentity());
+        const url = await createBoard(owner, uniqueName('View-Only'));
+        await addCard(owner, 'Material', 'Nur lesen');
+        // Viewers load the board from the relay: it must be published
+        await openEditorsDialog(owner);
+        await owner.getByTestId('share-dialog').getByRole('button', { name: 'Schließen' }).click();
 
-        await clearAuthState(page);
-        await clearBoardState(page);
-        
-        await expect(page.getByTestId('create-board-button')).toBeVisible();
-                
-        await page.getByText('Demo-Board - Testen Sie die App!').click();
-        
-        const createResult = await attemptCardCreate(page);
-        expect(createResult.success).toBe(true);
-        
-        const editResult = await attemptCardEdit(page);
-        expect(editResult.success).toBe(true);
+        const viewer = await userPage(browser, newIdentity());
+        await viewer.goto(url);
+        await expect(card(column(viewer, 'Material'), 'Nur lesen')).toBeVisible(SYNC);
+
+        await expect(viewer.getByTestId('add-card-button')).toHaveCount(0);
+        await expect(viewer.getByRole('button', { name: 'Neue Spalte hinzufügen' })).toHaveCount(0);
+        await expect(viewer.getByRole('button', { name: 'Karte ziehen' })).toHaveCount(0);
+        await expect(viewer.locator('header').getByTitle('Klicken zum Bearbeiten')).toHaveCount(0);
+
+        await activate(card(viewer, 'Nur lesen'));
+        const dialog = viewer.getByRole('dialog');
+        await expect(dialog.getByPlaceholder('Kartentitel eingeben...')).toBeDisabled();
+        await expect(dialog.getByRole('button', { name: 'Karte löschen' })).toHaveCount(0);
+    });
+
+    test('Demo-Board erlaubt alle Operationen für anonyme Benutzer', async ({ page }) => {
+        await page.goto('/cardsboard');
+        await expect(page.getByTestId('login-button').first()).toBeVisible();
+        await expect(boardTitle(page)).toHaveText('🎯 Demo-Board - Testen Sie die App!');
+
+        await addCard(page, '📋 Zu erledigen', 'Anonyme Karte');
+        await openCard(page, 'Anonyme Karte');
+        const title = page.getByRole('dialog').getByPlaceholder('Kartentitel eingeben...');
+        await title.fill('Anonyme Karte bearbeitet');
+        await title.press('Enter');
+        await closeCardDialog(page);
+        await expect(card(page, 'Anonyme Karte bearbeitet')).toBeVisible();
     });
 });
 
 test.describe('Board Sharing - Multi-User Collaboration', () => {
-    
-    test.skip('Concurrent Editing: Zwei Editoren bearbeiten gleichzeitig', async ({ browser }) => {
-        // Setup: Owner erstellt Board und teilt mit zwei Editoren
-        const ownerPage = await browser.newPage();
-        await ownerPage.goto('/cardsboard');
-        await loginWithNsec(ownerPage, TEST_USERS.owner.nsec);
-        
-        const now = Date.now().toString();
+    test.describe.configure({ timeout: 90_000 });
 
-        const boardName = `Collab ${now.slice(now.length - 5, now.length)}`;
-        await createSharedBoard(ownerPage, boardName);
-        await shareBoard(ownerPage, TEST_USERS.editor.pubkey, 'editor');
-        
-        // Warte dass Share-Event zu Relays propagiert (CRITICAL!)
-        await ownerPage.waitForTimeout(3000);
-        
-        // Editor 1 Session
-        const editor1Page = await browser.newPage();
-        await editor1Page.goto('/cardsboard');
-        await loginWithNsec(editor1Page, TEST_USERS.editor.nsec);
-        
-        // TODO: should not be necessary after bug fix
-        await editor1Page.reload();
-        await editor1Page.waitForLoadState('networkidle');
-        await editor1Page.waitForTimeout(4000); // Gib Nostr mehr Zeit zum Laden
-        
-        await expect(editor1Page.locator(`text="${boardName}"`)).toBeVisible({ timeout: 20000 });
-        await editor1Page.locator(`text="${boardName}"`).click();
-        
-        // Editor 2 Session
-        const editor2Page = await browser.newPage();
-        await editor2Page.goto('/cardsboard');
-        await loginWithNsec(editor2Page, TEST_USERS.editor2.nsec);
-        
-        // Owner fügt Editor 2 hinzu
-        await ownerPage.bringToFront();
-        await shareBoard(ownerPage, TEST_USERS.editor2.pubkey, 'editor');
-        
-        // Warte dass Share-Event zu Relays propagiert (CRITICAL!)
-        await ownerPage.waitForTimeout(3000);
-        
-        // TODO: should not be necessary after bug fix
-        await editor2Page.reload();
-        await editor2Page.waitForLoadState('networkidle');
-        
-        await expect(editor2Page.locator(`text="${boardName}"`)).toBeVisible({ timeout: 20000 });
-        await editor2Page.locator(`text="${boardName}"`).click();
-        
-        // Beide Editoren erstellen gleichzeitig Karten
-        const [result1, result2] = await Promise.all([
-            attemptCardCreate(editor1Page),
-            attemptCardCreate(editor2Page)
+    test('Concurrent Editing: Zwei Editoren bearbeiten gleichzeitig', async ({ browser }) => {
+        const { owner, editors: [e1, e2] } = await sharedBoard(browser, uniqueName('Collab'), 2);
+
+        // Both create a card at the same moment, each in its own column. Titles stay at the default
+        // "Neue Karte": renaming while the other's card arrives hits the dialog-reset bug (fixme test below).
+        await Promise.all([
+            activate(column(e1, 'Material').getByTestId('add-card-button')),
+            activate(column(e2, 'Einstieg').getByTestId('add-card-button')),
         ]);
-        
-        expect(result1.success || result2.success).toBe(true);
-        
-        await ownerPage.close();
-        await editor1Page.close();
-        await editor2Page.close();
+        await Promise.all([closeCardDialog(e1), closeCardDialog(e2)]);
+
+        for (const page of [e1, e2, owner]) {
+            await expect(card(column(page, 'Material'), 'Neue Karte')).toBeVisible(SYNC);
+            await expect(card(column(page, 'Einstieg'), 'Neue Karte')).toBeVisible(SYNC);
+        }
+    });
+
+    test('Offener Karten-Dialog behält ungespeicherten Titel, wenn eine fremde Änderung eintrifft', async ({ browser }) => {
+        test.fixme(true, 'BUG: CardDetailsDialog re-syncs editName from the store on every board update, so a remote change discards the title being typed');
+        const { owner, editors: [editor] } = await sharedBoard(browser, uniqueName('Typing'));
+        await addCard(owner, 'Material', 'Alt');
+        await expect(card(editor, 'Alt')).toBeVisible(SYNC);
+
+        await openCard(owner, 'Alt');
+        const input = owner.getByRole('dialog').getByPlaceholder('Kartentitel eingeben...');
+        await input.fill('Ungespeichert');
+        await addCard(editor, 'Einstieg', 'Von Editor');
+        await expect(card(owner, 'Von Editor')).toBeAttached(SYNC);
+        await expect(input).toHaveValue('Ungespeichert');
+    });
+
+    test('Editor bearbeitet/verschiebt Karte, Owner sieht es; Owner bearbeitet sie, Editor sieht Owner-Version', async ({ browser }) => {
+        const { owner, editors: [editor] } = await sharedBoard(browser, uniqueName('Edit'));
+        await addCard(owner, 'Material', 'Gemeinsam');
+        await expect(card(column(editor, 'Material'), 'Gemeinsam')).toBeVisible(SYNC);
+
+        await openCard(editor, 'Gemeinsam');
+        const editorTitle = editor.getByRole('dialog').getByPlaceholder('Kartentitel eingeben...');
+        await editorTitle.fill('Gemeinsam (Editor)');
+        await editorTitle.press('Enter');
+        await closeCardDialog(editor);
+        await moveCard(editor, 'Gemeinsam (Editor)', 'ArrowRight');
+        await expect(card(column(editor, 'Einstieg'), 'Gemeinsam (Editor)')).toBeVisible();
+
+        await expect(card(column(owner, 'Einstieg'), 'Gemeinsam (Editor)')).toBeVisible(SYNC);
+
+        await openCard(owner, 'Gemeinsam (Editor)');
+        const ownerTitle = owner.getByRole('dialog').getByPlaceholder('Kartentitel eingeben...');
+        await ownerTitle.fill('Gemeinsam (Owner)');
+        await ownerTitle.press('Enter');
+        await closeCardDialog(owner);
+
+        await expect(card(column(editor, 'Einstieg'), 'Gemeinsam (Owner)')).toBeVisible(SYNC);
+        await expect(card(editor, 'Gemeinsam (Editor)')).toHaveCount(0);
+    });
+
+    test('Owner benennt Spalte um: Karten liegen nach Reload und beim Editor in der umbenannten Spalte', async ({ browser }) => {
+        const { owner, editors: [editor] } = await sharedBoard(browser, uniqueName('Rename'));
+        await addCard(owner, 'Einstieg', 'Wandert mit');
+        await expect(card(column(editor, 'Einstieg'), 'Wandert mit')).toBeVisible(SYNC);
+
+        await activate(column(owner, 'Einstieg').getByRole('button', { name: 'Einstieg', exact: true }));
+        const input = owner.getByTestId('column').locator('input');
+        await input.fill('Motivation', { force: true }); // aria-disabled dnd zone, see activate
+        await input.press('Enter');
+        await expect(card(column(owner, 'Motivation'), 'Wandert mit')).toBeVisible();
+
+        await expect(card(column(editor, 'Motivation'), 'Wandert mit')).toBeVisible(SYNC);
+        await expect(column(editor, 'Einstieg')).toHaveCount(0);
+
+        await owner.reload();
+        await expect(card(column(owner, 'Motivation'), 'Wandert mit')).toBeVisible(SYNC);
+        await editor.reload();
+        await expect(card(column(editor, 'Motivation'), 'Wandert mit')).toBeVisible(SYNC);
+    });
+
+    test('Gelöschte Karte bleibt nach Reload gelöscht und verschwindet beim anderen Nutzer', async ({ browser }) => {
+        const { owner, editors: [editor] } = await sharedBoard(browser, uniqueName('Delete'));
+        await addCard(owner, 'Material', 'Weg damit');
+        await addCard(owner, 'Material', 'Bleibt');
+        await expect(card(editor, 'Weg damit')).toBeVisible(SYNC);
+
+        await deleteCard(editor, 'Weg damit');
+
+        await expect(card(owner, 'Weg damit')).toHaveCount(0, SYNC);
+        await expect(card(owner, 'Bleibt')).toBeVisible();
+
+        await editor.reload();
+        await expect(card(editor, 'Bleibt')).toBeVisible(SYNC);
+        await expect(card(editor, 'Weg damit')).toHaveCount(0);
+        await owner.reload();
+        await expect(card(owner, 'Bleibt')).toBeVisible(SYNC);
+        await expect(card(owner, 'Weg damit')).toHaveCount(0);
+    });
+
+    test('Kommentar ist für den anderen Nutzer sichtbar und übersteht einen Reload', async ({ browser }) => {
+        const { owner, editors: [editor] } = await sharedBoard(browser, uniqueName('Comment'));
+        await addCard(owner, 'Material', 'Diskussion');
+        await expect(card(editor, 'Diskussion')).toBeVisible(SYNC);
+
+        await openCard(editor, 'Diskussion');
+        await addComment(editor, 'Kommentar vom Editor');
+        await closeCardDialog(editor);
+
+        await openCard(owner, 'Diskussion');
+        await expect(owner.getByRole('dialog').getByText('Kommentar vom Editor')).toBeVisible(SYNC);
+        await closeCardDialog(owner);
+
+        await owner.reload();
+        await openCard(owner, 'Diskussion');
+        await expect(owner.getByRole('dialog').getByText('Kommentar vom Editor')).toBeVisible(SYNC);
     });
 });
 
-test.describe.skip('Board Sharing - Error Handling', () => {
-    
-    test.beforeEach(async ({ page }) => {
-        await page.goto('/cardsboard');
-    });
-    
-    test('Invalid pubkey wird korrekt behandelt', async ({ page }) => {
-        await loginWithNsec(page, TEST_USERS.owner.nsec);
-        
-        const boardName = `Error Test Board ${Date.now()}`;
-        await createSharedBoard(page, boardName);
-        
-        await shareBoard(page, 'invalidpubkey000', 'editor');
+test.describe('Board Sharing - Error Handling', () => {
+    test('Ungültiger Public Key wird abgewiesen', async ({ page }) => {
+        await loginAs(page, newIdentity());
+        await createBoard(page, uniqueName('Invalid'));
+        const dialog = await openEditorsDialog(page);
 
-        expect(await page.locator('text="Ungültiger Public Key"').isVisible()).toBe(true);
+        await dialog.getByPlaceholder('npub1... oder 64-Zeichen Hex').fill('invalidpubkey000');
+        await expect(dialog.getByText('Ungültiges Format – npub, nprofile oder 64-Zeichen Hex erwartet')).toBeVisible();
+        await expect(dialog.getByTestId('add-editor-button')).toBeDisabled();
     });
 
-    test('Duplicate sharing wird verhindert', async ({ page }) => {
-        await loginWithNsec(page, TEST_USERS.owner.nsec);
-        
-        const boardName = `Duplicate Test Board ${Date.now()}`;
-        await createSharedBoard(page, boardName);
-        
-        // Teile Board mit Editor
-        await shareBoard(page, TEST_USERS.editor.pubkey, 'editor');
-        await shareBoard(page, TEST_USERS.editor.pubkey, 'editor');
+    test('Doppelte Einladung wird verhindert', async ({ page }) => {
+        const editor = newIdentity();
+        await loginAs(page, newIdentity());
+        await createBoard(page, uniqueName('Duplicate'));
+        await addEditor(page, editor);
 
-        expect(await page.locator('text="Benutzer ist bereits eingeladen"').isVisible()).toBe(true);
+        const dialog = await openEditorsDialog(page);
+        await dialog.getByPlaceholder('npub1... oder 64-Zeichen Hex').fill(editor.npub);
+        await dialog.getByTestId('add-editor-button').click();
+        await expect(page.getByText('Nutzer ist bereits Editor').first()).toBeVisible();
     });
 });
-
-function escapeRegex(input: string): string {
-    return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function boardButtonLocator(page: Page, boardName: string) {
-    const boardNamePattern = new RegExp(`^${escapeRegex(boardName)}(?:\\s|$)`);
-    return page.getByRole('button', { name: boardNamePattern }).first();
-}
-
-async function waitForBoardInSidebar(page: Page, boardName: string, timeoutMs: number): Promise<void> {
-    const deadline = Date.now() + timeoutMs;
-
-    while (Date.now() < deadline) {
-        const boardButton = boardButtonLocator(page, boardName);
-        if (await boardButton.isVisible().catch(() => false)) {
-            return;
-        }
-
-        await page.reload();
-        await page.waitForLoadState('networkidle');
-        await page.waitForTimeout(3000);
-    }
-
-    throw new Error(`Shared board not visible in sidebar after ${timeoutMs}ms: ${boardName}`);
-}
-
-async function openBoardFromSidebar(page: Page, boardName: string): Promise<void> {
-    const boardButton = boardButtonLocator(page, boardName);
-    await expect(boardButton).toBeVisible({ timeout: 5000 });
-    await boardButton.click();
-}
-
-async function createSharedBoard(page: Page, boardName: string) {
-    // Suche "Neues Board" Button
-    const newBoardButton = page.getByTestId('create-board-button');
-    await newBoardButton.click();
-
-    // Wait for menu button to become visible after board creation
-    await expect(page.getByTitle('Board Einstellungen')).toBeVisible({ timeout: 5000 });
-    await page.getByTitle('Board Einstellungen').click({timeout: 2000});
-    
-    // Wait for properties option to become visible
-    await expect(page.getByTitle('Eigenschaften')).toBeVisible({ timeout: 5000 });
-    await page.getByTitle('Eigenschaften').click({timeout: 2000});
-
-    const titleInput = page.locator('#board-title');
-    await expect(titleInput).toBeVisible({ timeout: 5000 });
-    
-    await titleInput.fill(boardName);
-    await page.getByText('Speichern').click({timeout: 2000});
-
-    // Verifiziere dass Board erstellt wurde
-    await expect(page.getByText(boardName).first()).toBeVisible();
-}
-
-async function shareBoard(page: Page, targetUserPubkey: string, role: 'editor' | 'viewer') {
-    // Wait for menu button to be visible before clicking
-    await expect(page.getByTitle('Board Einstellungen')).toBeVisible({ timeout: 5000 });
-    await page.getByTitle('Board Einstellungen').click();
-    
-    // Öffne Share-Submenu
-    await expect(page.getByText('Teilen')).toBeVisible({ timeout: 5000 });
-    await page.getByText('Teilen').click();
-    
-    // Schreibrechte-Dialog öffnen
-    await expect(page.getByText('Schreibrechte zuweisen')).toBeVisible({ timeout: 5000 });
-    await page.getByText('Schreibrechte zuweisen').click();
-    
-    await expect(page.getByTestId('share-dialog')).toBeVisible();
-
-    await page.getByPlaceholder('npub1... oder 64-Zeichen Hex').fill(targetUserPubkey);
-    
-    await page.getByTestId("add-editor-button").click();
-    await expect(page.getByText('Editor hinzugefügt')).toBeVisible({ timeout: 10000 });
-    
-    await page.getByText('Schließen').click();
-}
-
-async function getViewerLink(page: Page): Promise<string> {
-    await expect(page.getByTitle('Board Einstellungen')).toBeVisible({ timeout: 5000 });
-    await page.getByTitle('Board Einstellungen').click();
-
-    await expect(page.getByText('Teilen')).toBeVisible({ timeout: 5000 });
-    await page.getByText('Teilen').click();
-
-    await expect(page.getByText('Link für Beobachter')).toBeVisible({ timeout: 5000 });
-    await page.getByText('Link für Beobachter').click();
-
-    await expect(page.getByTestId('share-dialog')).toBeVisible();
-    return await page.getByTestId('share-link-input').inputValue();
-}
-
-async function attemptCardCreate(page: Page): Promise<{ success: boolean; error?: string }> {
-    try {
-        await page.getByText('Karte hinzufügen').first().click();
-        
-        const newCard = page.locator('text="Neue Karte"').first();
-        if (await newCard.isVisible({ timeout: 5000 })) {
-            return { success: true };
-        } else {
-            return { success: false, error: 'Card was not created successfully - "Neue Karte" text not visible' };
-        }
-    } catch (error) {
-        return { success: false, error: `Card creation failed: ${error}` };
-    }
-}
-
-async function attemptCardEdit(page: Page): Promise<{ success: boolean; error?: string }> {
-    try {
-        // Finde eine Karte zum Bearbeiten (kann verschiedene Selektoren haben)
-        const card = page.locator('text="Neue Karte"')
-            .or(page.locator('[data-testid="card"]'))
-            .or(page.locator('.card'))
-            .or(page.locator('[role="article"]')) // Cards könnten als articles markiert sein
-            .first();
-        
-        if (await card.isVisible({ timeout: 3000 })) {
-            await card.click();
-            
-            // Warte auf Card-Detail-Dialog oder Edit-Modus
-            try {
-                await expect(
-                    page.locator('[role="dialog"]')
-                        .or(page.locator('.dialog'))
-                        .or(page.locator('input'))
-                ).toBeVisible({ timeout: 3000 });
-                
-                return { success: true };
-            } catch {
-                // Möglicherweise Inline-Edit oder anderes UI-Pattern
-                return { success: true }; // Card wurde geklickt, Edit könnte anders funktionieren
-            }
-        } else {
-            return { success: false, error: 'No card found to edit or card not clickable' };
-        }
-    } catch (error) {
-        return { success: false, error: String(error) };
-    }
-}
-
-async function attemptBoardDelete(page: Page): Promise<{ success: boolean; error?: string }> {
-    try {
-        // Suche Board-Einstellungen oder Delete-Button
-        const settingsButton = page.locator('button:has-text("Einstellungen")').or(
-            page.locator('button[title*="Einstellungen"]')
-        );
-        
-        if (await settingsButton.isVisible()) {
-            await settingsButton.click();
-            
-            const deleteButton = page.locator('button:has-text("Löschen")');
-            if (await deleteButton.isVisible()) {
-                await deleteButton.click();
-                
-                // Bestätige Löschung
-                await page.locator('button:has-text("Löschen bestätigen")').click();
-                
-                // Prüfe ob Board gelöscht (Umleitung zur Board-Liste)
-                await expect(page.locator('text="Boards"')).toBeVisible({ timeout: 3000 });
-                return { success: true };
-            }
-        }
-        
-        return { success: false, error: 'Delete option not found' };
-    } catch (error) {
-        return { success: false, error: String(error) };
-    }
-}
-
