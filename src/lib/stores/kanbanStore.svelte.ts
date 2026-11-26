@@ -1714,7 +1714,7 @@ export class BoardStore {
         const isMine = !!card.author && card.author === this.getCurrentUserPubkey();
 
         // Tombstone: republish as ["archived","1"] with a fresh ts so it wins LWW for every author's version.
-        // publishCard builds the event before its first await, i.e. before the local delete below.
+        // publishCard reads the card now; a publish deferred to the next second falls back to this card after the delete below.
         card.update({});
         const tombstone = this.nostrIntegration.publishCard(this.board, cardId, { archived: true });
 

@@ -15,6 +15,8 @@ import { BoardStorage } from './storage.js';
 import { getCurrentPubkeyOrNull, hasCurrentPubkey } from './nostr/auth.js';
 import { loadProcessedDeletions } from './nostr/deletionEventsCache.js';
 import { capDeletionMs, unixSecondsToMs, unknownTimestampToMs } from './nostr/time.js';
+import { publishOncePerSecond, seenCreatedAt } from './nostr/publishClock.js';
+import { boardToNostrEvent } from '../../utils/nostrEvents.js';
 import {
     loadComments as loadCommentsImpl,
     buildCardRef,
@@ -27,11 +29,16 @@ import {
     publishSnapshot as publishSnapshotImpl
 } from './nostr/publish.js';
 import { subscribeToUpdates as subscribeToUpdatesImpl } from './nostr/subscriptions.js';
-import type { NostrEvent } from 'nostr-tools';
+import type { EventTemplate, NostrEvent } from 'nostr-tools';
 import type { Subscription } from 'rxjs';
 import { query } from '$lib/nostr/pool';
 import { toast } from 'svelte-sonner';
 import { isBoardTombstoned } from './deletedBoards.js';
+
+/** Signer address part for the publish clock; '' before auth init (publishOrQueue then skips anyway). */
+function signerPubkey(): string {
+    try { return getCurrentPubkeyOrNull() ?? ''; } catch { return ''; }
+}
 
 export class NostrIntegration {
     /** Set by initialize(); the guards below keep their pre-init behaviour */
@@ -123,6 +130,7 @@ export class NostrIntegration {
                 if (event.kind !== 30301) return null;
 
                 try {
+                    seenCreatedAt(`30301:${pubkey}:${event.tags.find((t) => t[0] === 'd')?.[1]}`, event.created_at);
                     const deletedTag = event.tags.find((t: any) => t[0] === 'deleted' && t[1] === 'true');
                     if (deletedTag) {
                         return null;
@@ -354,6 +362,9 @@ export class NostrIntegration {
             }
 
             console.log('[NostrIntegration] 🃏 Found', cardEvents.length, 'card(s) on relay for board:', board.name);
+            for (const e of cardEvents) {
+                if (e.pubkey === pubkey) seenCreatedAt(`30302:${pubkey}:${e.tags.find((t) => t[0] === 'd')?.[1]}`, e.created_at);
+            }
 
             // ⚡ RELAY FILTERT GELÖSCHTE CARDS: Keine lokale Deletion-Tracking mehr nötig!
             const { nostrEventToCard, visibleCardEvents, isLegacyCardEvent } = await import('../../utils/nostrEvents.js');
@@ -483,7 +494,8 @@ export class NostrIntegration {
      */
     public async publishBoard(board: Board): Promise<string | null> {
         if (!this.ready) return null;
-        return publishBoardImpl(board);
+        const address = `30301:${signerPubkey()}:${board.id}`;
+        return (await publishOncePerSecond(address, () => boardToNostrEvent(board), (e) => publishBoardImpl(board, e))) ?? null;
     }
 
     /**
@@ -496,22 +508,34 @@ export class NostrIntegration {
         if (!this.ready) return;
 
         try {
-            const result = board.findCardAndColumn(cardId);
-            if (!result) {
+            const atRequest = board.findCardAndColumn(cardId);
+            if (!atRequest) {
                 console.warn(`⚠️ Card ${cardId} not found for publishing`);
                 return;
             }
+            const requestRank = atRequest.column.cards.indexOf(atRequest.card);
+            let card = atRequest.card;
 
-            const { card, column } = result;
-            
-            // ⚠️ FIX: rank ist die Position der Karte IN der Spalte (nicht columnIndex!)
-            const rank = column.cards.indexOf(card);
-            
-            // ⚠️ FIX: boardRef muss Kind 30301 sein (nicht 30302!)
-            const boardRef = `30301:${board.author || 'unknown'}:${board.id}`;
+            // Built when the publish runs (now, or deferred to the next second). A deleted card (tombstone)
+            // is no longer on the board then: fall back to the card and position at request time.
+            const build = () => {
+                const now = board.findCardAndColumn(cardId) ?? atRequest;
+                card = now.card;
+                // ⚠️ FIX: rank ist die Position der Karte IN der Spalte (nicht columnIndex!)
+                const rank = now === atRequest ? requestRank : now.column.cards.indexOf(now.card);
+                // ⚠️ FIX: boardRef muss Kind 30301 sein (nicht 30302!)
+                const boardRef = `30301:${board.author || 'unknown'}:${board.id}`;
+                return cardToNostrEvent(card, board.statusFor(now.column), rank, boardRef, opts);
+            };
+            const address = `30302:${signerPubkey()}:${cardId}`;
+            await publishOncePerSecond(address, build, (event) => this.sendCard(board, card, event));
+        } catch (error) {
+            console.error(`❌ Error publishing card ${cardId}:`, error);
+        }
+    }
 
-            const event = cardToNostrEvent(card, board.statusFor(column), rank, boardRef, opts);
-            
+    private async sendCard(board: Board, card: Card, event: EventTemplate): Promise<void> {
+        try {
             // ⚡ WICHTIG: Card erbt publishState vom Board!
             // Wenn Board öffentlich ist, soll Card auch auf öffentlichen Relays landen.
             // Card-eigener publishState wird nur als Fallback verwendet.
@@ -545,7 +569,7 @@ export class NostrIntegration {
                 await BoardStorage.saveBoard(board);
             }
         } catch (error) {
-            console.error(`❌ Error publishing card ${cardId}:`, error);
+            console.error(`❌ Error publishing card ${card.id}:`, error);
         }
     }
 

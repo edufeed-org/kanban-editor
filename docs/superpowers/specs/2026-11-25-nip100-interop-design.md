@@ -97,11 +97,15 @@ multi-letter, so relays do not index them.
   kind 5: an `a`-addressed deletion would also remove the tombstone just
   published at the same address and let other maintainers' older versions
   resurface.
-- **`created_at` is strictly increasing per address.** Relays keep one
-  event per address and compare `created_at` in whole seconds, so a second
-  publish of the same board or card within one second would be dropped.
-  Each publish uses `max(now, last created_at for that address + 1)`.
-  The `ts` ext tag keeps the real millisecond time.
+- **One publish per address per second, never ahead of the clock.** Relays
+  keep one event per address and compare `created_at` in whole seconds, so a
+  second publish of the same board or card within one second would be
+  dropped. Per address, `created_at` is greater than the last one published
+  or seen and at most the current second: a publish requested in the same
+  second is deferred to the next second and then built from the state at that
+  moment; requests during the wait collapse into that one publish. Board
+  `created_at` = now; card `created_at` = `floor(ts / 1000)`, or last + 1 when
+  that is not greater. The `ts` ext tag keeps the real millisecond time.
 - **Column rename** (owner only) republishes the board and every card in
   that column with the new `s`.
 - Dropped tags: `col_label`, `label`, `r` (links), `comment-count`, role

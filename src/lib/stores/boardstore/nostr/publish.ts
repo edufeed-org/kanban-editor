@@ -17,9 +17,8 @@ import { getTargetRelays } from '$lib/utils/relaySelection.js';
 import { query } from '$lib/nostr/pool';
 import { buildCardRef } from './comments.js';
 
-export async function publishBoard(board: Board): Promise<string | null> {
+export async function publishBoard(board: Board, event: EventTemplate = boardToNostrEvent(board)): Promise<string | null> {
 	try {
-		const event = boardToNostrEvent(board);
 		const publishState = board.publishState || 'private';
 		const normalizedState = publishState as 'published' | 'private';
 
