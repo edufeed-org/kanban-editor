@@ -899,6 +899,7 @@ export class BoardStore {
         if (board === this.board) return (await this.publishBoardAndGetEventId(), true);
         // dedupeColumnNames works on the active board: a stored board with duplicate names is published when opened
         const names = board.columns.map((c) => c.name.trim().toLowerCase());
+        // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local scratch set, not UI state
         if (new Set(names).size !== names.length) return false;
         await this.nostrIntegration.publishBoard(board);
         return true;
