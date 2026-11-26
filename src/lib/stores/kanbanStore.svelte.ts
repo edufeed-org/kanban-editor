@@ -896,12 +896,12 @@ export class BoardStore {
     private publishRecoveredBoard(board: Board): Promise<unknown> | null {
         const me = authStore.getPubkey();
         if (!me || board.author !== me || !PermissionChecks.canPublishBoard(board.getUserRole(me))) return null;
-        if (board === this.board) return this.publishBoardAndGetEventId();
+        if (board === this.board) return this.publishBoardAndGetEventId({ recovered: true });
         // dedupeColumnNames works on the active board: a stored board with duplicate names is published when opened
         const names = board.columns.map((c) => c.name.trim().toLowerCase());
         // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local scratch set, not UI state
         if (new Set(names).size !== names.length) return null;
-        return this.nostrIntegration.publishBoard(board);
+        return this.nostrIntegration.publishBoard(board, { recovered: true });
     }
 
     public async loadBoardsFromNostr(): Promise<void> {
@@ -1600,10 +1600,10 @@ export class BoardStore {
      * The one place the owner's board event is published: duplicate column names are made unique here.
      * @returns Event-ID des publizierten Events oder null bei Fehler
      */
-    public async publishBoardAndGetEventId(): Promise<string | null> {
+    public async publishBoardAndGetEventId(opts?: { recovered?: boolean }): Promise<string | null> {
         if (!PermissionChecks.canPublishBoard(this.getCurrentUserRole(), this.board.id)) return null;
         this.dedupeColumnNames();
-        return await this.nostrIntegration.publishBoard(this.board);
+        return await this.nostrIntegration.publishBoard(this.board, opts);
     }
 
     /**

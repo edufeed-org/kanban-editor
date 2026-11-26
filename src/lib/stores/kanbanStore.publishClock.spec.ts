@@ -1,5 +1,5 @@
 // Live defect: two board publishes in one second shared created_at; the relay kept the first (second column missing).
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import { BoardStore } from './kanbanStore.svelte';
 import { BoardRole } from '../types/sharing.js';
 import { authStore } from './authStore.svelte.js';
@@ -8,7 +8,7 @@ import { cancelPending } from './boardstore/nostr/publishClock.js';
 import { Board } from '../classes/BoardModel.js';
 import { BoardStorage } from './boardstore/storage.js';
 
-const sm = vi.hoisted(() => ({ published: [] as any[], query: null as any }));
+const sm = vi.hoisted(() => ({ published: [] as any[], relays: [] as any[], query: null as any, gate: null as Promise<void> | null }));
 vi.mock('$lib/nostr/pool', async (orig) => {
 	const { vi: v } = await import('vitest');
 	sm.query = v.fn(async (): Promise<any[]> => []);
@@ -17,9 +17,11 @@ vi.mock('$lib/nostr/pool', async (orig) => {
 vi.mock('./syncManager.svelte', async (orig) => ({
 	...(await orig<any>()),
 	getSyncManager: () => ({
-		publishOrQueue: async (e: any) => {
+		publishOrQueue: async (e: any, ...args: any[]) => {
 			const signed = { ...e, tags: e.tags.map((t: string[]) => [...t]), id: `ev-${sm.published.length}` };
 			sm.published.push(signed);
+			sm.relays.push(args[3]);
+			if (sm.gate) await sm.gate; // the relay round trip, resolved by the test
 			return signed;
 		}
 	})
@@ -47,6 +49,8 @@ describe('BoardStore: one publish per address per second', () => {
 		board = (store as any).board;
 		(store as any).nostrIntegration.ready = true;
 		sm.published = [];
+		sm.relays = [];
+		sm.gate = null;
 		sm.query.mockReset().mockResolvedValue([]);
 	});
 
@@ -380,6 +384,41 @@ describe('BoardStore: one publish per address per second', () => {
 				expect(sm.published).toHaveLength(0);
 				expect(localStorage.getItem(KEY)).toBeNull();
 			});
+		});
+
+		// I-2: recovery does not await the relay round trip, so a publish can return after the relay load
+		it('a recovered publish that returns after the relay load does not save its pre-load board copy', async () => {
+			(globalThis as any).window = globalThis; // BoardStorage persists only in a browser
+			onTestFinished(() => { delete (globalThis as any).window; });
+			const live = board.columns[0].addCard({ heading: 'Now' });
+			const ref = `30301:${HEX}:${board.id}`;
+			const other = new Board({ name: 'Other', author: HEX, columns: [{ name: 'Col', cards: [{ heading: 'C' }] }] });
+			const otherCard = other.columns[0].cards[0];
+			BoardStorage.saveBoard(other);
+			store_({
+				[ref]: { template: tpl(30301, [['d', board.id]]), after: 0 },
+				[`30302:${HEX}:${live.id}`]: { template: tpl(30302, [['d', live.id], ['a', ref]]), after: 0 },
+				[`30302:${HEX}:gone`]: { template: tpl(30302, [['d', 'gone'], ['a', ref], ['title', 'Gone'], ['s', 'x'], ['rank', '0'], ['archived', '1'], ['binned']]), after: 0 },
+				[`30302:${HEX}:${otherCard.id}`]: { template: tpl(30302, [['d', otherCard.id], ['a', `30301:${HEX}:${other.id}`]]), after: 0 }
+			});
+			let roundTrip!: () => void;
+			sm.gate = new Promise<void>((r) => (roundTrip = r));
+
+			await store.recoverPendingPublishes();
+			await vi.advanceTimersByTimeAsync(10);
+			expect(sm.published).toHaveLength(4); // all handed over, none returned yet
+			// the relay load: stores newer versions and replaces the active board object
+			const loaded = new Board({ id: board.id, name: 'From the relay load', author: HEX });
+			BoardStorage.saveBoard(loaded);
+			(store as any).board = loaded;
+			other.name = 'Other, newer from the relay load';
+			BoardStorage.saveBoard(other);
+
+			roundTrip();
+			await vi.advanceTimersByTimeAsync(10);
+			expect(BoardStorage.loadBoard(board.id)?.name).toBe('From the relay load');
+			expect((store as any).board).toBe(loaded);
+			expect(BoardStorage.loadBoard(other.id)?.name).toBe('Other, newer from the relay load');
 		});
 
 		it('a record of a board that no longer exists is dropped, nothing is published', async () => {

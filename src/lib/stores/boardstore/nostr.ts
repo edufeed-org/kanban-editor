@@ -521,10 +521,10 @@ export class NostrIntegration {
      * Publiziert Board zu Nostr
      * @returns Event-ID des publizierten Events oder null bei Fehler
      */
-    public async publishBoard(board: Board): Promise<string | null> {
+    public async publishBoard(board: Board, opts?: { recovered?: boolean }): Promise<string | null> {
         if (!this.ready) return null;
         const address = `30301:${signerPubkey()}:${board.id}`;
-        return (await publishOncePerSecond(address, () => boardToNostrEvent(board), (e) => publishBoardImpl(board, e))) ?? null;
+        return (await publishOncePerSecond(address, () => boardToNostrEvent(board), (e) => publishBoardImpl(board, e, opts?.recovered))) ?? null;
     }
 
     /**
@@ -533,7 +533,7 @@ export class NostrIntegration {
      * s-Tag: Column-Name (NIP-100 v2)
      * - rank: Position in der Spalte
      */
-    public async publishCard(board: Board, cardId: string, opts?: { archived?: boolean; freshCreatedAt?: boolean }): Promise<void> {
+    public async publishCard(board: Board, cardId: string, opts?: { archived?: boolean; freshCreatedAt?: boolean; recovered?: boolean }): Promise<void> {
         if (!this.ready) return;
 
         try {
@@ -559,7 +559,7 @@ export class NostrIntegration {
                 return event;
             };
             const address = `30302:${signerPubkey()}:${cardId}`;
-            await publishOncePerSecond(address, build, (event) => this.sendCard(board, card, event));
+            await publishOncePerSecond(address, build, (event) => this.sendCard(board, card, event, opts?.recovered));
         } catch (error) {
             console.error(`❌ Error publishing card ${cardId}:`, error);
         }
@@ -633,7 +633,7 @@ export class NostrIntegration {
                 } else if (!PermissionChecks.canEditCard(board.getUserRole(me))) {
                     started = null;
                 } else if (board.findCardAndColumn(id)) {
-                    started = this.publishCard(board, id, { freshCreatedAt: true });
+                    started = this.publishCard(board, id, { freshCreatedAt: true, recovered: true });
                 } else {
                     const tags = recoveredTombstoneTags(template, id, `30301:${board.author}:${board.id}`);
                     const state = tags?.find((t) => t[0] === 'state')?.[1] as Card['publishState'];
@@ -641,7 +641,7 @@ export class NostrIntegration {
                     started = tags && publishOncePerSecond(
                         address,
                         () => ({ kind: EVENT_KINDS.CARD, content: '', tags: tags.map((t) => [...t]), created_at: Math.floor(Date.now() / 1000) }),
-                        (event) => this.sendCard(board, stub, event)
+                        (event) => this.sendCard(board, stub, event, true)
                     );
                 }
                 if (started) started.catch(failed);
@@ -652,7 +652,8 @@ export class NostrIntegration {
         }
     }
 
-    private async sendCard(board: Board, card: Pick<Card, 'id' | 'publishState' | 'eventId'>, event: EventTemplate): Promise<void> {
+    /** `recovered`: started by recovery, may return after the relay load replaced `board`: nothing is saved then. */
+    private async sendCard(board: Board, card: Pick<Card, 'id' | 'publishState' | 'eventId'>, event: EventTemplate, recovered = false): Promise<void> {
         try {
             // ⚡ WICHTIG: Card erbt publishState vom Board!
             // Wenn Board öffentlich ist, soll Card auch auf öffentlichen Relays landen.
@@ -679,7 +680,7 @@ export class NostrIntegration {
             );
 
             // ⚡ NEU: Event-ID erfassen nach erfolgreichem Publish!
-            if (publishedEvent?.id) {
+            if (publishedEvent?.id && !recovered) {
                 card.eventId = publishedEvent.id;
                 
                 // ⚡ KRITISCH: Speichere eventId SOFORT zu localStorage!
