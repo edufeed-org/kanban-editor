@@ -280,6 +280,53 @@ describe('AuthStore (unit)', () => {
 		expect(currentSigner()).not.toBeNull();
 	});
 
+	// I2: only known signer types are restored; demo only when the config allows it
+	describe('restore by signer type', () => {
+		const plant = (signerType: string, pubkey: string) =>
+			persistedStores.get('nostr-user-session').set({
+				pubkey, npub: 'npub-x', profile: { name: 'Planted' }, signerType, lastLogin: Date.now(), expires: Date.now() + 60_000
+			});
+		const demoConfig = (enabled: boolean) => localStorage.setItem('kanban-config', JSON.stringify({ allow_demo_session: { enabled } }));
+
+		for (const type of ['evil', '', 'NIP07']) {
+			it(`unknown signerType ${JSON.stringify(type)}: dropped, logged out, stored session cleared`, async () => {
+				plant(type, 'f'.repeat(64));
+				const restored = new AuthStore();
+				await restored.restoreSession();
+				expect(restored.currentUser).toBeNull();
+				expect(storedSession()).toBeNull();
+			});
+		}
+
+		it('demo with demo sessions disabled (or not configured): dropped', async () => {
+			for (const configure of [() => demoConfig(false), () => localStorage.removeItem('kanban-config')]) {
+				configure();
+				plant('demo', 'demo-abc12345');
+				const restored = new AuthStore();
+				await restored.restoreSession();
+				expect(restored.currentUser).toBeNull();
+				expect(storedSession()).toBeNull();
+			}
+		});
+
+		it('demo with demo sessions enabled: restored', async () => {
+			demoConfig(true);
+			plant('demo', 'demo-abc12345');
+			const restored = new AuthStore();
+			await restored.restoreSession();
+			expect(restored.getPubkey()).toBe('demo-abc12345');
+		});
+
+		it('demo with a pubkey that is not a demo id: dropped even when enabled', async () => {
+			demoConfig(true);
+			plant('demo', 'f'.repeat(64));
+			const restored = new AuthStore();
+			await restored.restoreSession();
+			expect(restored.currentUser).toBeNull();
+			expect(storedSession()).toBeNull();
+		});
+	});
+
 	it('logout clears the signer and the nsec', async () => {
 		await store.loginWithNsec(nip19.nsecEncode(generateSecretKey()));
 		await store.logout();

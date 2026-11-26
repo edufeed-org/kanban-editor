@@ -481,6 +481,20 @@ export class AuthStore {
           return;
         }
 
+        // Stored sessions are untrusted: an unknown signer type, or a demo session the config does not allow (or
+        // with a non-demo pubkey), is dropped instead of restored without a signer
+        const known = ["nip07", "nsec", "nip46", "demo"].includes(stored.signerType);
+        const demoOk = stored.signerType !== "demo" || (this.isDemoSessionAllowed() && /^demo-/.test(stored.pubkey));
+        if (!known || !demoOk) {
+          console.warn(`⚠️ Stored session with signer type ${JSON.stringify(stored.signerType)} not restored`);
+          await this.logout();
+          return;
+        }
+
+        // NIP-46: restored WITHOUT a signer and WITHOUT any pubkey check (the bunker is not reconnected after a
+        // reload), so this session is unverified and display-only; nothing can be signed until a new login.
+        // Changing this is a pending product decision.
+
         // CRITICAL PRE-CHECK: For nsec logins, verify nsec exists in sessionStorage
         // If not found, logout immediately before attempting any restoration
         if (stored.signerType === "nsec") {
