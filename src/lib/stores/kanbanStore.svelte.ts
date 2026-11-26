@@ -896,12 +896,12 @@ export class BoardStore {
     private publishRecoveredBoard(board: Board): Promise<unknown> | null {
         const me = authStore.getPubkey();
         if (!me || board.author !== me || !PermissionChecks.canPublishBoard(board.getUserRole(me))) return null;
-        if (board === this.board) return this.publishBoardAndGetEventId({ recovered: true });
-        // dedupeColumnNames works on the active board: a stored board with duplicate names is not published here (record
-        // dropped); it goes out with the owner's next edit of that board (opening it dedupes only legacy boards)
+        // Recovery never de-duplicates column names (dedupeColumnNames would start normal card publishes): a board with
+        // duplicates is not published here (record dropped); it goes out with the owner's next edit or the legacy migration
         const names = board.columns.map((c) => c.name.trim().toLowerCase());
         // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local scratch set, not UI state
         if (new Set(names).size !== names.length) return null;
+        if (board === this.board) return this.publishBoardAndGetEventId({ recovered: true });
         return this.nostrIntegration.publishBoard(board, { recovered: true });
     }
 

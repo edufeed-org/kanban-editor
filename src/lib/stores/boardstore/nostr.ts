@@ -36,7 +36,6 @@ import { toast } from 'svelte-sonner';
 import { isBoardTombstoned } from './deletedBoards.js';
 import { PermissionChecks } from '../../utils/permissionCheck.js';
 
-// Tags cardToNostrEvent can produce, with their arity: a recovered tombstone is signed with these only
 /**
  * The tags of a stored card tombstone template, or null when it is not one: kind 30302, empty content, exactly one
  * `d` = the address id, `a` = the board ref, `title` (<= 500 chars), `s` (<= 200), `rank` (integer), tombstone tags

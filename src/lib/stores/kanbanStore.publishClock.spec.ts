@@ -450,6 +450,20 @@ describe('BoardStore: one publish per address per second', () => {
 			expect(BoardStorage.loadBoard(other.id)?.name).toBe('Other, newer from the relay load');
 		});
 
+		it('the active board with duplicate column names: nothing published, no de-duplication, record dropped', async () => {
+			board.columns[0].addCard({ heading: 'C' });
+			board.addColumn({ name: board.columns[0].name });
+			const dedupe = vi.spyOn(store, 'dedupeColumnNames');
+			const batch = vi.spyOn(store, 'publishCardsBatch');
+			store_({ [`30301:${HEX}:${board.id}`]: { template: tpl(30301, [['d', board.id]]), after: 0 } });
+			await store.recoverPendingPublishes();
+			await vi.advanceTimersByTimeAsync(1500);
+			expect(sm.published).toHaveLength(0);
+			expect(dedupe).not.toHaveBeenCalled();
+			expect(batch).not.toHaveBeenCalled();
+			expect(localStorage.getItem(KEY)).toBeNull();
+		});
+
 		// M-1: records are gated on `me`'s role; a different account must not sign them
 		describe('the account changes while recovery waits', () => {
 			const switchAccount = () => {
