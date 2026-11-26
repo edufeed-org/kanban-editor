@@ -271,6 +271,26 @@ describe('BoardStore: one publish per address per second', () => {
 				expect(sm.published.filter((e) => e.kind === 30301)).toHaveLength(1);
 			});
 
+			// I-1: a stored `after` is untrusted and can lie in the future (clock moved back, planted record)
+			it('a record stamped far in the future: recovery proceeds within ~1 s', async () => {
+				store_({ [`30301:${HEX}:${board.id}`]: { template: tpl(30301, [['d', board.id]]), after: nowSec() + 1_000_000 } });
+				let done = false;
+				void store.recoverPendingPublishes().then(() => (done = true));
+				await vi.advanceTimersByTimeAsync(1000);
+				expect(done).toBe(true);
+				expect(sm.published.filter((e) => e.kind === 30301)).toHaveLength(1);
+			});
+
+			it('a record stamped in the future is still dropped when the relay has a version newer than now', async () => {
+				store_({ [`30301:${HEX}:${board.id}`]: { template: tpl(30301, [['d', board.id]]), after: nowSec() + 1_000_000 } });
+				sm.query.mockResolvedValueOnce([relayEv(30301, board.id, nowSec() + 5)]);
+				const done = store.recoverPendingPublishes();
+				await vi.advanceTimersByTimeAsync(1500);
+				await done;
+				expect(sm.published).toHaveLength(0);
+				expect(localStorage.getItem(KEY)).toBeNull();
+			});
+
 			it('finishes (relay check, events built) before the relay load starts', async () => {
 				const nostr = (store as any).nostrIntegration;
 				const order: string[] = [];

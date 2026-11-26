@@ -68,7 +68,8 @@ export function pendingPublishes(pubkey: string): ({ address: string } & Pending
 	for (const [address, r] of mine) if (!isPendingRecord(address, r)) writeRecord(address, null);
 	return mine
 		.filter((e): e is [string, PendingRecord] => isPendingRecord(e[0], e[1]))
-		.map(([address, r]) => ({ address, template: r.template, after: r.after }));
+		// capped at now: a future stamp (clock moved back, planted record) would block the start and beat the relay check
+		.map(([address, r]) => ({ address, template: r.template, after: Math.min(r.after, nowSec()) }));
 }
 
 /** Forgets the stored record of an address without publishing it. */
