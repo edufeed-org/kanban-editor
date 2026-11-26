@@ -67,7 +67,7 @@ Published by the owner or a maintainer.
         ["name", "<author display name>"],      // ext
         ["color", "..."], ["image", "..."], ["state", "..."],  // ext
         ["ts", "<updated-at-ms>"],              // ext, last-write-wins tiebreak
-        ["archived", "1"]                       // ext, tombstone (see Delete)
+        ["archived", "1"], ["binned"]           // ext, tombstone (see Delete)
     ]
 }
 ```
@@ -76,7 +76,7 @@ Published by the owner or a maintainer.
 - **Column** is resolved from `s`: exact name, then case-insensitive name, then legacy column id, then the legacy `col_label`. On a miss a card that already exists locally keeps its column; a new card goes to the first column.
 - **Board reference** is the `a` tag whose value starts with `30301:` (tracker cards may carry a second `a` tag).
 - **Tracker cards** (any `k` tag) are skipped by the loader for now.
-- **Delete** = republish with `["archived","1"]`; archived cards are hidden. No NIP-09 kind 5: an `a`-addressed deletion would also remove the tombstone just published at the same address, and other maintainers' older versions would resurface. Limit: Kanbanstr has no archive concept and keeps showing archived cards.
+- **Delete** = republish with BOTH `["archived","1"]` (NoorNote) and `["binned"]` (Kanbanstr); neither tag is in the NIP-100 draft. A card is hidden when its winning version carries either tag; a newer version without them restores it. No NIP-09 kind 5: an `a`-addressed deletion would also remove the tombstone just published at the same address, and other maintainers' older versions would resurface.
 - **Column rename** (owner only) republishes the board and every card in that column with the new `s` and a fresh `ts`.
 - Card `p` tags are assignees only (metadata), NOT edit permission. Only the board's `p` tags (maintainers) grant write permission.
 - Legacy tags are still read, never written: `col_label` (column fallback), `label`, `r` (links), `comment-count`, role element on `p`.
@@ -419,7 +419,8 @@ This is the event that gets published to relays.
 | `s` | 30302 | Column reference (column NAME) | `"In Progress"` |
 | `alt` | 30301, 30302 | Human-readable summary (NIP-31) | `"Kanban card: ..."` |
 | `author` | 30302 | Original author pubkey (ext) | `"82341f..."` |
-| `archived` | 30302 | Delete tombstone (ext) | `"1"` |
+| `archived` | 30302 | Delete tombstone (ext, NoorNote) | `"1"` |
+| `binned` | 30302 | Delete tombstone (ext, Kanbanstr, no value) | `["binned"]` |
 | `p` | 30301, 30302, 30303 | Pubkey (board: maintainer, never the owner; card: assignee) | `"82341f..."` |
 | `u` | 30302 | URL attachment (title as 3rd element) | `["u", "https://...", "Title"]` |
 | `expires` | 20001 | Expiration timestamp | `"1730000300"` |

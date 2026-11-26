@@ -389,7 +389,7 @@ Die Klassenstruktur wird auf Nostr Events gemäß **Kanban-NIP** (NIP-30301/3030
 |----------------|------------------|-----------|--------------|
 | `Board` | 30301 | Parametrized Replaceable | Board-Definition mit Spalten |
 | `Column` | - | Tag in 30301 | `["col", "id", "name", "order", "color"]` (Karten referenzieren die Spalte per **Name** im `s`-Tag) |
-| `Card` | 30302 | Parametrized Replaceable | Einzelne Karte; Löschen = Tombstone `["archived","1"]` (kein Kind 5) |
+| `Card` | 30302 | Parametrized Replaceable | Einzelne Karte; Löschen = Tombstone `["archived","1"]` + `["binned"]` (kein Kind 5) |
 | `Comment` | 1111 | Regular | NIP-22 Comment mit `A`/`a`-Referenz auf die Card (Legacy Kind 1 wird weiter gelesen) |
 | `publishState` | - | Custom Tag | `["state", "draft|published|archived"]` |
 
@@ -436,7 +436,7 @@ Das `publishState` Feld wird als **Custom Tag** im Nostr Event gespeichert:
 ["state", "draft"]
 ```
 
-Davon getrennt ist der Lösch-Tombstone einer Karte: `["archived","1"]` (Kind 30302), siehe Event-Mapping. `publishState: 'archived'` ist ein Veröffentlichungsstatus und löscht die Karte nicht.
+Davon getrennt ist der Lösch-Tombstone einer Karte (Kind 30302): geschrieben werden `["archived","1"]` (NoorNote) und `["binned"]` (Kanbanstr); eine Karte gilt als gelöscht, wenn ihre gewinnende Version eines der beiden Tags trägt, siehe Event-Mapping. `publishState: 'archived'` ist ein Veröffentlichungsstatus und löscht die Karte nicht.
 
 **Wichtig:** Nicht alle Nostr-Clients werden dieses Tag unterstützen. Draft-Events sollten optional gar nicht publiziert werden (nur lokal speichern).
 

@@ -181,8 +181,7 @@ Findings, ordered by damage.
    the card. v2 queries all possible coordinates. NoorNote does the same.
 4. **NIP-09 cannot delete a multi-author card.** A kind 5 only removes the
    signer's own version; other maintainers' versions resurface. Hence the
-   `archived` tombstone. Limit: Kanbanstr has no delete or archive concept
-   and will keep showing archived cards.
+   tombstone (`archived` + Kanbanstr's `binned`, see Card → Delete).
 5. **Multi-value `t` tag.** `["t","a","b","c"]` — relays index only the
    first value. v2 writes one `t` per value.
 6. **Kind 1 comments leak into social feeds** and lack `K`/`k`. Fixed by
