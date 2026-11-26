@@ -81,6 +81,31 @@ describe('BoardStore column names (NIP-100: s carries the name)', () => {
 
 		expect(board.findCardAndColumn('late-card')?.column.id).toBe('col-later');
 	});
+
+	it('a queued card is only ever placed on the board its event belongs to', () => {
+		const later = (b: any) => ({
+			id: b.id,
+			name: b.name,
+			author: b.author,
+			columns: [...b.columns.map((c: any) => ({ id: c.id, name: c.name })), { id: `later-${b.id}`, name: 'Later' }],
+			updatedAt: Date.now() + 60_000,
+		}) as any;
+		const xId = board.id;
+		(store as any).boardIds = [...(store as any).boardIds, xId];
+		(store as any).triggerUpdate({ publish: false });
+		store.upsertCardFromNostr({ id: 'late-card', heading: 'L', columnId: 'Later', boardRef: `30301:pk:${xId}` } as any);
+
+		store.createBoard('Y');
+		const y = (store as any).board;
+		expect(y.id).not.toBe(xId);
+		store.upsertBoardFromNostr(later(y));
+		expect(y.findCardAndColumn('late-card')).toBeNull();
+
+		// back on X (server env has no localStorage, so loadBoard cannot restore it)
+		(store as any).board = board;
+		store.upsertBoardFromNostr(later(board));
+		expect(board.findCardAndColumn('late-card')?.column.id).toBe(`later-${xId}`);
+	});
 });
 
 describe('BoardStore column edits are owner-only', () => {

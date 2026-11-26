@@ -1858,28 +1858,36 @@ export class BoardStore {
     private pendingSyncMovedCardIds = new Set<string>();
     private lastDnDSyncAbortToastAt = 0;
     public dndSyncAbortToken = $state(0);
-    private pendingCardEventsByColumn = new Map<string, CardProps[]>();
+    // board id → raw `s` value → cards waiting for that column (in memory only)
+    private pendingCardEventsByColumn = new Map<string, Map<string, CardProps[]>>();
     private demoBoardLoadInProgress = false; // Non-reactive flag (NOT $state!)
 
     private queuePendingCard(cardProps: CardProps): void {
         const columnId = (cardProps as any).columnId as string | undefined;
         if (!columnId) return;
 
-        const existing = this.pendingCardEventsByColumn.get(columnId) || [];
-        const next = existing.filter(c => c.id !== cardProps.id);
+        // The board comes from the event's `30301:<pubkey>:<boardId>` a tag
+        const boardRef = (cardProps as any).boardRef as string | undefined;
+        const boardId = boardRef?.split(':').slice(2).join(':') || this.board.id;
+        let byColumn = this.pendingCardEventsByColumn.get(boardId);
+        // eslint-disable-next-line svelte/prefer-svelte-reactivity -- interne Warteschlange, nicht UI-State
+        if (!byColumn) this.pendingCardEventsByColumn.set(boardId, (byColumn = new Map()));
+        const next = (byColumn.get(columnId) || []).filter(c => c.id !== cardProps.id);
         next.push(cardProps);
-        this.pendingCardEventsByColumn.set(columnId, next);
+        byColumn.set(columnId, next);
     }
 
     private flushPendingCardsForColumn(columnId: string): boolean {
         // Queue keys are raw `s` values (column name, or legacy id)
         let didFlush = false;
-        for (const [key, pending] of this.pendingCardEventsByColumn) {
+        const byColumn = this.pendingCardEventsByColumn.get(this.board.id);
+        if (!byColumn) return false;
+        for (const [key, pending] of byColumn) {
             if (this.board.findColumnByStatus(key)?.id !== columnId) continue;
             for (const cardProps of pending) {
                 BoardOperations.upsertCardFromNostr(this.board, { ...cardProps, columnId });
             }
-            this.pendingCardEventsByColumn.delete(key);
+            byColumn.delete(key);
             didFlush = didFlush || pending.length > 0;
         }
         return didFlush;
