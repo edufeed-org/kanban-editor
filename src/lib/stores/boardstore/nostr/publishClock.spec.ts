@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EventTemplate } from 'nostr-tools';
-import { cancelPending, publishOncePerSecond, seenCreatedAt } from './publishClock.js';
+import { cancelPending, pendingPublishes, publishOncePerSecond, seenCreatedAt } from './publishClock.js';
 
 const T0 = Date.parse('2026-01-01T00:00:10.200Z');
 const sec = (ms: number) => Math.floor(ms / 1000);
@@ -89,5 +89,47 @@ describe('publishOncePerSecond', () => {
 		await vi.advanceTimersByTimeAsync(1000);
 		await p4;
 		expect(sent.map((e) => e.content)).toEqual(['1', '4']);
+	});
+
+	describe('pending record (survives a reload)', () => {
+		const KEY = 'nostr-pending-publishes-v1';
+		const me = 'me';
+		beforeEach(() => localStorage.removeItem(KEY));
+
+		it('a deferred request writes the record synchronously; a later request replaces its template; firing removes it', async () => {
+			const a = addr();
+			await publishOncePerSecond(a, build('1'), send);
+			expect(pendingPublishes(me)).toEqual([]); // immediate publish: no record
+			const p2 = publishOncePerSecond(a, build('2'), send);
+			expect(pendingPublishes(me)).toEqual([{ address: a, template: expect.objectContaining({ content: '2' }), after: sec(T0) }]);
+			const p3 = publishOncePerSecond(a, build('3'), send);
+			expect(pendingPublishes(me)).toEqual([{ address: a, template: expect.objectContaining({ content: '3' }), after: sec(T0) }]);
+			await vi.advanceTimersByTimeAsync(1000);
+			await Promise.all([p2, p3]);
+			expect(pendingPublishes(me)).toEqual([]);
+			expect(localStorage.getItem(KEY)).toBeNull();
+		});
+
+		it('cancelPending removes the record', async () => {
+			const a = addr();
+			await publishOncePerSecond(a, build('1'), send);
+			void publishOncePerSecond(a, build('2'), send);
+			expect(pendingPublishes(me)).toHaveLength(1);
+			cancelPending(a);
+			expect(pendingPublishes(me)).toEqual([]);
+		});
+
+		it('pendingPublishes only returns addresses of the given pubkey', async () => {
+			const a = addr();
+			const theirs = '30302:other:c1';
+			for (const x of [a, theirs]) {
+				await publishOncePerSecond(x, build('1'), send);
+				void publishOncePerSecond(x, build('2'), send);
+			}
+			expect(pendingPublishes(me).map((r) => r.address)).toEqual([a]);
+			expect(pendingPublishes('other').map((r) => r.address)).toEqual([theirs]);
+			cancelPending(a);
+			cancelPending(theirs);
+		});
 	});
 });

@@ -12,6 +12,55 @@ const pending = new Map<
 
 const nowSec = () => Math.floor(Date.now() / 1000);
 
+// A deferred publish is mirrored synchronously to localStorage so a reload/close inside the wait cannot lose it:
+// the next start republishes it (NostrIntegration.recoverPendingPublishes). `after` is the created_at already
+// used for that address, so the republish after a quick reload still gets a strictly greater one.
+const PENDING_KEY = 'nostr-pending-publishes-v1';
+type PendingRecord = { template: EventTemplate; after: number };
+
+function readRecords(): Record<string, PendingRecord> {
+	try {
+		return JSON.parse(globalThis.localStorage?.getItem(PENDING_KEY) ?? '{}') ?? {};
+	} catch {
+		return {};
+	}
+}
+
+function writeRecord(address: string, record: PendingRecord | null): void {
+	try {
+		const records = readRecords();
+		if (record) records[address] = record;
+		else if (!(address in records)) return;
+		else delete records[address];
+		if (Object.keys(records).length) globalThis.localStorage?.setItem(PENDING_KEY, JSON.stringify(records));
+		else globalThis.localStorage?.removeItem(PENDING_KEY);
+	} catch {
+		// storage unavailable or full: the in-memory timer still publishes
+	}
+}
+
+function recordRequest(address: string, build: () => EventTemplate | null): void {
+	if (!address.split(':')[1]) return; // no signer: nothing would be published anyway
+	try {
+		const template = build();
+		if (template) writeRecord(address, { template, after: lastSec.get(address) ?? 0 });
+	} catch {
+		// the deferred build reports the error when it runs
+	}
+}
+
+/** Deferred publishes a previous page of this browser never handed to the publish path, for one pubkey. */
+export function pendingPublishes(pubkey: string): ({ address: string } & PendingRecord)[] {
+	return Object.entries(readRecords())
+		.filter(([address, r]) => address.split(':')[1] === pubkey && r?.template)
+		.map(([address, r]) => ({ address, template: r.template, after: r.after ?? 0 }));
+}
+
+/** Forgets the stored record of an address without publishing it. */
+export function dropPendingPublish(address: string): void {
+	writeRecord(address, null);
+}
+
 /** Record a created_at already on the relay for one of our addresses (capped at now: never wait on a future stamp). */
 export function seenCreatedAt(address: string, createdAt: number): void {
 	const sec = Math.min(createdAt, nowSec());
@@ -20,6 +69,7 @@ export function seenCreatedAt(address: string, createdAt: number): void {
 
 function fire<T>(address: string, build: () => EventTemplate | null, send: (e: EventTemplate) => Promise<T>): Promise<T | undefined> {
 	const event = build();
+	writeRecord(address, null); // handed to the publish path (or nothing left to publish)
 	if (!event) return Promise.resolve(undefined);
 	const now = nowSec();
 	event.created_at = Math.max(Math.min(event.created_at, now), (lastSec.get(address) ?? 0) + 1);
@@ -40,12 +90,13 @@ export function publishOncePerSecond<T>(
 	if (queued) {
 		queued.build = build;
 		queued.send = send;
+		recordRequest(address, build);
 		return queued.done as Promise<T | undefined>;
 	}
 	const last = lastSec.get(address) ?? 0;
 	if (last < nowSec()) return fire(address, build, send);
 
-	// shortcut: a publish deferred by <1s is lost if the tab closes in that window; the state is still in localStorage and goes out with the next publish of that address
+	recordRequest(address, build);
 	const entry = { build, send } as NonNullable<ReturnType<typeof pending.get>>;
 	entry.done = new Promise((resolve, reject) => {
 		const timer = setTimeout(() => {
@@ -66,4 +117,5 @@ export function publishOncePerSecond<T>(
 export function cancelPending(address: string): void {
 	pending.get(address)?.cancel();
 	pending.delete(address);
+	writeRecord(address, null);
 }

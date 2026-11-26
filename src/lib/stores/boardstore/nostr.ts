@@ -15,7 +15,7 @@ import { BoardStorage } from './storage.js';
 import { getCurrentPubkeyOrNull, hasCurrentPubkey } from './nostr/auth.js';
 import { loadProcessedDeletions } from './nostr/deletionEventsCache.js';
 import { capDeletionMs, unixSecondsToMs, unknownTimestampToMs } from './nostr/time.js';
-import { cancelPending, publishOncePerSecond, seenCreatedAt } from './nostr/publishClock.js';
+import { cancelPending, dropPendingPublish, pendingPublishes, publishOncePerSecond, seenCreatedAt } from './nostr/publishClock.js';
 import { boardToNostrEvent } from '../../utils/nostrEvents.js';
 import {
     loadComments as loadCommentsImpl,
@@ -504,7 +504,7 @@ export class NostrIntegration {
      * s-Tag: Column-Name (NIP-100 v2)
      * - rank: Position in der Spalte
      */
-    public async publishCard(board: Board, cardId: string, opts?: { archived?: boolean }): Promise<void> {
+    public async publishCard(board: Board, cardId: string, opts?: { archived?: boolean; freshCreatedAt?: boolean }): Promise<void> {
         if (!this.ready) return;
 
         try {
@@ -525,7 +525,9 @@ export class NostrIntegration {
                 const rank = now === atRequest ? requestRank : now.column.cards.indexOf(now.card);
                 // ⚠️ FIX: boardRef muss Kind 30301 sein (nicht 30302!)
                 const boardRef = `30301:${board.author || 'unknown'}:${board.id}`;
-                return cardToNostrEvent(card, board.statusFor(now.column), rank, boardRef, opts);
+                const event = cardToNostrEvent(card, board.statusFor(now.column), rank, boardRef, opts);
+                if (opts?.freshCreatedAt) event.created_at = Math.floor(Date.now() / 1000);
+                return event;
             };
             const address = `30302:${signerPubkey()}:${cardId}`;
             await publishOncePerSecond(address, build, (event) => this.sendCard(board, card, event));
@@ -534,7 +536,43 @@ export class NostrIntegration {
         }
     }
 
-    private async sendCard(board: Board, card: Card, event: EventTemplate): Promise<void> {
+    /**
+     * Republishes the deferred publishes a previous page of this browser recorded but never sent (reload or close
+     * inside the one-second wait). Only the signer's own addresses; others stay stored. Built from the current local
+     * state when the board/card still exists, else (a deleted card: its tombstone) from the stored template.
+     * created_at is now and above the stamp the previous page already used.
+     */
+    public async recoverPendingPublishes(findBoard: (boardId: string) => Board | null): Promise<void> {
+        const me = signerPubkey();
+        if (!this.ready || !me) return;
+        await Promise.all(pendingPublishes(me).map(async ({ address, template, after }) => {
+            try {
+                seenCreatedAt(address, after);
+                const [kind, , id] = address.split(':');
+                const boardId = kind === '30301' ? id : template.tags.find((t) => t[0] === 'a')?.[1]?.split(':')[2];
+                const board = boardId ? findBoard(boardId) : null;
+                // board deleted since: republishing would resurrect it
+                if (!board) return dropPendingPublish(address);
+                if (kind === '30301') {
+                    await this.publishBoard(board);
+                } else if (board.findCardAndColumn(id)) {
+                    await this.publishCard(board, id, { freshCreatedAt: true });
+                } else {
+                    const state = template.tags.find((t) => t[0] === 'state')?.[1] as Card['publishState'];
+                    const stub = { id, publishState: state } as Pick<Card, 'id' | 'publishState' | 'eventId'>;
+                    await publishOncePerSecond(
+                        address,
+                        () => ({ ...template, tags: template.tags.map((t) => [...t]), created_at: Math.floor(Date.now() / 1000) }),
+                        (event) => this.sendCard(board, stub, event)
+                    );
+                }
+            } catch (error) {
+                console.warn(`[NostrIntegration] recovering ${address} failed:`, error);
+            }
+        }));
+    }
+
+    private async sendCard(board: Board, card: Pick<Card, 'id' | 'publishState' | 'eventId'>, event: EventTemplate): Promise<void> {
         try {
             // ⚡ WICHTIG: Card erbt publishState vom Board!
             // Wenn Board öffentlich ist, soll Card auch auf öffentlichen Relays landen.

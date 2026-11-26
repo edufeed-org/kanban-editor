@@ -147,4 +147,66 @@ describe('BoardStore: one publish per address per second', () => {
 		expect(t).toContainEqual(['archived', '1']);
 		expect(t).toContainEqual(['binned']);
 	});
+
+	describe('recover deferred publishes a previous page never sent', () => {
+		const KEY = 'nostr-pending-publishes-v1';
+		const nowSec = () => Math.floor(Date.now() / 1000);
+		const store_ = (records: Record<string, unknown>) => localStorage.setItem(KEY, JSON.stringify(records));
+		const tpl = (kind: number, tags: string[][]) => ({ kind, created_at: nowSec() - 5, tags, content: '' });
+
+		let k = 0;
+		beforeEach(() => {
+			vi.setSystemTime(T0 + 60_000 * ++k); // the demo board id repeats across tests: keep its publish clock clear
+			vi.spyOn(authStore, 'getPubkeySafe').mockReturnValue(HEX);
+			vi.spyOn(authStore, 'getPubkey').mockReturnValue(HEX);
+			board.author = HEX;
+		});
+
+		it('publishes the current user\'s records from current state, a deleted card from its stored tombstone, and clears them; other pubkeys stay', async () => {
+			const live = board.columns[0].addCard({ heading: 'Now' });
+			const boardRef = `30301:${HEX}:${board.id}`;
+			const otherAddr = `30302:${OTHER}:x1`;
+			const tombstoneTags = [['d', 'gone'], ['a', boardRef], ['title', 'Gone'], ['s', 'x'], ['rank', '0'], ['ts', '1234'], ['archived', '1'], ['binned']];
+			store_({
+				[`30301:${HEX}:${board.id}`]: { template: tpl(30301, [['d', board.id], ['title', 'stale']]), after: 0 },
+				[`30302:${HEX}:${live.id}`]: { template: tpl(30302, [['d', live.id], ['a', boardRef], ['title', 'Stale']]), after: 0 },
+				[`30302:${HEX}:gone`]: { template: tpl(30302, tombstoneTags), after: 0 },
+				[otherAddr]: { template: tpl(30302, [['d', 'x1']]), after: 0 }
+			});
+
+			await store.recoverPendingPublishes();
+			await vi.advanceTimersByTimeAsync(1500);
+
+			const b = sm.published.filter((e) => e.kind === 30301);
+			expect(b).toHaveLength(1);
+			expect(tag(b[0], 'title')).toBe(board.name); // current state, not 'stale'
+			const liveEv = sm.published.find((e) => e.kind === 30302 && tag(e, 'd') === live.id);
+			expect(tag(liveEv, 'title')).toBe('Now');
+			const gone = sm.published.find((e) => e.kind === 30302 && tag(e, 'd') === 'gone');
+			expect(gone.tags).toEqual(tombstoneTags); // stored template, ts tag kept
+			for (const e of [b[0], liveEv, gone]) expect(e.created_at).toBe(nowSec() - 1); // fresh: the second recovery ran in
+			expect(sm.published.some((e) => tag(e, 'd') === 'x1')).toBe(false);
+			expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ [otherAddr]: expect.anything() });
+		});
+
+		it('a record whose stamp is already this second waits for the next second (no tie on the relay)', async () => {
+			store_({ [`30301:${HEX}:${board.id}`]: { template: tpl(30301, [['d', board.id]]), after: nowSec() } });
+			void store.recoverPendingPublishes();
+			await Promise.resolve();
+			expect(sm.published).toHaveLength(0);
+			await vi.advanceTimersByTimeAsync(1000);
+			const b = sm.published.filter((e) => e.kind === 30301);
+			expect(b).toHaveLength(1);
+			expect(b[0].created_at).toBe(nowSec()); // after + 1
+			expect(localStorage.getItem(KEY)).toBeNull();
+		});
+
+		it('a record of a board that no longer exists is dropped, nothing is published', async () => {
+			store_({ [`30301:${HEX}:missing`]: { template: tpl(30301, [['d', 'missing']]), after: 0 } });
+			await store.recoverPendingPublishes();
+			await vi.advanceTimersByTimeAsync(1500);
+			expect(sm.published).toHaveLength(0);
+			expect(localStorage.getItem(KEY)).toBeNull();
+		});
+	});
 });

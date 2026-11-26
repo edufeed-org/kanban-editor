@@ -155,13 +155,19 @@ test.describe('Authenticated Board Operations', () => {
     });
 
     test('a change made just before a reload still reaches other sessions', async ({ page, browser }) => {
-      test.fixme(true, 'BUG: a deferred (same-second) board publish is dropped when the page reloads before it fires; the reloaded page shows the change from localStorage but never republishes it');
       // The board must already be on the relay, so the first add publishes at once and only the second is deferred
       await (await openInNewSession(browser, me, boardName)).context().close();
       const addColumn = page.getByRole('button', { name: 'Neue Spalte hinzufügen' }).first();
       await expect(addColumn).toBeVisible();
-      // Both adds and the reload as one browser-side step: nothing can slip in before the deferred publish
-      await addColumn.evaluate((el: HTMLElement) => { el.click(); el.click(); location.reload(); });
+      // Both adds and the reload as one browser-side step, at the start of a second: both adds fall into that
+      // second, so the second board publish is deferred, and the reload comes long before it would fire
+      await addColumn.evaluate(async (el: HTMLElement) => {
+        await new Promise((r) => setTimeout(r, 1050 - (Date.now() % 1000)));
+        el.click();
+        await new Promise((r) => setTimeout(r, 0)); // the UI picks the next free name once it shows the first column
+        el.click();
+        location.reload();
+      });
 
       const other = await openInNewSession(browser, me, boardName);
       await expect(column(other, 'Neue Spalte 2')).toBeVisible(SYNC);
@@ -180,6 +186,35 @@ test.describe('Authenticated Board Operations', () => {
       const other = await openInNewSession(browser, me, name);
 
       await expect(card(column(other, 'Einstieg'), 'Persistent Test Card')).toBeVisible(SYNC);
+    });
+
+    test('a brand-new board whose second publish is cut off by a reload still reaches other sessions', async ({ page, browser }) => {
+      const me = newIdentity();
+      await loginAs(page, me);
+      await expect(page.getByTestId('create-board-button')).toBeEnabled();
+      // Create + add column + reload in one browser-side step at the start of a second: the board's first publish
+      // goes out at once, the column add in the same second is deferred, the reload comes before it fires
+      const sameSecond = await page.evaluate(async () => {
+        await new Promise((r) => setTimeout(r, 1050 - (Date.now() % 1000)));
+        const started = Math.floor(Date.now() / 1000);
+        (document.querySelector('[data-testid="create-board-button"]') as HTMLElement).click();
+        const title = () => document.querySelector('header [title="Klicken zum Bearbeiten"]')?.textContent?.trim();
+        const add = () => document.querySelector<HTMLElement>('[aria-label="Neue Spalte hinzufügen"]');
+        while (!location.pathname.includes('naddr1') || title() !== 'Neues Board' || !add()) await new Promise((r) => setTimeout(r, 10));
+        add()!.click();
+        const same = Math.floor(Date.now() / 1000) === started;
+        location.reload();
+        return same;
+      });
+      expect(sameSecond, 'board creation and column add fell into one second').toBe(true);
+
+      // not openInNewSession: the "Neues Board" create button would match its name pattern too
+      const other = await (await browser.newContext()).newPage();
+      await loginAs(other, me);
+      const entry = other.getByTestId('board-list-item').filter({ hasText: 'Neues Board' });
+      await expect(entry).toBeVisible(SYNC);
+      await entry.getByRole('button').first().click();
+      await expect(column(other, 'Neue Spalte')).toBeVisible(SYNC);
     });
 
     test('should publish rapid successive modifications completely', async ({ page, browser }) => {
