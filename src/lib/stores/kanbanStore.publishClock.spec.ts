@@ -421,6 +421,46 @@ describe('BoardStore: one publish per address per second', () => {
 			expect(BoardStorage.loadBoard(other.id)?.name).toBe('Other, newer from the relay load');
 		});
 
+		// M-1: records are gated on `me`'s role; a different account must not sign them
+		describe('the account changes while recovery waits', () => {
+			const switchAccount = () => {
+				vi.mocked(authStore.getPubkeySafe).mockReturnValue(OTHER);
+				vi.mocked(authStore.getPubkey).mockReturnValue(OTHER);
+			};
+			const records = () => {
+				const live = board.columns[0].addCard({ heading: 'Now' });
+				const ref = `30301:${HEX}:${board.id}`;
+				return {
+					[ref]: { template: tpl(30301, [['d', board.id]]), after: nowSec() },
+					[`30302:${HEX}:${live.id}`]: { template: tpl(30302, [['d', live.id], ['a', ref]]), after: nowSec() }
+				};
+			};
+
+			it('during the relay query: nothing published, every record kept', async () => {
+				const stored = records();
+				store_(stored);
+				sm.query.mockImplementationOnce(async () => { switchAccount(); return []; });
+				const done = store.recoverPendingPublishes();
+				await vi.advanceTimersByTimeAsync(1500);
+				await done;
+				expect(sm.published).toHaveLength(0);
+				expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual(stored);
+			});
+
+			it('during the wait for the next second: nothing published, every record kept', async () => {
+				const stored = records();
+				store_(stored);
+				const done = store.recoverPendingPublishes();
+				await vi.advanceTimersByTimeAsync(0); // relay query answered, now waiting
+				expect(sm.query).toHaveBeenCalledTimes(1);
+				switchAccount();
+				await vi.advanceTimersByTimeAsync(1500);
+				await done;
+				expect(sm.published).toHaveLength(0);
+				expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual(stored);
+			});
+		});
+
 		it('a record of a board that no longer exists is dropped, nothing is published', async () => {
 			store_({ [`30301:${HEX}:missing`]: { template: tpl(30301, [['d', 'missing']]), after: 0 } });
 			await store.recoverPendingPublishes();

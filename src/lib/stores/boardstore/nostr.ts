@@ -605,6 +605,9 @@ export class NostrIntegration {
             console.warn('[NostrIntegration] relay not reached, deferred publishes kept for the next start:', error);
             return;
         }
+        // after every await: another account may have logged in; the records stay for `me`
+        const switched = () => signerPubkey() !== me;
+        if (switched()) return;
         const covers = (e: NostrEvent, r: (typeof records)[number]) => e.kind === 5
             ? e.tags.some(([n, v]) => n === 'a' && (v === r.address || (v?.startsWith('30301:') && v.split(':')[2] === r.boardId)))
             : `${e.kind}:${e.pubkey}:${e.tags.find((t) => t[0] === 'd')?.[1]}` === r.address;
@@ -618,6 +621,7 @@ export class NostrIntegration {
         // built from the local state now, before the caller's relay load can overwrite that state
         const wait = (Math.max(0, ...fresh.map((r) => r.after)) + 1) * 1000 - Date.now();
         if (fresh.length && wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+        if (switched()) return;
 
         for (const { address, template, after, kind, id, boardId } of fresh) {
             const failed = (error: unknown) => console.warn(`[NostrIntegration] recovering ${address} failed:`, error);
