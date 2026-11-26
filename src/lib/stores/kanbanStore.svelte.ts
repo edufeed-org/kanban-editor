@@ -892,20 +892,22 @@ export class BoardStore {
         );
     }
 
-    /** A recovered board record: only the owner's own board, through the owner publish (permission + dedupe). */
-    private async publishRecoveredBoard(board: Board): Promise<boolean> {
+    /** A recovered board record: only the owner's own board, through the owner publish (permission + dedupe). null: refused. */
+    private publishRecoveredBoard(board: Board): Promise<unknown> | null {
         const me = authStore.getPubkey();
-        if (!me || board.author !== me || !PermissionChecks.canPublishBoard(board.getUserRole(me))) return false;
-        if (board === this.board) return (await this.publishBoardAndGetEventId(), true);
+        if (!me || board.author !== me || !PermissionChecks.canPublishBoard(board.getUserRole(me))) return null;
+        if (board === this.board) return this.publishBoardAndGetEventId();
         // dedupeColumnNames works on the active board: a stored board with duplicate names is published when opened
         const names = board.columns.map((c) => c.name.trim().toLowerCase());
         // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local scratch set, not UI state
-        if (new Set(names).size !== names.length) return false;
-        await this.nostrIntegration.publishBoard(board);
-        return true;
+        if (new Set(names).size !== names.length) return null;
+        return this.nostrIntegration.publishBoard(board);
     }
 
     public async loadBoardsFromNostr(): Promise<void> {
+        // First, so its relay check decides and its events are built from local state before the load (and the
+        // live subscription after it) can overwrite that state with an older relay version
+        await this.recoverPendingPublishes();
         const relayBoards = await this.nostrIntegration.loadBoardsFromNostr(
             this.board,
             (updatedBoardIds: string[], switched: boolean, newBoard?: Board) => {
@@ -977,8 +979,6 @@ export class BoardStore {
             }
         );
         this.settleDemoBoardAfterRelayLoad(relayBoards);
-        // after the load, so recovery cannot race it for the same board
-        void this.recoverPendingPublishes();
     }
 
     /**

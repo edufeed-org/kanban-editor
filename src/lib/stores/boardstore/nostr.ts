@@ -572,18 +572,20 @@ export class NostrIntegration {
      * kind 5 of ours (address or its board) newer than the record's `after` → record dropped, nothing published.
      * Otherwise built from the current local state when the board/card still exists, else (a deleted card: its
      * tombstone) from the stored template. created_at is now and above the stamp the previous page already used.
+     * Resolves once every surviving record's event is built and handed to the publish path (not when it reached
+     * the relay), so the caller can run its relay load afterwards without racing it.
      */
     private recovering: Promise<void> | null = null;
     public recoverPendingPublishes(
         findBoard: (boardId: string) => Board | null,
-        publishOwnBoard: (board: Board) => Promise<boolean>
+        publishOwnBoard: (board: Board) => Promise<unknown> | null
     ): Promise<void> {
         this.recovering ??= this.recover(findBoard, publishOwnBoard).finally(() => (this.recovering = null));
         return this.recovering;
     }
 
     /** Records are untrusted (localStorage): a board only as its owner via `publishOwnBoard`, cards only with edit rights. */
-    private async recover(findBoard: (boardId: string) => Board | null, publishOwnBoard: (board: Board) => Promise<boolean>): Promise<void> {
+    private async recover(findBoard: (boardId: string) => Board | null, publishOwnBoard: (board: Board) => Promise<unknown> | null): Promise<void> {
         const me = signerPubkey();
         if (!this.ready || !me) return;
         const records = pendingPublishes(me).map((r) => {
@@ -607,40 +609,47 @@ export class NostrIntegration {
             ? e.tags.some(([n, v]) => n === 'a' && (v === r.address || (v?.startsWith('30301:') && v.split(':')[2] === r.boardId)))
             : `${e.kind}:${e.pubkey}:${e.tags.find((t) => t[0] === 'd')?.[1]}` === r.address;
 
-        await Promise.all(records.map(async (r) => {
-            const { address, template, after, kind, id, boardId } = r;
+        const fresh = records.filter((r) => {
+            if (!onRelay.some((e) => e.pubkey === me && e.created_at > r.after && covers(e, r))) return true;
+            dropPendingPublish(r.address); // published or deleted since: the record is stale
+            return false;
+        });
+        // Wait for the second after the newest stamp: every publish below then fires at once, i.e. its event is
+        // built from the local state now, before the caller's relay load can overwrite that state
+        const wait = (Math.max(0, ...fresh.map((r) => r.after)) + 1) * 1000 - Date.now();
+        if (fresh.length && wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+
+        for (const { address, template, after, kind, id, boardId } of fresh) {
+            const failed = (error: unknown) => console.warn(`[NostrIntegration] recovering ${address} failed:`, error);
             try {
-                if (onRelay.some((e) => e.pubkey === me && e.created_at > after && covers(e, r))) {
-                    return dropPendingPublish(address); // published or deleted since: the record is stale
-                }
                 seenCreatedAt(address, after);
-                // looked up after the relay load and check: never a stale copy over what the load stored
                 const board = boardId ? findBoard(boardId) : null;
                 // board deleted since: republishing would resurrect it
-                if (!board) return dropPendingPublish(address);
+                if (!board) { dropPendingPublish(address); continue; }
+                // handed over without awaiting the relay; a publish removes the record itself
+                let started: Promise<unknown> | null;
                 if (kind === '30301') {
-                    // refused (not the owner, duplicate names): drop; a publish removes the record itself
-                    if (!(await publishOwnBoard(board))) dropPendingPublish(address);
-                    return;
+                    started = publishOwnBoard(board); // null: refused (not the owner, duplicate names)
+                } else if (!PermissionChecks.canEditCard(board.getUserRole(me))) {
+                    started = null;
+                } else if (board.findCardAndColumn(id)) {
+                    started = this.publishCard(board, id, { freshCreatedAt: true });
+                } else {
+                    const tags = recoveredTombstoneTags(template, id, `30301:${board.author}:${board.id}`);
+                    const state = tags?.find((t) => t[0] === 'state')?.[1] as Card['publishState'];
+                    const stub = { id, publishState: state } as Pick<Card, 'id' | 'publishState' | 'eventId'>;
+                    started = tags && publishOncePerSecond(
+                        address,
+                        () => ({ kind: EVENT_KINDS.CARD, content: '', tags: tags.map((t) => [...t]), created_at: Math.floor(Date.now() / 1000) }),
+                        (event) => this.sendCard(board, stub, event)
+                    );
                 }
-                if (!PermissionChecks.canEditCard(board.getUserRole(me))) return dropPendingPublish(address);
-                if (board.findCardAndColumn(id)) {
-                    await this.publishCard(board, id, { freshCreatedAt: true });
-                    return;
-                }
-                const tags = recoveredTombstoneTags(template, id, `30301:${board.author}:${board.id}`);
-                if (!tags) return dropPendingPublish(address);
-                const state = tags.find((t) => t[0] === 'state')?.[1] as Card['publishState'];
-                const stub = { id, publishState: state } as Pick<Card, 'id' | 'publishState' | 'eventId'>;
-                await publishOncePerSecond(
-                    address,
-                    () => ({ kind: EVENT_KINDS.CARD, content: '', tags: tags.map((t) => [...t]), created_at: Math.floor(Date.now() / 1000) }),
-                    (event) => this.sendCard(board, stub, event)
-                );
+                if (started) started.catch(failed);
+                else dropPendingPublish(address);
             } catch (error) {
-                console.warn(`[NostrIntegration] recovering ${address} failed:`, error);
+                failed(error);
             }
-        }));
+        }
     }
 
     private async sendCard(board: Board, card: Pick<Card, 'id' | 'publishState' | 'eventId'>, event: EventTemplate): Promise<void> {

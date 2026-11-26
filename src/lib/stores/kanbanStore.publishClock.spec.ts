@@ -271,18 +271,32 @@ describe('BoardStore: one publish per address per second', () => {
 				expect(sm.published.filter((e) => e.kind === 30301)).toHaveLength(1);
 			});
 
-			it('runs after the relay load, not alongside it', async () => {
+			it('finishes (relay check, events built) before the relay load starts', async () => {
 				const nostr = (store as any).nostrIntegration;
 				const order: string[] = [];
-				let finishLoad!: (n: number) => void;
-				vi.spyOn(nostr, 'loadBoardsFromNostr').mockImplementation(() => { order.push('load'); return new Promise((r) => (finishLoad = r)); });
-				vi.spyOn(nostr, 'recoverPendingPublishes').mockImplementation(async () => { order.push('recover'); });
+				let finishRecovery!: () => void;
+				vi.spyOn(nostr, 'recoverPendingPublishes').mockImplementation(() => { order.push('recover'); return new Promise<void>((r) => (finishRecovery = r)); });
+				vi.spyOn(nostr, 'loadBoardsFromNostr').mockImplementation(async () => { order.push('load'); return 1; });
 				const done = store.loadBoardsFromNostr();
 				await Promise.resolve();
-				expect(order).toEqual(['load']);
-				finishLoad(1);
+				expect(order).toEqual(['recover']);
+				finishRecovery();
 				await done;
-				expect(order).toEqual(['load', 'recover']);
+				expect(order).toEqual(['recover', 'load']);
+			});
+
+			it('the event is built from local state when recovery resolves, before a later overwrite', async () => {
+				const after = nowSec();
+				store_({ [`30301:${HEX}:${board.id}`]: { template: tpl(30301, [['d', board.id]]), after } });
+				board.name = 'Local';
+				const done = store.recoverPendingPublishes();
+				await vi.advanceTimersByTimeAsync(1000);
+				await done;
+				board.name = 'Overwritten by an older relay version';
+				await vi.advanceTimersByTimeAsync(1000);
+				const b = sm.published.filter((e) => e.kind === 30301);
+				expect(b).toHaveLength(1);
+				expect(tag(b[0], 'title')).toBe('Local');
 			});
 		});
 
