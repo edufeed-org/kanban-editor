@@ -170,6 +170,9 @@ test.describe('Authenticated Board Operations', () => {
 
       const other = await openInNewSession(browser, me, boardName);
       await expect(column(other, 'Neue Spalte 2')).toBeVisible(SYNC);
+      // the recovered publish has landed: the reloaded page itself must not have taken the older relay board
+      await expect(page.getByTestId('column')).toHaveCount(6);
+      await expect(column(page, 'Neue Spalte 2')).toBeVisible();
     });
   });
 

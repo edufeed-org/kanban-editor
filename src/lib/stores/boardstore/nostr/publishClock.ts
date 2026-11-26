@@ -83,6 +83,11 @@ export function seenCreatedAt(address: string, createdAt: number): void {
 	if (sec > (lastSec.get(address) ?? 0)) lastSec.set(address, sec);
 }
 
+/** The last created_at we published or saw for one of our addresses (undefined: none this page). */
+export function lastPublishStamp(address: string): number | undefined {
+	return lastSec.get(address);
+}
+
 function fire<T>(address: string, build: () => EventTemplate | null, send: (e: EventTemplate) => Promise<T>): Promise<T | undefined> {
 	const event = build();
 	writeRecord(address, null); // handed to the publish path (or nothing left to publish)
