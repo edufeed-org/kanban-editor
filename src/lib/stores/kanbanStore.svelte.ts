@@ -316,18 +316,7 @@ export class BoardStore {
             } else {
                 // Authenticated user: Create placeholder to prompt board creation
                 console.log('📝 Keine Boards gefunden - erstelle Platzhalter-Board für authentifizierten Benutzer');
-                const placeholder = new Board({
-                    id: 'placeholder-board',
-                    name: 'Willkommen',
-                    description: 'Erstellen Sie Ihr erstes Board',
-                    author: currentUserPubkey || 'anonymous',
-                    columns: []
-                });
-                // Add default columns for tests compatibility
-                placeholder.addColumn({ name: 'To Do', color: 'blue' });
-                placeholder.addColumn({ name: 'In Progress', color: 'orange' });
-                placeholder.addColumn({ name: 'Done', color: 'green' });
-                return placeholder;
+                return this.createWelcomePlaceholder();
             }
         }
         
@@ -361,6 +350,22 @@ export class BoardStore {
             author: 'anonymous',
             columns: []
         });
+    }
+
+    /** The authenticated user's empty state ("Willkommen"), never saved while unmodified (saveToStorage). */
+    private createWelcomePlaceholder(): Board {
+        const placeholder = new Board({
+            id: 'placeholder-board',
+            name: 'Willkommen',
+            description: 'Erstellen Sie Ihr erstes Board',
+            author: this.getCurrentUserPubkey() || 'anonymous',
+            columns: []
+        });
+        // Add default columns for tests compatibility
+        placeholder.addColumn({ name: 'To Do', color: 'blue' });
+        placeholder.addColumn({ name: 'In Progress', color: 'orange' });
+        placeholder.addColumn({ name: 'Done', color: 'green' });
+        return placeholder;
     }
 
     private saveToStorage(): void {
@@ -977,9 +982,10 @@ export class BoardStore {
 
     /**
      * After a logged-in user's boards were loaded from the relay: the demo board becomes the default first board
-     * only when the relay has none of the user's boards. Boards found locally remove it (and switch to one); a relay
-     * that was not reached (null) is not "empty", and relay boards that are all deleted are not "none": in both
-     * cases nothing is created, the demo board goes and the normal empty state shows.
+     * only when the relay has none of the user's boards. Boards found locally remove it (and switch to one). A relay
+     * that was not reached (null) is not "empty": nothing is created, the normal empty state shows and the demo
+     * board stays stored, so a later successful load decides. Relay boards that are all deleted are not "none":
+     * nothing is created and the demo board goes.
      */
     private settleDemoBoardAfterRelayLoad(relayBoards: number | null): void {
         if (!this.getCurrentUserPubkey() || !BoardStorage.loadBoard('demo-board')) return;
@@ -988,9 +994,10 @@ export class BoardStore {
             return;
         }
         const onDemo = this.board.id === 'demo-board';
-        this.deleteDemoBoard();
+        if (relayBoards !== null) this.deleteDemoBoard();
         if (onDemo) {
-            this.board = this.loadFromStorage();
+            // loadFromStorage would pick the still stored demo board
+            this.board = relayBoards === null ? this.createWelcomePlaceholder() : this.loadFromStorage();
             this._columnOrder = this.board.columns.map(c => c.id);
         }
         this.updateTrigger++;

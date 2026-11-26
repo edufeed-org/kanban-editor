@@ -30,6 +30,8 @@ describe('BoardStore: default first board after login', () => {
 	beforeEach(() => {
 		(globalThis as any).fetch = vi.fn(async () => ({ ok: false, json: async () => ({}) }));
 		localStorage.clear();
+		vi.spyOn(authStore, 'currentUser', 'get').mockReturnValue(null);
+		vi.spyOn(authStore, 'getPubkey').mockReturnValue(null);
 		store = new BoardStore(); // anonymous: demo board
 		const nostr = (store as any).nostrIntegration;
 		nostr.ready = true;
@@ -65,11 +67,26 @@ describe('BoardStore: default first board after login', () => {
 		expect(firstBoards()).toHaveLength(1);
 	});
 
-	it('the relay could not be reached: nothing is created, the normal empty state shows', async () => {
+	it('the relay could not be reached: nothing is created, the normal empty state shows, the demo board is kept', async () => {
 		relay = () => null;
+		const cardId = store.createCard((store as any).board.columns[0].id, 'Meine Demo-Arbeit', undefined, { publish: false }); // anonymous demo work
 		await login();
 		expect(store.getAllBoards()).toHaveLength(0);
-		expect(BoardStorage.loadBoard('demo-board')).toBeNull();
 		expect(store.data.id).toBe('placeholder-board');
+		// kept: a later successful load decides
+		expect(BoardStorage.loadBoard('demo-board')?.findCardAndColumn(cardId)?.card.heading).toBe('Meine Demo-Arbeit');
+	});
+
+	it('relay not reached, then a successful empty load: the demo work becomes the first board exactly once', async () => {
+		relay = () => null;
+		const cardId = store.createCard((store as any).board.columns[0].id, 'Meine Demo-Arbeit', undefined, { publish: false });
+		await login();
+		relay = () => 0;
+		await store.loadBoardsFromNostr();
+		expect(firstBoards()).toHaveLength(1);
+		expect(BoardStorage.loadBoard(firstBoards()[0].id)?.findCardAndColumn(cardId)).toBeTruthy();
+		expect(BoardStorage.loadBoard('demo-board')).toBeNull();
+		await store.loadBoardsFromNostr();
+		expect(firstBoards()).toHaveLength(1);
 	});
 });
