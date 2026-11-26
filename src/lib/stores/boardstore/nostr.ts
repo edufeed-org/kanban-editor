@@ -37,27 +37,22 @@ import { isBoardTombstoned } from './deletedBoards.js';
 import { PermissionChecks } from '../../utils/permissionCheck.js';
 
 // Tags cardToNostrEvent can produce, with their arity: a recovered tombstone is signed with these only
-const CARD_TAG_ARITY: Record<string, number> = {
-    d: 2, a: 2, title: 2, alt: 2, s: 2, rank: 2, ts: 2, description: 2, state: 2, color: 2, image: 2,
-    author: 2, name: 2, p: 2, t: 2, u: 3, archived: 2, binned: 1
-};
-
 /**
  * The tags of a stored card tombstone template, or null when it is not one: kind 30302, empty content, exactly one
- * `d` = the address id and one `a` = the board ref, tombstone tags present. Unknown tags are left out, extra
- * values cut to the builder's arity.
+ * `d` = the address id, `a` = the board ref, `title` (<= 500 chars), `s` (<= 200), `rank` (integer), tombstone tags
+ * present. Rebuilt from that minimum plus our own `alt`; everything else in the template is ignored.
  */
 function recoveredTombstoneTags(template: EventTemplate, id: string, boardRef: string): string[][] | null {
     if (template.kind !== EVENT_KINDS.CARD || template.content !== '') return null;
-    const one = (name: string, value: string) => {
+    const one = (name: string) => {
         const found = template.tags.filter((t) => t[0] === name);
-        return found.length === 1 && found[0][1] === value;
+        return found.length === 1 ? found[0][1] : undefined;
     };
+    const [title, s, rank] = [one('title'), one('s'), one('rank')];
     const tombstone = template.tags.some((t) => (t[0] === 'archived' && t[1] === '1') || (t[0] === 'binned' && t.length === 1));
-    if (!one('d', id) || !one('a', boardRef) || !tombstone) return null;
-    return template.tags
-        .filter((t) => Object.hasOwn(CARD_TAG_ARITY, t[0]) && t.length >= CARD_TAG_ARITY[t[0]])
-        .map((t) => t.slice(0, CARD_TAG_ARITY[t[0]]));
+    if (one('d') !== id || one('a') !== boardRef || !tombstone) return null;
+    if (typeof title !== 'string' || title.length > 500 || typeof s !== 'string' || s.length > 200 || !/^-?\d{1,9}$/.test(rank ?? '')) return null;
+    return [['d', id], ['a', boardRef], ['title', title], ['alt', `Kanban card: ${title}`], ['s', s], ['rank', rank!], ['archived', '1'], ['binned']];
 }
 
 /** Signer address part for the publish clock; '' before auth init (publishOrQueue then skips anyway). */
@@ -640,8 +635,8 @@ export class NostrIntegration {
                     started = this.publishCard(board, id, { freshCreatedAt: true, recovered: true });
                 } else {
                     const tags = recoveredTombstoneTags(template, id, `30301:${board.author}:${board.id}`);
-                    const state = tags?.find((t) => t[0] === 'state')?.[1] as Card['publishState'];
-                    const stub = { id, publishState: state } as Pick<Card, 'id' | 'publishState' | 'eventId'>;
+                    // routed by the board (sendCard: published board → published, else private), never the stored template
+                    const stub: Pick<Card, 'id' | 'publishState' | 'eventId'> = { id, publishState: 'private' };
                     started = tags && publishOncePerSecond(
                         address,
                         () => ({ kind: EVENT_KINDS.CARD, content: '', tags: tags.map((t) => [...t]), created_at: Math.floor(Date.now() / 1000) }),

@@ -7,6 +7,7 @@ import { isCardTombstoned } from './boardstore/deletedCards.js';
 import { cancelPending } from './boardstore/nostr/publishClock.js';
 import { Board } from '../classes/BoardModel.js';
 import { BoardStorage } from './boardstore/storage.js';
+import { settingsStore } from './settingsStore.svelte.js';
 
 const sm = vi.hoisted(() => ({ published: [] as any[], relays: [] as any[], query: null as any, gate: null as Promise<void> | null }));
 vi.mock('$lib/nostr/pool', async (orig) => {
@@ -195,7 +196,8 @@ describe('BoardStore: one publish per address per second', () => {
 			const liveEv = sm.published.find((e) => e.kind === 30302 && tag(e, 'd') === live.id);
 			expect(tag(liveEv, 'title')).toBe('Now');
 			const gone = sm.published.find((e) => e.kind === 30302 && tag(e, 'd') === 'gone');
-			expect(gone.tags).toEqual(tombstoneTags); // stored template, ts tag kept
+			// rebuilt from the minimum of the stored template (M-3)
+			expect(gone.tags).toEqual([['d', 'gone'], ['a', boardRef], ['title', 'Gone'], ['alt', 'Kanban card: Gone'], ['s', 'x'], ['rank', '0'], ['archived', '1'], ['binned']]);
 			for (const e of [b[0], liveEv, gone]) expect(e.created_at).toBe(nowSec() - 1); // fresh: the second recovery ran in
 			expect(sm.published.some((e) => tag(e, 'd') === 'x1')).toBe(false);
 			expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ [otherAddr]: expect.anything() });
@@ -351,13 +353,40 @@ describe('BoardStore: one publish per address per second', () => {
 				});
 			}
 
-			it('a tombstone is signed from whitelisted tags only', async () => {
-				await recoverOne(`30302:${HEX}:gone`, { kind: 30302, created_at: 1, tags: [...tomb(), ['e', 'x'], ['k', '1'], ['client', 'evil'], ['t', 'ok', 'extra']], content: '' });
+			// M-3: everything but the minimum is attacker-chosen content signed under the user's key
+			const minimum = () => [['d', 'gone'], ['a', boardRef()], ['title', 'Gone'], ['alt', 'Kanban card: Gone'], ['s', 'x'], ['rank', '0'], ['archived', '1'], ['binned']];
+			it('a tombstone is rebuilt from the minimum; every other tag is ignored', async () => {
+				const planted = [['alt', 'planted'], ['description', 'evil'], ['u', 'https://evil', 'x'], ['image', 'https://evil/i'], ['p', OTHER], ['t', 'spam'],
+					['name', 'Mallory'], ['author', OTHER], ['state', 'published'], ['color', 'red'], ['e', 'x'], ['client', 'evil']];
+				await recoverOne(`30302:${HEX}:gone`, { kind: 30302, created_at: 1, tags: [...tomb(), ...planted], content: '' });
 				expect(sm.published).toHaveLength(1);
-				expect(sm.published[0].tags).toEqual([...tomb(), ['t', 'ok']]);
+				expect(sm.published[0].tags).toEqual(minimum());
 				expect(sm.published[0].kind).toBe(30302);
 				expect(sm.published[0].content).toBe('');
 			});
+
+			it('a planted state=published on a private board: routed to the private relays only', async () => {
+				const saved = { ...settingsStore.settings };
+				onTestFinished(() => { Object.assign(settingsStore.settings, saved); });
+				Object.assign(settingsStore.settings, { relaysPublic: ['wss://public.test'], relaysPrivate: ['wss://private.test'], privatePublishingMode: 'private-relays' });
+				board.publishState = 'private';
+				await recoverOne(`30302:${HEX}:gone`, { kind: 30302, created_at: 1, tags: [...tomb(), ['state', 'published']], content: '' });
+				expect(sm.published).toHaveLength(1);
+				expect(sm.relays).toEqual([['wss://private.test']]);
+			});
+
+			for (const [name, change] of [
+				['a title over 500 chars', (t: string[]) => (t[0] === 'title' ? ['title', 'x'.repeat(501)] : t)],
+				['an s over 200 chars', (t: string[]) => (t[0] === 's' ? ['s', 'x'.repeat(201)] : t)],
+				['a rank that is not an integer', (t: string[]) => (t[0] === 'rank' ? ['rank', '1.5'] : t)],
+				['no title', (t: string[]) => (t[0] === 'title' ? ['ts', '1'] : t)]
+			] as const) {
+				it(`a tombstone with ${name}: nothing signed, record dropped`, async () => {
+					await recoverOne(`30302:${HEX}:gone`, { kind: 30302, created_at: 1, tags: tomb().map(change), content: '' });
+					expect(sm.published).toHaveLength(0);
+					expect(localStorage.getItem(KEY)).toBeNull();
+				});
+			}
 
 			it('a board record for a board the user does not own: nothing published, record dropped', async () => {
 				const foreign = new Board({ name: 'Theirs', author: OTHER, maintainers: [HEX] });
