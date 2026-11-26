@@ -32,6 +32,7 @@ vi.mock('$lib/stores/syncManager.svelte.js', () => ({
 vi.mock('$lib/stores/kanbanStore.svelte.js', () => ({ boardStore: {} }));
 
 import { NEVER } from 'rxjs';
+import { get } from 'svelte/store';
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools';
 import { NostrConnectSigner, Helpers } from 'applesauce-signers';
 import { currentSigner, setSigner } from '$lib/nostr/signer.svelte';
@@ -47,6 +48,8 @@ const kind0 = (pubkey: string, created_at: number, profile: object) => ({
 	content: JSON.stringify(profile),
 	sig: 'sig'
 });
+
+const storedSession = () => get(persistedStores.get('nostr-user-session'));
 
 describe('AuthStore (unit)', () => {
 	let store: any;
@@ -181,6 +184,83 @@ describe('AuthStore (unit)', () => {
 		await restored.restoreSession();
 
 		expect(currentSigner()).toBeNull();
+		expect(restored.currentUser).toBeNull();
+		expect(storedSession()).toBeNull();
+		// @ts-ignore
+		delete window.nostr;
+	});
+
+	it('restoreSession keeps a NIP-07 session whose extension reports the stored pubkey', async () => {
+		const pk = getPublicKey(generateSecretKey());
+		// @ts-ignore
+		window.nostr = { getPublicKey: async () => pk, signEvent: vi.fn() };
+		await store.loginWithNip07();
+		setSigner(null);
+
+		const restored = new AuthStore();
+		await restored.restoreSession();
+
+		expect(restored.getPubkey()).toBe(pk);
+		expect(await currentSigner()!.getPublicKey()).toBe(pk);
+		// @ts-ignore
+		delete window.nostr;
+	});
+
+	it('restoreSession drops an nsec session whose stored pubkey does not match the held nsec', async () => {
+		await store.loginWithNsec(nip19.nsecEncode(generateSecretKey()));
+		const session = store.getStoredSession();
+		persistedStores.get('nostr-user-session').set({ ...session, pubkey: 'f'.repeat(64) });
+		setSigner(null);
+
+		const restored = new AuthStore();
+		await restored.restoreSession();
+
+		expect(restored.currentUser).toBeNull();
+		expect(currentSigner()).toBeNull();
+		expect(storedSession()).toBeNull();
+		expect(sessionStorage.getItem('nostr-nsec-temp')).toBeNull();
+	});
+
+	it('a late NIP-07 extension with another key: nothing is signed and the session is dropped', async () => {
+		const pk = getPublicKey(generateSecretKey());
+		// @ts-ignore
+		window.nostr = { getPublicKey: async () => pk, signEvent: vi.fn() };
+		await store.loginWithNip07();
+		setSigner(null);
+		// @ts-ignore
+		delete window.nostr;
+		const restored = new AuthStore();
+		await restored.restoreSession();
+		expect(restored.getPubkey()).toBe(pk); // not blocked on the missing extension
+
+		const signEvent = vi.fn();
+		// @ts-ignore
+		window.nostr = { getPublicKey: async () => getPublicKey(generateSecretKey()), signEvent };
+		await expect(currentSigner()!.signEvent({ kind: 1, created_at: 0, tags: [], content: '' })).rejects.toThrow();
+
+		expect(signEvent).not.toHaveBeenCalled();
+		expect(restored.currentUser).toBeNull();
+		expect(currentSigner()).toBeNull();
+		expect(storedSession()).toBeNull();
+		// @ts-ignore
+		delete window.nostr;
+	});
+
+	it('a late NIP-07 extension with the stored key signs normally', async () => {
+		const pk = getPublicKey(generateSecretKey());
+		// @ts-ignore
+		window.nostr = { getPublicKey: async () => pk, signEvent: vi.fn() };
+		await store.loginWithNip07();
+		setSigner(null);
+		// @ts-ignore
+		delete window.nostr;
+		const restored = new AuthStore();
+		await restored.restoreSession();
+
+		// @ts-ignore
+		window.nostr = { getPublicKey: async () => pk, signEvent: vi.fn() };
+		expect(await currentSigner()!.getPublicKey()).toBe(pk);
+		expect(restored.getPubkey()).toBe(pk);
 		// @ts-ignore
 		delete window.nostr;
 	});

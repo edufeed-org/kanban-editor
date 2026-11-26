@@ -182,7 +182,6 @@ test.describe('Authentication State Management', () => {
   });
 
   test('should validate session integrity', async ({ page }) => {
-    test.fixme(true, 'BUG: a stored session whose pubkey does not match the nsec in sessionStorage is restored anyway (logged in as that pubkey, no signer)');
     await page.goto('/cardsboard');
     await loginWithNsec(page);
 
@@ -194,12 +193,11 @@ test.describe('Authentication State Management', () => {
     });
     await page.reload();
 
-    // Either the session is rejected (logged out) or it is restored for the key actually held — never as the
-    // tampered pubkey, for which the app has no signer.
-    await expect(page.getByTestId('login-button').first().or(page.getByTestId('auth-user-avatar').first())).toBeVisible();
-    // What the user sees: the tampered key ("ffff...ffff" in the sidebar) must not be shown as logged in
+    // The session is rejected: logged out, stored session cleared, the tampered key never shown as logged in
+    await expect(page.getByTestId('login-button').first()).toBeVisible();
+    await expect(page.getByTestId('auth-user-avatar')).toHaveCount(0);
     await expect(page.getByText(/ffff.*ffff/)).toHaveCount(0);
-    await expect.poll(async () => (await getAuthState(page))?.pubkey ?? null).not.toBe('f'.repeat(64));
+    await expect.poll(() => getAuthState(page)).toBeNull();
   });
 
 });

@@ -78,6 +78,31 @@ async function syncQueuedEvents(): Promise<void> {
   }
 }
 
+/** The stored session names another key than the signer holds */
+class SessionKeyMismatchError extends Error {}
+
+/**
+ * Extension signer bound to the restored session's pubkey. The extension may inject late, so the key is checked on
+ * every use: another key (other account, tampered session) never signs and calls `onMismatch`.
+ */
+class SessionExtensionSigner extends ExtensionSigner {
+  constructor(private readonly expected: string, private readonly onMismatch: () => void) {
+    super();
+  }
+  async getPublicKey(): Promise<string> {
+    const pubkey = await super.getPublicKey();
+    if (pubkey !== this.expected) {
+      this.onMismatch();
+      throw new SessionKeyMismatchError("NIP-07 pubkey does not match the stored session");
+    }
+    return pubkey;
+  }
+  async signEvent(template: Parameters<ExtensionSigner["signEvent"]>[0]) {
+    await this.getPublicKey();
+    return super.signEvent(template);
+  }
+}
+
 export class AuthStore {
   private sessionStore = persisted<UserSession | null>(
     "nostr-user-session",
@@ -486,25 +511,21 @@ export class AuthStore {
         if (stored.signerType === "nip07") {
           console.log("🔄 Rekonstruiere NIP-07 Signer nach Page Reload...");
           try {
-            // Set before verifying (as before): an extension that injects window.nostr late still signs later
-            signer = new ExtensionSigner();
+            // Set before verifying: an extension that injects window.nostr late is verified on first use
+            signer = new SessionExtensionSigner(stored.pubkey, () => void this.logout());
             setSigner(signer);
-            
-            // Verify signer is accessible
-            if ((await signer.getPublicKey()) !== stored.pubkey) {
-              throw new Error("NIP-07 pubkey mismatch - extension changed?");
-            }
+            await signer.getPublicKey();
             console.log("✅ NIP-07 Signer successfully reconnected!");
-            
 
             // ℹ️ Note: BoardStore will load boards from Nostr when initializeNostr() is called
             // Don't do it here - avoid duplicate loading and race conditions
 
           } catch (error) {
             console.warn("⚠️ NIP-07 Signer rekonstruktion fehlgeschlagen:", error);
-            // Fall back to demo if NIP-07 fails
+            // another key: the signer already dropped the session
+            if (error instanceof SessionKeyMismatchError) return;
             signer = null;
-            // A missing extension may still inject late; any other failure (e.g. another account) must not sign
+            // A missing extension may still inject late; any other failure must not sign
             if (!(error instanceof ExtensionMissingError)) setSigner(null);
           }
         } else if (stored.signerType === "nsec") {
@@ -526,8 +547,10 @@ export class AuthStore {
               // Don't do it here - avoid duplicate loading and race conditions
 
             } catch (error) {
-              console.warn(`⚠️ nsec Signer rekonstruktion fehlgeschlagen:`, error);
-              signer = null;
+              // the held key is not the session's (tampered session) or unusable: never restore that pubkey
+              console.warn(`⚠️ nsec Signer rekonstruktion fehlgeschlagen - logging out:`, error);
+              await this.logout();
+              return;
             }
           }
           
