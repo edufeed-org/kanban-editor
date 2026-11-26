@@ -10,6 +10,7 @@ import {
   closeCardDialog,
   addComment,
   moveCard,
+  openInNewSession,
   activate,
   column,
   card,
@@ -23,15 +24,6 @@ function uniqueName(prefix: string) {
   return `${prefix} ${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }
 
-/** Log in as `id` in a new browser context (empty localStorage) and open board `name` from the sidebar. */
-async function openInNewSession(browser: Browser, id: Identity, name: string): Promise<Page> {
-  const page = await (await browser.newContext()).newPage();
-  await loginAs(page, id);
-  await expect(page.getByRole('complementary').getByRole('button', { name: new RegExp(`^${name}`) })).toBeVisible(SYNC);
-  await openBoardFromSidebar(page, name);
-  return page;
-}
-
 test.describe('Authenticated Board Operations', () => {
 
   test.describe('Board Access Control', () => {
@@ -40,14 +32,14 @@ test.describe('Authenticated Board Operations', () => {
     });
 
     test('should require authentication to create new boards', async ({ page }) => {
-      await expect(page.getByText('Anmelden')).toBeVisible();
-      await expect(page.getByText('Neues Board')).not.toBeEnabled();
+      await expect(page.getByTestId('login-button').first()).toBeVisible();
+      await expect(page.getByTestId('create-board-button')).toBeDisabled();
     });
 
     test('should allow board creation after successful login', async ({ page }) => {
       await loginWithNip07(page);
 
-      await expect(page.getByText('Neues Board')).toBeEnabled();
+      await expect(page.getByTestId('create-board-button')).toBeEnabled();
     });
   });
 
@@ -164,12 +156,12 @@ test.describe('Authenticated Board Operations', () => {
 
     test('a change made just before a reload still reaches other sessions', async ({ page, browser }) => {
       test.fixme(true, 'BUG: a deferred (same-second) board publish is dropped when the page reloads before it fires; the reloaded page shows the change from localStorage but never republishes it');
+      // The board must already be on the relay, so the first add publishes at once and only the second is deferred
+      await (await openInNewSession(browser, me, boardName)).context().close();
       const addColumn = page.getByRole('button', { name: 'Neue Spalte hinzufügen' }).first();
-      await activate(addColumn);
-      await activate(addColumn);
-      await expect(column(page, 'Neue Spalte 2')).toBeVisible();
-      await page.reload();
-      await expect(column(page, 'Neue Spalte 2')).toBeVisible();
+      await expect(addColumn).toBeVisible();
+      // Both adds and the reload as one browser-side step: nothing can slip in before the deferred publish
+      await addColumn.evaluate((el: HTMLElement) => { el.click(); el.click(); location.reload(); });
 
       const other = await openInNewSession(browser, me, boardName);
       await expect(column(other, 'Neue Spalte 2')).toBeVisible(SYNC);

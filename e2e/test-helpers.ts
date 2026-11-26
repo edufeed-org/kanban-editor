@@ -1,4 +1,4 @@
-import { type Page, type Locator, expect } from '@playwright/test';
+import { type Browser, type Page, type Locator, expect } from '@playwright/test';
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools';
 
 // Fixed key for the auth tests (local relay only).
@@ -270,6 +270,15 @@ export async function addEditor(page: Page, editor: Identity) {
   await expect(page.getByText('Editor hinzugefügt').first()).toBeVisible();
   await dialog.getByRole('button', { name: 'Schließen' }).click();
   await expect(dialog).toBeHidden();
+}
+
+/** Log in as `id` in a new browser context (empty localStorage) and open board `name` from the sidebar. */
+export async function openInNewSession(browser: Browser, id: Identity, name: string): Promise<Page> {
+  const page = await (await browser.newContext()).newPage();
+  await loginAs(page, id);
+  await expect(page.getByRole('complementary').getByRole('button', { name: new RegExp(`^${escapeRegex(name)}`) })).toBeVisible({ timeout: 20_000 });
+  await openBoardFromSidebar(page, name);
+  return page;
 }
 
 function escapeRegex(input: string): string {

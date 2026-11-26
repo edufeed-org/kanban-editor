@@ -6,6 +6,7 @@ import {
     addEditor,
     openEditorsDialog,
     openBoardFromSidebar,
+    openInNewSession,
     addCard,
     openCard,
     closeCardDialog,
@@ -69,7 +70,7 @@ test.describe('Board Sharing - Permission System', () => {
         await expect(card(column(owner, 'Material'), 'Editor Karte bearbeitet')).toBeVisible(SYNC);
 
         // The editor can only leave the shared board, not delete it
-        const entry = editor.locator('.board-list-item').filter({ hasText: name });
+        const entry = editor.getByTestId('board-list-item').filter({ hasText: name });
         await expect(entry.getByRole('button', { name: 'Board verlassen' })).toBeVisible();
         await expect(entry.getByRole('button', { name: 'Board löschen' })).toHaveCount(0);
     });
@@ -83,7 +84,11 @@ test.describe('Board Sharing - Permission System', () => {
         await expect(column(editor, 'Material')).toBeVisible();
         await expect(editor.getByRole('button', { name: 'Neue Spalte hinzufügen' })).toHaveCount(0);
         await expect(editor.getByRole('button', { name: 'Spalte verschieben' })).toHaveCount(0);
-        await expect(column(editor, 'Material').getByRole('button', { name: 'Material', exact: true })).toBeDisabled();
+        // The native disabled attribute (not aria-disabled, which the dnd zones set for everyone) is the lock
+        const nameButton = (page: Page) => column(page, 'Material').getByRole('button', { name: 'Material', exact: true });
+        await expect(nameButton(editor)).toHaveJSProperty('disabled', true);
+        await expect(nameButton(owner)).toHaveJSProperty('disabled', false);
+        await expect(nameButton(owner)).toHaveAttribute('title', 'Klicken zum Bearbeiten');
         await activate(column(editor, 'Material').getByRole('button', { name: /Spalten-Optionen/ }));
         await expect(editor.getByText('Link hinzufügen')).toBeVisible();
         await expect(editor.getByText('Spalte umbenennen')).toHaveCount(0);
@@ -212,7 +217,8 @@ test.describe('Board Sharing - Multi-User Collaboration', () => {
     });
 
     test('Gelöschte Karte bleibt nach Reload gelöscht und verschwindet beim anderen Nutzer', async ({ browser }) => {
-        const { owner, editors: [editor] } = await sharedBoard(browser, uniqueName('Delete'));
+        const name = uniqueName('Delete');
+        const { owner, editors: [editor], ownerId, editorIds } = await sharedBoard(browser, name);
         await addCard(owner, 'Material', 'Weg damit');
         await addCard(owner, 'Material', 'Bleibt');
         await expect(card(editor, 'Weg damit')).toBeVisible(SYNC);
@@ -222,16 +228,17 @@ test.describe('Board Sharing - Multi-User Collaboration', () => {
         await expect(card(owner, 'Weg damit')).toHaveCount(0, SYNC);
         await expect(card(owner, 'Bleibt')).toBeVisible();
 
-        await editor.reload();
-        await expect(card(editor, 'Bleibt')).toBeVisible(SYNC);
-        await expect(card(editor, 'Weg damit')).toHaveCount(0);
-        await owner.reload();
-        await expect(card(owner, 'Bleibt')).toBeVisible(SYNC);
-        await expect(card(owner, 'Weg damit')).toHaveCount(0);
+        // Fresh sessions (empty localStorage) read the relay: the tombstone must be there
+        for (const id of [ownerId, editorIds[0]]) {
+            const fresh = await openInNewSession(browser, id, name);
+            await expect(card(fresh, 'Bleibt')).toBeVisible(SYNC);
+            await expect(card(fresh, 'Weg damit')).toHaveCount(0);
+        }
     });
 
     test('Kommentar ist für den anderen Nutzer sichtbar und übersteht einen Reload', async ({ browser }) => {
-        const { owner, editors: [editor] } = await sharedBoard(browser, uniqueName('Comment'));
+        const name = uniqueName('Comment');
+        const { owner, editors: [editor], ownerId } = await sharedBoard(browser, name);
         await addCard(owner, 'Material', 'Diskussion');
         await expect(card(editor, 'Diskussion')).toBeVisible(SYNC);
 
@@ -243,9 +250,9 @@ test.describe('Board Sharing - Multi-User Collaboration', () => {
         await expect(owner.getByRole('dialog').getByText('Kommentar vom Editor')).toBeVisible(SYNC);
         await closeCardDialog(owner);
 
-        await owner.reload();
-        await openCard(owner, 'Diskussion');
-        await expect(owner.getByRole('dialog').getByText('Kommentar vom Editor')).toBeVisible(SYNC);
+        const fresh = await openInNewSession(browser, ownerId, name);
+        await openCard(fresh, 'Diskussion');
+        await expect(fresh.getByRole('dialog').getByText('Kommentar vom Editor')).toBeVisible(SYNC);
     });
 });
 

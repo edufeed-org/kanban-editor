@@ -178,7 +178,7 @@ test.describe('Authentication State Management', () => {
 
     await expect(page.getByTestId('login-button').first()).toBeVisible();
     await expect(page.getByTestId('auth-user-avatar')).toHaveCount(0);
-    expect(await getAuthState(page)).toBeNull();
+    await expect.poll(() => getAuthState(page)).toBeNull();
   });
 
   test('should validate session integrity', async ({ page }) => {
@@ -197,6 +197,8 @@ test.describe('Authentication State Management', () => {
     // Either the session is rejected (logged out) or it is restored for the key actually held — never as the
     // tampered pubkey, for which the app has no signer.
     await expect(page.getByTestId('login-button').first().or(page.getByTestId('auth-user-avatar').first())).toBeVisible();
+    // What the user sees: the tampered key ("ffff...ffff" in the sidebar) must not be shown as logged in
+    await expect(page.getByText(/ffff.*ffff/)).toHaveCount(0);
     await expect.poll(async () => (await getAuthState(page))?.pubkey ?? null).not.toBe('f'.repeat(64));
   });
 
