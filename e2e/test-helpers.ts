@@ -150,17 +150,6 @@ export async function mockExpiredSession(page: Page) {
 // Board helpers
 // ============================================================================
 
-/**
- * Activate a control inside the board with the keyboard (focus + Enter).
- * Controls inside the board sit in svelte-dnd-action zones, which mark the whole zone aria-disabled="true" while
- * no drag is running, so Playwright's click() treats them as disabled; click({ force }) skips that check but also
- * the hit-test and then lands on whatever covers the control (e.g. a top-right toast over "Spalte hinzufügen").
- */
-export async function activate(target: Locator) {
-  await expect(target).toBeVisible();
-  await target.press('Enter');
-}
-
 /** The column whose title is `name`. */
 export function column(page: Page, name: string): Locator {
   return page.getByTestId('column').filter({ has: page.getByRole('button', { name, exact: true }) });
@@ -201,7 +190,7 @@ export async function openBoardFromSidebar(page: Page, name: string) {
 
 /** Add a card titled `title` to column `columnName`; leaves the card dialog closed. */
 export async function addCard(page: Page, columnName: string, title: string) {
-  await activate(column(page, columnName).getByTestId('add-card-button'));
+  await column(page, columnName).getByTestId('add-card-button').click();
   // A new card opens its dialog with the title "Neue Karte"
   const titleInput = page.getByRole('dialog').getByPlaceholder('Kartentitel eingeben...');
   await expect(titleInput).toHaveValue('Neue Karte');
@@ -213,7 +202,7 @@ export async function addCard(page: Page, columnName: string, title: string) {
 
 /** Open the details dialog of the card titled `title`. */
 export async function openCard(page: Page, title: string) {
-  await activate(card(page, title));
+  await card(page, title).click();
   await expect(page.getByRole('dialog').getByPlaceholder('Kartentitel eingeben...')).toHaveValue(title);
 }
 

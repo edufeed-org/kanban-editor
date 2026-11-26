@@ -15,7 +15,6 @@ import {
     moveCard,
     column,
     card,
-    activate,
     boardTitle,
     type Identity,
 } from './test-helpers';
@@ -84,18 +83,17 @@ test.describe('Board Sharing - Permission System', () => {
         await expect(column(editor, 'Material')).toBeVisible();
         await expect(editor.getByRole('button', { name: 'Neue Spalte hinzufügen' })).toHaveCount(0);
         await expect(editor.getByRole('button', { name: 'Spalte verschieben' })).toHaveCount(0);
-        // The native disabled attribute (not aria-disabled, which the dnd zones set for everyone) is the lock
         const nameButton = (page: Page) => column(page, 'Material').getByRole('button', { name: 'Material', exact: true });
-        await expect(nameButton(editor)).toHaveJSProperty('disabled', true);
-        await expect(nameButton(owner)).toHaveJSProperty('disabled', false);
+        await expect(nameButton(editor)).toBeDisabled();
+        await expect(nameButton(owner)).toBeEnabled();
         await expect(nameButton(owner)).toHaveAttribute('title', 'Klicken zum Bearbeiten');
-        await activate(column(editor, 'Material').getByRole('button', { name: /Spalten-Optionen/ }));
+        await column(editor, 'Material').getByRole('button', { name: /Spalten-Optionen/ }).click();
         await expect(editor.getByText('Link hinzufügen')).toBeVisible();
         await expect(editor.getByText('Spalte umbenennen')).toHaveCount(0);
         await expect(editor.getByRole('button', { name: 'Spalte löschen' })).toHaveCount(0);
 
         // The owner can add one
-        await activate(owner.getByRole('button', { name: 'Neue Spalte hinzufügen' }).first());
+        await owner.getByRole('button', { name: 'Neue Spalte hinzufügen' }).first().click();
         await expect(column(owner, 'Neue Spalte')).toBeVisible();
     });
 
@@ -116,7 +114,7 @@ test.describe('Board Sharing - Permission System', () => {
         await expect(viewer.getByRole('button', { name: 'Karte ziehen' })).toHaveCount(0);
         await expect(viewer.locator('header').getByTitle('Klicken zum Bearbeiten')).toHaveCount(0);
 
-        await activate(card(viewer, 'Nur lesen'));
+        await card(viewer, 'Nur lesen').click();
         const dialog = viewer.getByRole('dialog');
         await expect(dialog.getByPlaceholder('Kartentitel eingeben...')).toBeDisabled();
         await expect(dialog.getByRole('button', { name: 'Karte löschen' })).toHaveCount(0);
@@ -146,8 +144,8 @@ test.describe('Board Sharing - Multi-User Collaboration', () => {
         // Both create a card at the same moment, each in its own column. Titles stay at the default
         // "Neue Karte"; typing while a remote change arrives is covered by the open-dialog test below.
         await Promise.all([
-            activate(column(e1, 'Material').getByTestId('add-card-button')),
-            activate(column(e2, 'Einstieg').getByTestId('add-card-button')),
+            column(e1, 'Material').getByTestId('add-card-button').click(),
+            column(e2, 'Einstieg').getByTestId('add-card-button').click(),
         ]);
         await Promise.all([closeCardDialog(e1), closeCardDialog(e2)]);
 
@@ -209,9 +207,9 @@ test.describe('Board Sharing - Multi-User Collaboration', () => {
         await addCard(owner, 'Einstieg', 'Wandert mit');
         await expect(card(column(editor, 'Einstieg'), 'Wandert mit')).toBeVisible(SYNC);
 
-        await activate(column(owner, 'Einstieg').getByRole('button', { name: 'Einstieg', exact: true }));
+        await column(owner, 'Einstieg').getByRole('button', { name: 'Einstieg', exact: true }).click();
         const input = owner.getByTestId('column').locator('input');
-        await input.fill('Motivation', { force: true }); // aria-disabled dnd zone, see activate
+        await input.fill('Motivation');
         await input.press('Enter');
         await expect(card(column(owner, 'Motivation'), 'Wandert mit')).toBeVisible();
 

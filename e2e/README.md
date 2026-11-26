@@ -33,8 +33,8 @@ If a run is interrupted, restore the config with `git checkout static/config.jso
 - Use the helpers in `test-helpers.ts` (`loginAs`, `createBoard`, `addCard`, `openCard`, `column`, `card`,
   `addEditor`, `moveCard`, …). New boards have the columns from `config.ci.json`: Material, Einstieg,
   Erarbeitung, Sicherung.
-- Controls inside the board live in svelte-dnd-action zones that are `aria-disabled`; activate them with
-  `activate()` (keyboard) rather than `click()`.
+- Controls inside the board are clicked normally; `toBeEnabled()` / `toBeDisabled()` tell the truth there (the
+  dnd zones no longer carry `aria-disabled`).
 - Wait on conditions (`expect(...).toBeVisible()`, `expect.poll`), never fixed sleeps. Changes from another
   user or a new session come over the relay and the same board/card is published at most once per second, so
   cross-user assertions use a longer timeout.

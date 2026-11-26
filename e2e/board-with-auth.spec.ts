@@ -11,7 +11,6 @@ import {
   addComment,
   moveCard,
   openInNewSession,
-  activate,
   column,
   card,
   type Identity,
@@ -131,7 +130,7 @@ test.describe('Authenticated Board Operations', () => {
     });
 
     test('should allow adding columns', async ({ page }) => {
-      await activate(page.getByRole('button', { name: 'Neue Spalte hinzufügen' }).first());
+      await page.getByRole('button', { name: 'Neue Spalte hinzufügen' }).first().click();
 
       await expect(column(page, 'Neue Spalte')).toBeVisible();
       await expect(page.getByTestId('column')).toHaveCount(5);
@@ -140,8 +139,8 @@ test.describe('Authenticated Board Operations', () => {
     test('two columns added quickly both exist after a reload and in a new session', async ({ page, browser }) => {
       // Both adds fall into the same second: the second board publish is deferred, not dropped
       const addColumn = page.getByRole('button', { name: 'Neue Spalte hinzufügen' }).first();
-      await activate(addColumn);
-      await activate(addColumn);
+      await addColumn.click();
+      await addColumn.click();
       await expect(column(page, 'Neue Spalte')).toBeVisible();
       await expect(column(page, 'Neue Spalte 2')).toBeVisible();
 

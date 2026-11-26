@@ -763,7 +763,8 @@
 			class="cards-dnd-area"
 			class:drag-active-empty={showEmptyDropHint}
 			tabindex="-1"
-			use:dragHandleZone={{items, flipDurationMs, dropTargetStyle: {outline: '1px solid var(--accent)', 'outline-offset': '-2px'}, dragDisabled: readOnly, delayTouchStart: 300, zoneTabIndex: -1, zoneItemTabIndex: -1, centreDraggedOnCursor: true}}
+			role="list"
+			use:dragHandleZone={{items, flipDurationMs, dropTargetStyle: {outline: '1px solid var(--accent)', 'outline-offset': '-2px'}, dragDisabled: readOnly, delayTouchStart: 300, zoneTabIndex: -1, zoneItemTabIndex: -1, centreDraggedOnCursor: true, autoAriaDisabled: true}}
 			onconsider={handleDndConsiderCards}
 			onfinalize={handleDndFinalizeCards}
 		>
@@ -773,7 +774,7 @@
 				</div>
 			{/if}
 			{#each items as item (item.id)}
-				<div animate:safeFlip={{ duration: flipDurationMs }} class="card-wrapper" tabindex="-1">
+				<div animate:safeFlip={{ duration: flipDurationMs }} class="card-wrapper" role="listitem" tabindex="-1">
 					<Card
 						card={item}
 						{onCardAction}
