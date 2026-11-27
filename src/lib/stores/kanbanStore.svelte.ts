@@ -3276,8 +3276,8 @@ export class BoardStore {
     }
 
     /** Full content without ids and timestamps (random per copy), so two copies of one demo compare equal. */
-    private demoSignature(board: Board): string {
-        const skip = new Set(['id', 'eventId', 'rank', 'createdAt', 'updatedAt', 'lastAccessedAt', 'hasUnseenChanges', 'syncStatus']);
+    private demoSignature(board: Board, noText = false): string {
+        const skip = new Set([...(noText ? ['name', 'description'] : []), 'id', 'eventId', 'rank', 'createdAt', 'updatedAt', 'lastAccessedAt', 'hasUnseenChanges', 'syncStatus']);
         // a missing colour comes back from storage as 'slate'
         return JSON.stringify(board.getContextData(true), (k, v) => skip.has(k) ? undefined : k === 'color' && !v ? 'slate' : v);
     }
@@ -3290,12 +3290,18 @@ export class BoardStore {
 
     /** Baseline signature: recorded at source load, else the shipped default demo board. */
     private demoBaseline(): string {
-        return (typeof window !== 'undefined' && localStorage.getItem(DEMO_BASELINE_KEY)) || this.demoSignature(this.createDefaultDemoBoard());
+        const stored = typeof window !== 'undefined' ? localStorage.getItem(DEMO_BASELINE_KEY) : null;
+        try { if (stored) { JSON.parse(stored); return stored; } } catch { /* corrupt: use the default */ }
+        return this.demoSignature(this.createDefaultDemoBoard());
     }
 
-    /** Edited = differs from what the demo board was created from; the loading placeholder is untouched. */
+    /** Edited = differs from what the demo board was created from; the loading placeholder is compared with the default demo board (name and description aside). */
     private isDemoBoardEdited(board: Board): boolean {
-        return board.name !== '⏳ Demo-Board wird geladen...' && this.demoSignature(board) !== this.demoBaseline();
+        if (board.name === '⏳ Demo-Board wird geladen...') {
+            // the default cards can be edited while the source never loads; name and description are not the visitor's work
+            return board.columns.length > 0 && this.demoSignature(board, true) !== this.demoSignature(this.createDefaultDemoBoard(), true);
+        }
+        return this.demoSignature(board) !== this.demoBaseline();
     }
 
     /**

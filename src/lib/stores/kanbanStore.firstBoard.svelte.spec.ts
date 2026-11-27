@@ -193,6 +193,32 @@ describe('BoardStore: default first board after login', () => {
 			});
 		});
 
+		describe('loading placeholder (source never loaded)', () => {
+			const PH = '⏳ Demo-Board wird geladen...';
+			it('default cards edited: kept as extra board', async () => {
+				withRelayBoard();
+				const cardId = store.createCard(demoCols()[0].id, 'Meine Demo-Arbeit', undefined, { publish: false });
+				(store as any).board.name = PH;
+				BoardStorage.saveBoard((store as any).board);
+				await login();
+				expect(extras()).toHaveLength(1);
+				expect(BoardStorage.loadBoard(extras()[0].id)!.findCardAndColumn(cardId)).toBeTruthy();
+			});
+			it('untouched (default cards, or no columns): no extra board', async () => {
+				(store as any).board.name = PH;
+				expect((store as any).isDemoBoardEdited((store as any).board)).toBe(false);
+				expect((store as any).isDemoBoardEdited(new Board({ id: 'demo-board', name: PH, columns: [] }))).toBe(false);
+			});
+		});
+
+		it('a corrupt stored baseline falls back to the default instead of throwing', async () => {
+			withRelayBoard();
+			store.createCard(demoCols()[0].id, 'x', undefined, { publish: false });
+			localStorage.setItem('kanban-demo-board-baseline', '{not json');
+			await login();
+			expect(extras()).toHaveLength(1);
+		});
+
 		it('a demo board that is still named like the baseline is renamed when kept', async () => {
 			withRelayBoard();
 			store.createCard(demoCols()[0].id, 'x', undefined, { publish: false });
