@@ -196,8 +196,6 @@ Falls Port `4173` belegt ist, bricht der Preview-Start ab (kein Auto-Port-Fallba
     ],
     "relaysPrivate": []
 ```
-3. **Wichtig (Column-Reorder als Editor):** Der lokale Relay nutzt eine `event_kind_allowlist` in `docker-relay-config.toml`.
-   - Für den Column-Order Patch muss Kind `8571` erlaubt sein, sonst siehst du beim Publish: `Not enough relays received the event (0 published, 1 required)`.
 3. `pnpm dev`
 4. Um zu testen, ob es funktioniert, gib ins Terminal rein: `$ websocat ws://localhost:7000`
 

@@ -7,11 +7,11 @@
 
 | Kategorie | Status | Tests | Tool |
 |-----------|--------|--------|------|
-| **Vitest (Unit+Integration)** | ✅ Aktiv | 752 (751 passed, 1 skipped) | Vitest |
+| **Vitest (Unit+Integration)** | ✅ Aktiv | 758 (757 passed, 1 skipped) | Vitest |
 | **E2E Tests** | ✅ Aktiv | 37 (37 passed) | Playwright |
 | **Coverage** | ✅ 95% | - | Phase 1.5 Complete |
 
-**Letzter Vitest-Lauf:** `pnpm vitest run` → `Test Files 63 passed (63)`, `Tests 751 passed | 1 skipped (752)`
+**Letzter Vitest-Lauf:** `pnpm vitest run` → `Test Files 63 passed (63)`, `Tests 757 passed | 1 skipped (758)`
 **Letzter E2E-Lauf:** `pnpm run test:e2e` → `37 passed` (3 Laeufe in Folge, 0 failed, 0 flaky)
 
 > Voller Projektlauf ist historisch weiter in diesem Dokument referenziert; fuer den aktuellen Fix wurde zusaetzlich ein gezielter Regressionstest fuer Markdown/TipTap-Zeilenumbrueche aufgenommen.

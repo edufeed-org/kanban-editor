@@ -36,6 +36,8 @@ export type { CardItem, UIColumn };
 const fetchLatest = async (filter: Filter, relays?: string[]): Promise<NostrEvent | null> =>
     (await query(filter, { relays })).sort((a, b) => b.created_at - a.created_at)[0] ?? null;
 
+const DEMO_BASELINE_KEY = 'kanban-demo-board-baseline';
+
 export class BoardStore {
     private static BOARDS_LIST_KEY = 'kanban-boards-list';
     
@@ -300,6 +302,7 @@ export class BoardStore {
                     this.loadDemoBoardFromSourceAsync(sourceAddress).then(loadedBoard => {
                         if (loadedBoard) {
                             BoardStorage.saveBoard(loadedBoard);
+                            this.recordDemoBaseline();
                             this.board = loadedBoard;
                             this._columnOrder = loadedBoard.columns.map(c => c.id);
                             this.demoBoardLoadInProgress = false;
@@ -2941,6 +2944,7 @@ export class BoardStore {
             this.loadDemoBoardFromSourceAsync(sourceAddress).then(loadedBoard => {
                 if (loadedBoard) {
                     BoardStorage.saveBoard(loadedBoard);
+                    this.recordDemoBaseline();
                     
                     // 🎯 WICHTIG: Board AKTIV laden (nicht nur speichern!)
                     this.board = loadedBoard;
@@ -2960,6 +2964,7 @@ export class BoardStore {
                 // Bei Fehler: Erstelle Standard-Demo-Board
                 const defaultBoard = this.createDefaultDemoBoard();
                 BoardStorage.saveBoard(defaultBoard);
+                localStorage.removeItem(DEMO_BASELINE_KEY);
                 
                 // 🎯 WICHTIG: Fallback-Board AKTIV laden
                 this.board = defaultBoard;
@@ -3190,7 +3195,8 @@ export class BoardStore {
             const edited = BoardStorage.loadBoard('demo-board');
             if (edited && this.isDemoBoardEdited(edited)) {
                 const { authorName } = this.getAuthorFields();
-                edited.name = '📝 Meine Demo-Arbeit';
+                // A name the visitor chose stays
+                if (edited.name === JSON.parse(this.demoBaseline()).name) edited.name = '📝 Meine Demo-Arbeit';
                 this.takeOverDemoBoard(edited, currentUserPubkey, authorName);
                 BoardStorage.saveBoard(edited);
             }
@@ -3233,6 +3239,7 @@ export class BoardStore {
             // Lösche das alte Demo-Board
             if (typeof window !== 'undefined') {
                 localStorage.removeItem('kanban-demo-board');
+                localStorage.removeItem(DEMO_BASELINE_KEY);
             }
             
             // ⚡ FIX: Board-IDs korrekt aktualisieren
@@ -3268,11 +3275,27 @@ export class BoardStore {
         return board.id;
     }
 
-    /** Edited = differs from the shipped default content (ids are random, so compare the content only). */
+    /** Full content without ids and timestamps (random per copy), so two copies of one demo compare equal. */
+    private demoSignature(board: Board): string {
+        const skip = new Set(['id', 'eventId', 'rank', 'createdAt', 'updatedAt', 'lastAccessedAt', 'hasUnseenChanges', 'syncStatus']);
+        // a missing colour comes back from storage as 'slate'
+        return JSON.stringify(board.getContextData(true), (k, v) => skip.has(k) ? undefined : k === 'color' && !v ? 'slate' : v);
+    }
+
+    /** The demo board as stored right now is what an untouched copy looks like (source-loaded demo). */
+    private recordDemoBaseline(): void {
+        const loaded = BoardStorage.loadBoard('demo-board');
+        if (loaded && typeof window !== 'undefined') localStorage.setItem(DEMO_BASELINE_KEY, this.demoSignature(loaded));
+    }
+
+    /** Baseline signature: recorded at source load, else the shipped default demo board. */
+    private demoBaseline(): string {
+        return (typeof window !== 'undefined' && localStorage.getItem(DEMO_BASELINE_KEY)) || this.demoSignature(this.createDefaultDemoBoard());
+    }
+
+    /** Edited = differs from what the demo board was created from; the loading placeholder is untouched. */
     private isDemoBoardEdited(board: Board): boolean {
-        const shape = (b: Board) => JSON.stringify([b.name, b.description, b.columns.map(c => [c.name, c.color,
-            c.cards.map(k => [k.heading, k.content, k.labels, k.color || "slate", k.links, k.comments?.length])])]);
-        return shape(board) !== shape(this.createDefaultDemoBoard());
+        return board.name !== '⏳ Demo-Board wird geladen...' && this.demoSignature(board) !== this.demoBaseline();
     }
 
     /**
@@ -3281,6 +3304,7 @@ export class BoardStore {
     private deleteDemoBoard(): void {
         if (typeof window !== 'undefined') {
             localStorage.removeItem('kanban-demo-board');
+            localStorage.removeItem(DEMO_BASELINE_KEY);
             
             // ⚡ FIX: Board-IDs neu laden nach Demo-Board Löschung
             this.boardIds = this.boardIds.filter(id => id !== 'demo-board');
