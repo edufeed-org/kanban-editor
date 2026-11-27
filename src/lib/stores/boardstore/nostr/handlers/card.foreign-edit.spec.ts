@@ -30,4 +30,16 @@ describe('handleCardEvent foreign edit', () => {
 		await handleCardEvent(ctx(), evt([['ts', '2000000']]), board(local) as any, store);
 		expect(store.upsertCardFromNostr.mock.calls[0][0].color).toBeUndefined();
 	});
+	it('inherits from the stored card of a background board', async () => {
+		const { BoardStorage } = await import('../../storage');
+		const other = { findCardAndColumn: () => ({ card: local }), isMaintainer: () => true, author: 'owner', markAsChanged() {} };
+		vi.spyOn(BoardStorage, 'loadBoard').mockReturnValue(other as any);
+		vi.spyOn(BoardStorage, 'saveBoard').mockImplementation(() => {});
+		const store = { upsertCardFromNostr: vi.fn(), upsertCardToBackgroundBoard: vi.fn() };
+		const active = { ...board(local), id: 'active', findCardAndColumn: () => null };
+		await handleCardEvent(ctx(), evt([]), active as any, store);
+		expect(store.upsertCardToBackgroundBoard.mock.calls[0][1]).toMatchObject({
+			color: 'red', image: 'http://i', author: 'orig', publishState: 'published',
+		});
+	});
 });

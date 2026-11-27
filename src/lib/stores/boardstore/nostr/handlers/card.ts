@@ -46,13 +46,11 @@ export async function handleCardEvent(
 
 	try {
 		// Deserialisiere Card-Event
-		const { nostrEventToCard, inheritOwnTags } = await import('../../../../utils/nostrEvents.js');
+		const { nostrEventToCard, inheritOwnTags, localCardTags } = await import('../../../../utils/nostrEvents.js');
 		// A foreign client's version (no `ts`) keeps the values it dropped from our local copy
-		const local = currentBoard.findCardAndColumn(cardEvent.tags?.find((t: string[]) => t[0] === 'd')?.[1])?.card;
-		const cardProps = nostrEventToCard(local ? inheritOwnTags(cardEvent, [
-			['color', local.color ?? ''], ['image', local.image ?? ''],
-			['author', local.author ?? ''], ['state', local.publishState ?? ''],
-		]) : cardEvent);
+		const dTag = cardEvent.tags?.find((t: string[]) => t[0] === 'd')?.[1];
+		const parse = (local?: any) => nostrEventToCard(local ? inheritOwnTags(cardEvent, localCardTags(local)) : cardEvent);
+		let cardProps = parse(currentBoard.findCardAndColumn(dTag)?.card);
 		// Tracker cards (any `k` tag) are skipped until the tracker spec ships
 		if (cardProps.isTracker) return;
 
@@ -164,6 +162,9 @@ export async function handleCardEvent(
 			if (cardProps.archived) return;
 			// 🔒 Guard für Background-Board
 			const backgroundBoard = BoardStorage.loadBoard(targetBoardId);
+			// Inherit from the card as stored in that board (the inheritance above only saw the active board)
+			const stored = backgroundBoard?.findCardAndColumn?.(dTag)?.card;
+			if (stored) cardProps = parse(stored);
 			if (backgroundBoard) {
 				if (backgroundBoard.author && eventPubkey) {
 					const authorized = typeof backgroundBoard.isMaintainer === 'function'

@@ -123,6 +123,20 @@ describe('NostrIntegration.loadCardsForBoard() folding', () => {
 		expect(onCardLoaded.mock.calls[0][0]).toMatchObject({ id: 'c1', archived: true, eventId: 'e2' });
 	});
 
+	it("the owner's foreign-client edit (no ts, no own version on the relay) inherits from the local card", async () => {
+		const board = new Board({ id: 'b1', name: 'b1', author: OWNER, columns: [{ id: 'col-a', name: 'A', cards: [
+			{ id: 'c1', heading: 'old', color: 'red', author: 'orig', publishState: 'published' }
+		] }] });
+		vi.mocked(query).mockResolvedValue([
+			ev({ id: 'e1', pubkey: OWNER, created_at: 10, tags: [['d', 'c1'], ['a', `30301:${OWNER}:b1`], ['title', 'new'], ['s', 'A']] })
+		]);
+		const n = new NostrIntegration();
+		(n as any).ready = true;
+		const onCardLoaded = vi.fn<(c: any) => boolean>(() => false);
+		await n.loadCardsForBoard(board, onCardLoaded);
+		expect(onCardLoaded.mock.calls[0][0]).toMatchObject({ heading: 'new', color: 'red', author: 'orig', publishState: 'published' });
+	});
+
 	describe('legacy card ids', () => {
 		const board = () => new Board({ id: 'b1', name: 'b1', author: OWNER, maintainers: [M1], columns: [{ id: 'col-a', name: 'A', cards: [] }] });
 		const legacy = (id: string, d: string, extra: string[][] = []) =>

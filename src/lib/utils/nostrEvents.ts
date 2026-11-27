@@ -387,6 +387,11 @@ export function inheritOwnTags(event: NostrEvent, source: string[][]): NostrEven
   return extra.length ? { ...event, tags: [...tags, ...extra] } : event;
 }
 
+/** Tags of a local card, as the `source` for inheritOwnTags. */
+export function localCardTags(card: { color?: string; image?: string; author?: string; publishState?: string }): string[][] {
+  return [['color', card.color ?? ''], ['image', card.image ?? ''], ['author', card.author ?? ''], ['state', card.publishState ?? '']];
+}
+
 /**
  * Every card loader: author filter (before the fold, so a stranger cannot shadow a real version),
  * fold, then split the winners. `visible` = live, non-tracker cards; `archived` = tombstone winners.
