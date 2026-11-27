@@ -8,6 +8,8 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
+- Karten, die in Kanbanstr bearbeitet wurden, behalten in unserer App Farbe, Bild, urspruenglichen Autor und Veroeffentlichungsstatus (aus der letzten eigenen Version). Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-27---fremde-bearbeitungen-behalten-unsere-zusatz-tags).
+
 - Zweite Nachbesserung der E2E-Fehlerbehebungen: Nachgereichte Aenderungen blockieren den Start nicht mehr durch einen Zeitstempel in der Zukunft, ueberschreiben nach dem Laden keinen neueren Board-Stand, werden bei einem Kontowechsel nicht unter dem neuen Konto signiert, und ein nachgereichter Karten-Tombstone enthaelt nur noch das Noetigste und geht an die Relays seines Boards; eine nach Reload neu angelegte Spalte wird nicht mehr von einer aelteren Relay-Version verdraengt. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-26---review-runde-2-zu-den-e2e-fehlerbehebungen).
 
 - Nachbesserung der E2E-Fehlerbehebungen: Nachgereichte Aenderungen ueberschreiben keine neuere Version auf dem Relay mehr und werden vor dem Signieren geprueft; Sitzungen mit unbekanntem oder deaktiviertem Anmeldetyp werden verworfen; die Browser-Extension kann nicht mehr unter einem anderen Konto signieren; das Demo-Board bleibt erhalten, wenn der Relay nicht erreichbar war. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-26---review-runde-1-zu-den-e2e-fehlerbehebungen).

@@ -46,8 +46,13 @@ export async function handleCardEvent(
 
 	try {
 		// Deserialisiere Card-Event
-		const { nostrEventToCard } = await import('../../../../utils/nostrEvents.js');
-		const cardProps = nostrEventToCard(cardEvent);
+		const { nostrEventToCard, inheritOwnTags } = await import('../../../../utils/nostrEvents.js');
+		// A foreign client's version (no `ts`) keeps the values it dropped from our local copy
+		const local = currentBoard.findCardAndColumn(cardEvent.tags?.find((t: string[]) => t[0] === 'd')?.[1])?.card;
+		const cardProps = nostrEventToCard(local ? inheritOwnTags(cardEvent, [
+			['color', local.color ?? ''], ['image', local.image ?? ''],
+			['author', local.author ?? ''], ['state', local.publishState ?? ''],
+		]) : cardEvent);
 		// Tracker cards (any `k` tag) are skipped until the tracker spec ships
 		if (cardProps.isTracker) return;
 
