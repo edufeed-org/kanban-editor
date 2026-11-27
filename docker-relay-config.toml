@@ -23,11 +23,10 @@ level = "info"
 # Explicitly allow these event kinds
 # 0: Metadata, 1: Text Note, 5: Event Deletion, 30000: Categorized People List
 # 30301: Kanban Board, 30302: Kanban Card, 30303: Kanban Snapshot, 20001: Ephemeral Soft Lock
-# 8571: Column Order Patch (Editor-Safe, keine 30301 Forks)
 # 30023: Long Text
 # 30142: Nostr Learning Resource
 # 20000: Ephemeral Events, um online-Users zu zeigen 
 # 24133: Für nip-46
 # 1111: NIP-22 Kommentare (Karten-Kommentare seit NIP-100-Interop)
-event_kind_allowlist = [0, 1, 5, 1111, 30491, 8571, 30000, 30301, 30302, 30303, 30023, 20001, 30142, 20000, 24133]
+event_kind_allowlist = [0, 1, 5, 1111, 30491, 30000, 30301, 30302, 30303, 30023, 20001, 30142, 20000, 24133]
 

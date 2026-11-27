@@ -355,13 +355,41 @@ export function foldCardEvents(events: NostrEvent[]): NostrEvent[] {
     const ts = parseInt(e.tags?.find(t => t[0] === 'ts')?.[1] ?? '', 10);
     return Number.isFinite(ts) && ts > 0 ? ts : e.created_at * 1000;
   };
+  const newer = (a: NostrEvent, b: NostrEvent) => time(a) > time(b) || (time(a) === time(b) && a.id > b.id);
   const best = new Map<string, NostrEvent>();
+  const bestOwn = new Map<string, NostrEvent>(); // newest version carrying our `ts` tag
   for (const e of events) {
     const d = e.tags?.find(t => t[0] === 'd')?.[1] ?? e.id;
     const cur = best.get(d);
-    if (!cur || time(e) > time(cur) || (time(e) === time(cur) && e.id > cur.id)) best.set(d, e);
+    if (!cur || newer(e, cur)) best.set(d, e);
+    const own = bestOwn.get(d);
+    if (e.tags?.some(t => t[0] === 'ts') && (!own || newer(e, own))) bestOwn.set(d, e);
   }
-  return [...best.values()];
+  return [...best].map(([d, e]) => {
+    const own = bestOwn.get(d);
+    return own && own !== e ? inheritOwnTags(e, own.tags) : e;
+  });
+}
+
+const INHERITED_TAGS = ['color', 'image', 'author', 'state'];
+
+/**
+ * A card version without `ts` was written by a foreign NIP-100 client, which drops our extra tags.
+ * Fill color/image/author/state it does not carry from `source` (tags of the newest earlier own version,
+ * or of the local card). Versions with `ts` are ours: a missing tag there means cleared. Tombstones stay as is.
+ */
+export function inheritOwnTags(event: NostrEvent, source: string[][]): NostrEvent {
+  const tags = event.tags ?? [];
+  if (tags.some(t => t[0] === 'ts') || isArchivedCardEvent(event)) return event;
+  const extra = INHERITED_TAGS.filter(n => !tags.some(t => t[0] === n))
+    .map(n => source.find(t => t[0] === n && t[1]))
+    .filter((t): t is string[] => !!t);
+  return extra.length ? { ...event, tags: [...tags, ...extra] } : event;
+}
+
+/** Tags of a local card, as the `source` for inheritOwnTags. */
+export function localCardTags(card: { color?: string; image?: string; author?: string; publishState?: string }): string[][] {
+  return [['color', card.color ?? ''], ['image', card.image ?? ''], ['author', card.author ?? ''], ['state', card.publishState ?? '']];
 }
 
 /**

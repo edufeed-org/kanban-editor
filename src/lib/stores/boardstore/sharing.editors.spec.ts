@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import { Board } from '../../classes/BoardModel.js';
 
 vi.mock('../authStore.svelte.js', () => {
@@ -43,6 +43,9 @@ function createMockLocalStorage() {
 }
 
 describe('BoardSharingOperations.addEditor', () => {
+    // cold import of sharing.ts (pool, signer; ~2 s) stays out of the first test's 5 s budget
+    beforeAll(async () => { await import('./sharing'); }, 30000);
+
     beforeEach(() => {
         globalThis.localStorage = createMockLocalStorage();
         (globalThis as any).window = {};

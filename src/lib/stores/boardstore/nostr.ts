@@ -390,7 +390,7 @@ export class NostrIntegration {
             }
 
             // ⚡ RELAY FILTERT GELÖSCHTE CARDS: Keine lokale Deletion-Tracking mehr nötig!
-            const { nostrEventToCard, visibleCardEvents, isLegacyCardEvent } = await import('../../utils/nostrEvents.js');
+            const { nostrEventToCard, visibleCardEvents, isLegacyCardEvent, inheritOwnTags, localCardTags } = await import('../../utils/nostrEvents.js');
 
             // 🔒 Same rule as the live card handler: only owner + maintainers (applied before the fold)
             const { visible, archived } = visibleCardEvents(
@@ -414,7 +414,10 @@ export class NostrIntegration {
                 }
             };
 
-            const processedCards = visible.map((cardEvent) => {
+            const processedCards = visible.map((fetched) => {
+                // The owner's own edit in a foreign client leaves no `ts` version on the relay: fall back to this device's copy
+                const local = board.findCardAndColumn(fetched.tags.find((t) => t[0] === 'd')?.[1] ?? '')?.card;
+                const cardEvent = local ? inheritOwnTags(fetched, localCardTags(local)) : fetched;
                 const cardProps = parse(cardEvent);
                 // A legacy card placed only by the first-column fallback is shown but never migrated there
                 const resolved = cardProps && (board.findColumnByStatus(cardProps.columnName) ?? board.findColumnByStatus(cardProps.legacyColumnName));

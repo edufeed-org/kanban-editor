@@ -73,6 +73,7 @@ Published by the owner or a maintainer.
 ```
 
 - **Identity** is the `d` tag across authors. Each maintainer's edit is its own addressable event (`30302:<their pubkey>:<d>`). The card's state is the newest version (`ts`, else `created_at`) among events signed by the owner or a maintainer. Every publish carries all fields forward.
+- **Foreign edits keep our ext tags.** A winning version without `ts` was written by a foreign client (e.g. Kanbanstr), which drops our `color`, `image`, `author` and `state` tags. For each of these the version does not carry, this client takes the tag from the newest earlier version of that card that has a `ts` tag (among owner/maintainer versions; on a live event, from the local card). A version with `ts` is ours: a missing tag there means cleared, nothing is inherited. Tombstones are untouched, no other tags are carried over. The next publish writes the values from the card model, so they reappear on the wire. On the load path (`loadCardsForBoard`) the local card fills any of the four fields still missing after the fold, also when the relay holds an own version; a device with no local copy cannot recover the values. Known limit: `Card.update` ignores undefined values, so an own version that cleared the colour does not clear the local colour on the live and the load path, and a later foreign edit can inherit that stale colour.
 - **One publish per address per second.** Relays compare `created_at` in whole seconds and drop a second event at the same address within one second. A client publishes each board/card address at most once per second, with `created_at` greater than the last one for that address and never ahead of the clock; a request in the same second is deferred to the next second and built from the state at that moment. `ts` stays the real millisecond time. (This client also records a deferred publish in localStorage, so a reload or close inside the wait republishes it on the next start, above the `created_at` already used — unless the relay cannot be reached (kept for later) or already holds a newer version or kind 5 of that address or its board (dropped). A recovered card tombstone carries only `d`, `a`, `title`, `alt`, `s`, `rank`, `["archived","1"]` and `["binned"]`.)
 - **Column** is resolved from `s`: exact name, then case-insensitive name, then legacy column id, then the legacy `col_label`. On a miss a card that already exists locally keeps its column; a new card goes to the first column.
 - **Board reference** is the `a` tag whose value starts with `30301:` (tracker cards may carry a second `a` tag).
@@ -141,8 +142,9 @@ proposal to the NIP.
    reader has to pick the board by its `30301:` prefix. Kanbanstr also treats a *board* event that
    carries any `a` tag as its legacy format, so a board cannot link to anything with an `a` tag.
 7. **Fields a client does not know are dropped on edit.** Kanbanstr rewrites a card from its own
-   model, so our ext tags (author, colour, image, state) disappear after an edit there. A rule to
-   carry unknown tags forward would fix this.
+   model, so our ext tags (author, colour, image, state) disappear after an edit there. This client restores
+   those four from the card's earlier own version (see Identity above); a NIP rule to carry unknown tags
+   forward would fix it for every client.
 8. **Board `content` is not constrained.** Kanbanstr parses a non-empty board `content` as JSON (its
    old format) and drops the board when that fails, so a board with a plain-text description in
    `content` is invisible there. The draft should say `content` is empty.
