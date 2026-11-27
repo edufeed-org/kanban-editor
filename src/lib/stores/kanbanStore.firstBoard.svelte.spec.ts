@@ -5,6 +5,7 @@ import { BoardStore } from './kanbanStore.svelte';
 import { authStore } from './authStore.svelte.js';
 import { Board } from '../classes/BoardModel.js';
 import { BoardStorage } from './boardstore/storage.js';
+import { generateDTag } from '../utils/idGenerator.js';
 
 vi.mock('./syncManager.svelte', async (orig) => ({
 	...(await orig<any>()),
@@ -13,6 +14,7 @@ vi.mock('./syncManager.svelte', async (orig) => ({
 
 const HEX = 'c'.repeat(64);
 const FIRST = '🏠 Mein erstes Board';
+const RB = generateDTag();
 
 describe('BoardStore: default first board after login', () => {
 	let store: BoardStore;
@@ -88,5 +90,49 @@ describe('BoardStore: default first board after login', () => {
 		expect(BoardStorage.loadBoard('demo-board')).toBeNull();
 		await store.loadBoardsFromNostr();
 		expect(firstBoards()).toHaveLength(1);
+	});
+
+	describe('demo work of a user who already has boards', () => {
+		const demoCols = () => (store as any).board.columns;
+		const withRelayBoard = () => {
+			relay = () => {
+				BoardStorage.saveBoard(new Board({ id: RB, name: 'Vom Relay', author: HEX }));
+				return 1;
+			};
+		};
+		const extras = () => store.getAllBoards().filter((b: any) => b.id !== RB);
+
+		it('edited demo board: kept as one additional unpublished board, existing board untouched', async () => {
+			withRelayBoard();
+			const cardId = store.createCard(demoCols()[0].id, 'Meine Demo-Arbeit', undefined, { publish: false });
+			await login();
+			expect(extras()).toHaveLength(1);
+			const extra = BoardStorage.loadBoard(extras()[0].id)!;
+			expect(extra.findCardAndColumn(cardId)?.card.heading).toBe('Meine Demo-Arbeit');
+			expect(extra.author).toBe(HEX);
+			expect(extra.name).not.toBe(FIRST);
+			expect(BoardStorage.loadBoard('demo-board')).toBeNull();
+			expect(BoardStorage.loadBoard(RB)?.name).toBe('Vom Relay');
+			await store.loadBoardsFromNostr(); // repeat login: no second copy
+			expect(extras()).toHaveLength(1);
+		});
+
+		it('untouched demo board: dropped, no extra board', async () => {
+			withRelayBoard();
+			await login();
+			expect(store.getAllBoards().map((b: any) => b.id)).toEqual([RB]);
+			expect(BoardStorage.loadBoard('demo-board')).toBeNull();
+		});
+
+		it('relay not reached, a real local board exists: the demo work is not lost', async () => {
+			relay = () => null;
+			const cardId = store.createCard(demoCols()[0].id, 'Meine Demo-Arbeit', undefined, { publish: false });
+			BoardStorage.saveBoard(new Board({ id: RB, name: 'Lokal', author: HEX }));
+			(store as any).refreshBoardIds();
+			await login();
+			expect(extras()).toHaveLength(1);
+			expect(BoardStorage.loadBoard(extras()[0].id)?.findCardAndColumn(cardId)).toBeTruthy();
+			expect(firstBoards()).toHaveLength(0);
+		});
 	});
 });

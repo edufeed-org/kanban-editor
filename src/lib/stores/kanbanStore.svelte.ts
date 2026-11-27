@@ -3186,6 +3186,14 @@ export class BoardStore {
         const existingUserBoards = this.getAllBoards();
         
         if (existingUserBoards.length > 0) {
+            // Edited demo work becomes one additional local board (not published, existing boards untouched)
+            const edited = BoardStorage.loadBoard('demo-board');
+            if (edited && this.isDemoBoardEdited(edited)) {
+                const { authorName } = this.getAuthorFields();
+                edited.name = '📝 Meine Demo-Arbeit';
+                this.takeOverDemoBoard(edited, currentUserPubkey, authorName);
+                BoardStorage.saveBoard(edited);
+            }
             // Benutzer hat bereits Boards → Demo-Board löschen
             const wasOnDemoBoard = (this.board.id === 'demo-board');
             
@@ -3212,27 +3220,12 @@ export class BoardStore {
         if (demoBoard) {
             // Aktualisiere Board-Metadaten
             const { authorName } = this.getAuthorFields();
-            demoBoard.author = currentUserPubkey;
-            demoBoard.authorName = authorName || undefined;
-            // Owner ist KEIN Maintainer (Editor) – maintainers sind nur Co-Editoren.
-            demoBoard.maintainers = [];
-            
             // Neuen Board-Namen und Beschreibung
             demoBoard.name = '🏠 Mein erstes Board';
             demoBoard.description = 'Willkommen bei Ihrem ersten echten Kanban-Board! Sie können den Namen und die Beschreibung jederzeit ändern.';
             
-            // Neue Board-ID generieren
-            const newBoardId = generateDTag();
             const oldId = demoBoard.id;
-            demoBoard.id = newBoardId;
-            
-            // Aktualisiere alle Karten-Autoren
-            demoBoard.columns.forEach(column => {
-                column.cards.forEach(card => {
-                    card.author = currentUserPubkey;
-                    card.authorName = authorName || undefined;
-                });
-            });
+            const newBoardId = this.takeOverDemoBoard(demoBoard, currentUserPubkey, authorName);
             
             // Speichere das neue Board
             BoardStorage.saveBoard(demoBoard);
@@ -3261,6 +3254,27 @@ export class BoardStore {
         }
     }
     
+    /** Gives a demo board a new id and the user as author of the board and all its cards; returns the new id. */
+    private takeOverDemoBoard(board: Board, pubkey: string, authorName: string | null | undefined): string {
+        board.author = pubkey;
+        board.authorName = authorName || undefined;
+        // Owner ist KEIN Maintainer (Editor) – maintainers sind nur Co-Editoren.
+        board.maintainers = [];
+        board.id = generateDTag();
+        board.columns.forEach(column => column.cards.forEach(card => {
+            card.author = pubkey;
+            card.authorName = authorName || undefined;
+        }));
+        return board.id;
+    }
+
+    /** Edited = differs from the shipped default content (ids are random, so compare the content only). */
+    private isDemoBoardEdited(board: Board): boolean {
+        const shape = (b: Board) => JSON.stringify([b.name, b.description, b.columns.map(c => [c.name, c.color,
+            c.cards.map(k => [k.heading, k.content, k.labels, k.color || "slate", k.links, k.comments?.length])])]);
+        return shape(board) !== shape(this.createDefaultDemoBoard());
+    }
+
     /**
      * Löscht das Demo-Board komplett
      */
