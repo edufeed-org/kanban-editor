@@ -8,6 +8,10 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
+- Demo-Board-Arbeit geht beim Login nicht mehr verloren: Hat das Konto schon Boards, wird ein veraendertes Demo-Board als zusaetzliches lokales Board "Meine Demo-Arbeit" uebernommen (nicht publiziert); ein unveraendertes wird wie bisher verworfen. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-27---demo-board-arbeit-bei-bestehenden-boards).
+
+- Lokales Test-Relay: Kind 8571 (Column Order Patch, existiert nicht mehr) aus der Allowlist entfernt.
+
 - Karten, die in Kanbanstr bearbeitet wurden, behalten in unserer App Farbe, Bild, urspruenglichen Autor und Veroeffentlichungsstatus (aus der letzten eigenen Version). Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-27---fremde-bearbeitungen-behalten-unsere-zusatz-tags).
 
 - Zweite Nachbesserung der E2E-Fehlerbehebungen: Nachgereichte Aenderungen blockieren den Start nicht mehr durch einen Zeitstempel in der Zukunft, ueberschreiben nach dem Laden keinen neueren Board-Stand, werden bei einem Kontowechsel nicht unter dem neuen Konto signiert, und ein nachgereichter Karten-Tombstone enthaelt nur noch das Noetigste und geht an die Relays seines Boards; eine nach Reload neu angelegte Spalte wird nicht mehr von einer aelteren Relay-Version verdraengt. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-26---review-runde-2-zu-den-e2e-fehlerbehebungen).
