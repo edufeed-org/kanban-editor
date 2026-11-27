@@ -15,7 +15,7 @@ import { BoardStorage } from './storage.js';
 import { getCurrentPubkeyOrNull, hasCurrentPubkey } from './nostr/auth.js';
 import { loadProcessedDeletions } from './nostr/deletionEventsCache.js';
 import { capDeletionMs, unixSecondsToMs, unknownTimestampToMs } from './nostr/time.js';
-import { cancelPending, publishOncePerSecond, seenCreatedAt } from './nostr/publishClock.js';
+import { cancelPending, dropPendingPublish, pendingPublishes, publishOncePerSecond, seenCreatedAt } from './nostr/publishClock.js';
 import { boardToNostrEvent } from '../../utils/nostrEvents.js';
 import {
     loadComments as loadCommentsImpl,
@@ -34,6 +34,25 @@ import type { Subscription } from 'rxjs';
 import { query } from '$lib/nostr/pool';
 import { toast } from 'svelte-sonner';
 import { isBoardTombstoned } from './deletedBoards.js';
+import { PermissionChecks } from '../../utils/permissionCheck.js';
+
+/**
+ * The tags of a stored card tombstone template, or null when it is not one: kind 30302, empty content, exactly one
+ * `d` = the address id, `a` = the board ref, `title` (<= 500 chars), `s` (<= 200), `rank` (integer), tombstone tags
+ * present. Rebuilt from that minimum plus our own `alt`; everything else in the template is ignored.
+ */
+function recoveredTombstoneTags(template: EventTemplate, id: string, boardRef: string): string[][] | null {
+    if (template.kind !== EVENT_KINDS.CARD || template.content !== '') return null;
+    const one = (name: string) => {
+        const found = template.tags.filter((t) => t[0] === name);
+        return found.length === 1 ? found[0][1] : undefined;
+    };
+    const [title, s, rank] = [one('title'), one('s'), one('rank')];
+    const tombstone = template.tags.some((t) => (t[0] === 'archived' && t[1] === '1') || (t[0] === 'binned' && t.length === 1));
+    if (one('d') !== id || one('a') !== boardRef || !tombstone) return null;
+    if (typeof title !== 'string' || title.length > 500 || typeof s !== 'string' || s.length > 200 || !/^-?\d{1,9}$/.test(rank ?? '')) return null;
+    return [['d', id], ['a', boardRef], ['title', title], ['alt', `Kanban card: ${title}`], ['s', s], ['rank', rank!], ['archived', '1'], ['binned']];
+}
 
 /** Signer address part for the publish clock; '' before auth init (publishOrQueue then skips anyway). */
 function signerPubkey(): string {
@@ -83,21 +102,23 @@ export class NostrIntegration {
 
     /**
      * Lädt Boards des aktuellen Users aus Nostr
+     * @returns number of the user's board events on the relay (0: the relay has none), or null when not loaded
+     *          (not ready, no pubkey, relay not reached, error)
      */
     public async loadBoardsFromNostr(
         currentBoard: Board,
         onBoardsLoaded: (boardIds: string[], shouldSwitchBoard: boolean, newBoard?: Board) => void
-    ): Promise<void> {
+    ): Promise<number | null> {
         if (!this.ready) {
             console.log('[NostrIntegration] ℹ️ Nostr not initialized, skip loadBoardsFromNostr');
-            return;
+            return null;
         }
 
         const pubkey = getCurrentPubkeyOrNull();
 
         if (!pubkey) {
             console.log('[NostrIntegration] ℹ️ No pubkey available, skipping Nostr board loading');
-            return;
+            return null;
         }
 
         try {
@@ -112,11 +133,11 @@ export class NostrIntegration {
                 since: ninetyDaysAgo // Nur Boards der letzten 90 Tage
             };
 
-            const boardEvents = await query(boardFilter);
+            const boardEvents = await query(boardFilter, { requireRelay: true });
             
             if (boardEvents.length === 0) {
                 console.log('[NostrIntegration] ℹ️ No boards found on Nostr for current user');
-                return;
+                return 0;
             }
 
             const loadedBoardIds: string[] = [];
@@ -297,7 +318,7 @@ export class NostrIntegration {
                         const newBoard = BoardStorage.reconstructBoard(best.data);
                         onBoardsLoaded(loadedBoardIds, true, newBoard);
                         console.log('[NostrIntegration] ✅ Switched active board to newest Nostr board:', best.id);
-                        return;
+                        return boardEvents.length;
                     } catch (err) {
                         console.warn('[NostrIntegration] ⚠️ Failed to switch active board to Nostr board:', err);
                     }
@@ -305,8 +326,10 @@ export class NostrIntegration {
             }
 
             onBoardsLoaded(loadedBoardIds, false);
+            return boardEvents.length;
         } catch (error) {
             console.error('[NostrIntegration] ❌ Error while loading boards from Nostr:', error);
+            return null;
         }
     }
 
@@ -492,10 +515,10 @@ export class NostrIntegration {
      * Publiziert Board zu Nostr
      * @returns Event-ID des publizierten Events oder null bei Fehler
      */
-    public async publishBoard(board: Board): Promise<string | null> {
+    public async publishBoard(board: Board, opts?: { recovered?: boolean }): Promise<string | null> {
         if (!this.ready) return null;
         const address = `30301:${signerPubkey()}:${board.id}`;
-        return (await publishOncePerSecond(address, () => boardToNostrEvent(board), (e) => publishBoardImpl(board, e))) ?? null;
+        return (await publishOncePerSecond(address, () => boardToNostrEvent(board), (e) => publishBoardImpl(board, e, opts?.recovered))) ?? null;
     }
 
     /**
@@ -504,7 +527,7 @@ export class NostrIntegration {
      * s-Tag: Column-Name (NIP-100 v2)
      * - rank: Position in der Spalte
      */
-    public async publishCard(board: Board, cardId: string, opts?: { archived?: boolean }): Promise<void> {
+    public async publishCard(board: Board, cardId: string, opts?: { archived?: boolean; freshCreatedAt?: boolean; recovered?: boolean }): Promise<void> {
         if (!this.ready) return;
 
         try {
@@ -525,16 +548,110 @@ export class NostrIntegration {
                 const rank = now === atRequest ? requestRank : now.column.cards.indexOf(now.card);
                 // ⚠️ FIX: boardRef muss Kind 30301 sein (nicht 30302!)
                 const boardRef = `30301:${board.author || 'unknown'}:${board.id}`;
-                return cardToNostrEvent(card, board.statusFor(now.column), rank, boardRef, opts);
+                const event = cardToNostrEvent(card, board.statusFor(now.column), rank, boardRef, opts);
+                if (opts?.freshCreatedAt) event.created_at = Math.floor(Date.now() / 1000);
+                return event;
             };
             const address = `30302:${signerPubkey()}:${cardId}`;
-            await publishOncePerSecond(address, build, (event) => this.sendCard(board, card, event));
+            await publishOncePerSecond(address, build, (event) => this.sendCard(board, card, event, opts?.recovered));
         } catch (error) {
             console.error(`❌ Error publishing card ${cardId}:`, error);
         }
     }
 
-    private async sendCard(board: Board, card: Card, event: EventTemplate): Promise<void> {
+    /**
+     * Republishes the deferred publishes a previous page of this browser recorded but never sent (reload or close
+     * inside the one-second wait). Only the signer's own addresses; others stay stored. A record may be days old, so
+     * the relay decides first: not reached → every record kept for the next start; a version of the address or a
+     * kind 5 of ours (address or its board) newer than the record's `after` → record dropped, nothing published.
+     * Otherwise built from the current local state when the board/card still exists, else (a deleted card: its
+     * tombstone) from the stored template. created_at is now and above the stamp the previous page already used.
+     * Resolves once every surviving record's event is built and handed to the publish path (not when it reached
+     * the relay), so the caller can run its relay load afterwards without racing it.
+     */
+    private recovering: Promise<void> | null = null;
+    public recoverPendingPublishes(
+        findBoard: (boardId: string) => Board | null,
+        publishOwnBoard: (board: Board) => Promise<unknown> | null
+    ): Promise<void> {
+        this.recovering ??= this.recover(findBoard, publishOwnBoard).finally(() => (this.recovering = null));
+        return this.recovering;
+    }
+
+    /** Records are untrusted (localStorage): a board only as its owner via `publishOwnBoard`, cards only with edit rights. */
+    private async recover(findBoard: (boardId: string) => Board | null, publishOwnBoard: (board: Board) => Promise<unknown> | null): Promise<void> {
+        const me = signerPubkey();
+        if (!this.ready || !me) return;
+        const records = pendingPublishes(me).map((r) => {
+            const [kind, , id] = r.address.split(':');
+            const boardRef = kind === '30301' ? r.address : r.template.tags.find((t) => t[0] === 'a')?.[1];
+            return { ...r, kind, id, boardRef, boardId: kind === '30301' ? id : boardRef?.split(':')[2] };
+        });
+        if (records.length === 0) return;
+
+        let onRelay: NostrEvent[];
+        try {
+            onRelay = await query([
+                { kinds: [30301, 30302], authors: [me], '#d': records.map((r) => r.id) },
+                { kinds: [5], authors: [me], '#a': [...new Set(records.flatMap((r) => [r.address, `30301:${me}:${r.boardId}`, r.boardRef ?? '']))].filter(Boolean) }
+            ], { requireRelay: true });
+        } catch (error) {
+            console.warn('[NostrIntegration] relay not reached, deferred publishes kept for the next start:', error);
+            return;
+        }
+        // after every await: another account may have logged in; the records stay for `me`
+        const switched = () => signerPubkey() !== me;
+        if (switched()) return;
+        const covers = (e: NostrEvent, r: (typeof records)[number]) => e.kind === 5
+            ? e.tags.some(([n, v]) => n === 'a' && (v === r.address || (v?.startsWith('30301:') && v.split(':')[2] === r.boardId)))
+            : `${e.kind}:${e.pubkey}:${e.tags.find((t) => t[0] === 'd')?.[1]}` === r.address;
+
+        const fresh = records.filter((r) => {
+            if (!onRelay.some((e) => e.pubkey === me && e.created_at > r.after && covers(e, r))) return true;
+            dropPendingPublish(r.address); // published or deleted since: the record is stale
+            return false;
+        });
+        // Wait for the second after the newest stamp: every publish below then fires at once, i.e. its event is
+        // built from the local state now, before the caller's relay load can overwrite that state
+        const wait = (Math.max(0, ...fresh.map((r) => r.after)) + 1) * 1000 - Date.now();
+        if (fresh.length && wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+        if (switched()) return;
+
+        for (const { address, template, after, kind, id, boardId } of fresh) {
+            const failed = (error: unknown) => console.warn(`[NostrIntegration] recovering ${address} failed:`, error);
+            try {
+                seenCreatedAt(address, after);
+                const board = boardId ? findBoard(boardId) : null;
+                // board deleted since: republishing would resurrect it
+                if (!board) { dropPendingPublish(address); continue; }
+                // handed over without awaiting the relay; a publish removes the record itself
+                let started: Promise<unknown> | null;
+                if (kind === '30301') {
+                    started = publishOwnBoard(board); // null: refused (not the owner, duplicate names)
+                } else if (!PermissionChecks.canEditCard(board.getUserRole(me))) {
+                    started = null;
+                } else if (board.findCardAndColumn(id)) {
+                    started = this.publishCard(board, id, { freshCreatedAt: true, recovered: true });
+                } else {
+                    const tags = recoveredTombstoneTags(template, id, `30301:${board.author}:${board.id}`);
+                    // routed by the board (sendCard: published board → published, else private), never the stored template
+                    const stub: Pick<Card, 'id' | 'publishState' | 'eventId'> = { id, publishState: 'private' };
+                    started = tags && publishOncePerSecond(
+                        address,
+                        () => ({ kind: EVENT_KINDS.CARD, content: '', tags: tags.map((t) => [...t]), created_at: Math.floor(Date.now() / 1000) }),
+                        (event) => this.sendCard(board, stub, event, true)
+                    );
+                }
+                if (started) started.catch(failed);
+                else dropPendingPublish(address);
+            } catch (error) {
+                failed(error);
+            }
+        }
+    }
+
+    /** `recovered`: started by recovery, may return after the relay load replaced `board`: nothing is saved then. */
+    private async sendCard(board: Board, card: Pick<Card, 'id' | 'publishState' | 'eventId'>, event: EventTemplate, recovered = false): Promise<void> {
         try {
             // ⚡ WICHTIG: Card erbt publishState vom Board!
             // Wenn Board öffentlich ist, soll Card auch auf öffentlichen Relays landen.
@@ -561,7 +678,7 @@ export class NostrIntegration {
             );
 
             // ⚡ NEU: Event-ID erfassen nach erfolgreichem Publish!
-            if (publishedEvent?.id) {
+            if (publishedEvent?.id && !recovered) {
                 card.eventId = publishedEvent.id;
                 
                 // ⚡ KRITISCH: Speichere eventId SOFORT zu localStorage!

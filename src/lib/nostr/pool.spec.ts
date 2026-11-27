@@ -78,6 +78,19 @@ describe('query', () => {
 		expect(warn).toHaveBeenCalled();
 	});
 
+	it('requireRelay: a request that fails without any event throws (unknown is not empty)', async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		vi.spyOn(pool, 'request').mockReturnValue(throwError(() => new Error('all failed')) as any);
+		await expect(query({ kinds: [1] }, { requireRelay: true })).rejects.toThrow('all failed');
+		setDefaultRelays([]);
+		await expect(query({ kinds: [1] }, { requireRelay: true })).rejects.toThrow();
+	});
+
+	it('requireRelay: a request that completes empty resolves []', async () => {
+		vi.spyOn(pool, 'request').mockReturnValue(of() as any);
+		expect(await query({ kinds: [1] }, { requireRelay: true })).toEqual([]);
+	});
+
 	it('returns kind-5 deletion events', async () => {
 		const del = finalizeEvent({ kind: 5, created_at: 500, tags: [['e', 'x'.repeat(64)]], content: '' }, sk);
 		vi.spyOn(pool, 'request').mockReturnValue(of(del, del) as any);

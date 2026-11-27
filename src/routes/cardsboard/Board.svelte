@@ -537,14 +537,16 @@
 <section 
 	class="board" 
 	aria-label="Kanban Board mit Spalten"
+	role="list"
 	bind:this={boardElement}
-	use:dragHandleZone={{items:columns, flipDurationMs, type:'column', dragDisabled: columnsReadOnly, dropTargetStyle: {outline: '1px solid var(--accent)', 'outline-offset': '-2px'}, delayTouchStart: 300}} 
+	use:dragHandleZone={{items:columns, flipDurationMs, type:'column', dragDisabled: columnsReadOnly, dropTargetStyle: {outline: '1px solid var(--accent)', 'outline-offset': '-2px'}, delayTouchStart: 300, autoAriaDisabled: true}} 
 	onconsider={handleDndConsiderColumns} 
 	onfinalize={handleDndFinalizeColumns}
 >
     {#each columns as {id, name, color, items}, idx (id)}
 		<div 
 			class="column" 
+			role="listitem"
 			animate:safeFlip={{ duration: flipDurationMs }}
 			use:observeColumnHeight={id}
 			style={settings?.alignColumnsToMaxHeight && maxColumnHeight > 0 ? `min-height: ${maxColumnHeight}px;` : ''}
@@ -565,7 +567,7 @@
      {/each}
 	<!-- Add Column Button - scrolls with board content -->
 	{#if !columnsReadOnly}
-	<div class="add-column-button" bind:this={scrollableButtonElement}>
+	<div class="add-column-button" role="none" bind:this={scrollableButtonElement}>
 		<button
 			title="Neue Spalte hinzufügen"
 			aria-label="Neue Spalte hinzufügen"
@@ -578,7 +580,7 @@
 	
 	<!-- Sticky Add Column Button - only visible when scrollable button is out of view -->
 	{#if !columnsReadOnly && showStickyButton}
-		<div class="sticky-add-column">
+		<div class="sticky-add-column" role="none">
 			<button
 				title="Neue Spalte hinzufügen"
 				aria-label="Neue Spalte hinzufügen"

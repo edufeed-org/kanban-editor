@@ -17,7 +17,8 @@ import { getTargetRelays } from '$lib/utils/relaySelection.js';
 import { query } from '$lib/nostr/pool';
 import { buildCardRef } from './comments.js';
 
-export async function publishBoard(board: Board, event: EventTemplate = boardToNostrEvent(board)): Promise<string | null> {
+/** `recovered`: started by recovery, may return after the relay load replaced `board`: nothing is saved then. */
+export async function publishBoard(board: Board, event: EventTemplate = boardToNostrEvent(board), recovered = false): Promise<string | null> {
 	try {
 		const publishState = board.publishState || 'private';
 		const normalizedState = publishState as 'published' | 'private';
@@ -60,6 +61,7 @@ export async function publishBoard(board: Board, event: EventTemplate = boardToN
 		);
 
 		// ⚡ NEU: Event-ID erfassen nach erfolgreichem Publish!
+		if (publishedEvent?.id && recovered) return publishedEvent.id;
 		if (publishedEvent?.id) {
 			board.eventId = publishedEvent.id;
 			console.log(`[NostrIntegration] 🔑 Board Event-ID: ${board.eventId}`);

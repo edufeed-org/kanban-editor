@@ -1,6 +1,7 @@
 import type { Board } from '../../../../classes/BoardModel.js';
 import { BoardStorage } from '../../storage.js';
 import { unixSecondsToMs, unknownTimestampToMs } from '../time.js';
+import { lastPublishStamp } from '../publishClock.js';
 
 export type BoardEventHandlerContext = {
 	processedEvents: Set<string>;
@@ -62,6 +63,11 @@ export async function handleBoardEvent(
 		) {
 			return;
 		}
+
+		// Not newer than our own last publish (or what a load saw) of this address: an older replay, e.g. after a
+		// reload, would overwrite unsent local edits that do not bump updatedAt (column add)
+		const stamp = lastPublishStamp(`30301:${boardEvent.pubkey}:${boardProps.id}`);
+		if (stamp !== undefined && boardEvent.created_at <= stamp) return;
 
 		// ⚡ v2.0: Timestamp-Based Conflict Resolution
 		// Prüfe ob Board später gelöscht wurde

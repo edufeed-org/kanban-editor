@@ -26,7 +26,7 @@
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import BrainIcon from '@lucide/svelte/icons/brain';
 	import OerImagePicker from '$lib/components/OerImagePicker.svelte';
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, untrack } from 'svelte';
 	import { fade, slide } from 'svelte/transition';
 
 	interface Props {
@@ -176,12 +176,30 @@
 		return parts.filter(p => p.trim().length > 0);
 	});
 
-	// Sync editName und selectedColor mit Card
+	// Sync the edit fields with the card. Local edits win while the dialog is open: a field follows a store update
+	// only if the user has not changed it since the last sync (or it already equals the new value, e.g. after saving).
+	// Opening the dialog or switching to another card re-initialises every field.
+	let synced = { name: '', color: 'slate', description: '', labels: '[]' };
+	let syncedFor: string | null = null;
 	$effect(() => {
-		editName = card.name;
-		selectedColor = card.color || 'slate';
-		editDescription = card.description || '';
-		editLabels = [...(card.labels || [])];
+		const next = {
+			name: card.name,
+			color: card.color || 'slate',
+			description: card.description || '',
+			labels: JSON.stringify(card.labels || [])
+		};
+		const key = open ? String(cardId) : null;
+		untrack(() => {
+			const reset = key !== syncedFor;
+			const follow = (local: string, field: keyof typeof next) =>
+				reset || local === synced[field] || local === next[field];
+			if (follow(editName, 'name')) editName = next.name;
+			if (follow(selectedColor, 'color')) selectedColor = next.color;
+			if (follow(editDescription, 'description')) editDescription = next.description;
+			if (follow(JSON.stringify(editLabels), 'labels')) editLabels = JSON.parse(next.labels);
+			synced = next;
+			syncedFor = key;
+		});
 	});
 
 	// Auto-focus & select title when dialog opens for a newly-created card

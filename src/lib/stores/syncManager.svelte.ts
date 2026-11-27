@@ -104,6 +104,8 @@ export class SyncManager {
   }
 
   public async publishOrQueue(event: EventTemplate | NostrEvent, type: 'board' | 'card' | 'comment', priority: 'high' | 'normal' | 'low' = 'normal', publishState?: PublishState, targetRelays?: string[]): Promise<NostrEvent | undefined> {
+    // the requesting account, taken now: signing may end the session (key mismatch) before the event is queued
+    const pubkey = authStore.getPubkey() ?? undefined;
     try {
       if (!authStore.isAuthenticated) {
         console.log(`[SyncManager] User not authenticated - skipping Nostr publishing/queueing for ${type} event`);
@@ -127,18 +129,18 @@ export class SyncManager {
           console.warn('[SyncManager] Publish failed, will queue:', error);
           // signed: queue the signed copy (no second prompt, no other account); template only if signing failed
           const toQueue = error instanceof SignedPublishError ? error.signed : event;
-          await this.queueEvent(toQueue, type, priority, publishState, targetRelays);
+          await this.queueEvent(toQueue, type, priority, publishState, targetRelays, pubkey);
           return undefined;
         }
       } else {
         const reason = !this.isOnline ? 'offline' : 'no signer';
         console.log(`[SyncManager] ${reason.toUpperCase()} - queueing ${type} event`);
-        await this.queueEvent(event, type, priority, publishState, targetRelays);
+        await this.queueEvent(event, type, priority, publishState, targetRelays, pubkey);
         return undefined;
       }
     } catch (error) {
       console.error('[SyncManager] Unexpected error in publishOrQueue:', error);
-      await this.queueEvent(event, type, priority, publishState, targetRelays);
+      await this.queueEvent(event, type, priority, publishState, targetRelays, pubkey);
       return undefined;
     }
   }
@@ -191,10 +193,10 @@ export class SyncManager {
   }
 
 
-  private async queueEvent(event: EventTemplate | NostrEvent, type: 'board' | 'card' | 'comment', priority: 'high' | 'normal' | 'low', publishState?: PublishState, targetRelays?: string[]): Promise<void> {
+  private async queueEvent(event: EventTemplate | NostrEvent, type: 'board' | 'card' | 'comment', priority: 'high' | 'normal' | 'low', publishState?: PublishState, targetRelays?: string[], pubkey = authStore.getPubkey() ?? undefined): Promise<void> {
     const queuedEvent: QueuedEvent = {
       id: crypto.randomUUID(),
-      pubkey: authStore.getPubkey() ?? undefined,
+      pubkey,
       event: JSON.stringify(event),
       timestamp: Date.now(),
       retries: 0,

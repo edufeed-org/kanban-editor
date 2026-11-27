@@ -766,6 +766,7 @@
                 {@const isActive = currentBoardId === board.id}
                 <div
                     animate:safeFlip={{ duration: 300 }}
+                    data-testid="board-list-item"
                     class="w-full board-list-item rounded-md border border-border px-1 py-1 text-sm transition-all relative bg-[var(--board-bg)] dark:bg-[var(--card)] hover:bg-[var(--card-hover)] shadow-sm
                         {isActive
                             ? 'active-board'

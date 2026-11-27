@@ -362,3 +362,41 @@ describe('handleBoardEvent - Echo Prevention', () => {
 		expect(boardStore.upsertBoardFromNostr).not.toHaveBeenCalled();
 	});
 });
+
+// After a reload the live subscription can replay our own older board event (e.g. 5 columns) over local state
+// (6 columns): a column add does not bump updatedAt, so the updatedAt LWW calls the event newer
+describe('handleBoardEvent: events not newer than our last publish stamp are ignored', () => {
+	const S = Math.floor(Date.now() / 1000) - 5;
+
+	beforeEach(() => {
+		globalThis.localStorage = createMockLocalStorage();
+		(globalThis as any).window = {};
+	});
+
+	async function receive(dTag: string, created_at: number, stamp?: number) {
+		const { BoardStorage } = await import('../../storage.js');
+		const { seenCreatedAt } = await import('../publishClock.js');
+		// local updatedAt older than the event: the updatedAt rule alone would apply it
+		BoardStorage.saveBoard(new Board({ id: dTag, name: 'Local, 6 columns', author: 'owner-pubkey', updatedAt: new Date((S - 10) * 1000).toISOString() }));
+		if (stamp !== undefined) seenCreatedAt(`30301:owner-pubkey:${dTag}`, stamp);
+		const boardStore = { upsertBoardFromNostr: vi.fn() };
+		await handleBoardEvent(createCtx(), createBoardEvent({ id: `ev-${dTag}-${created_at}`, dTag, created_at, title: 'Relay, 5 columns' }) as any, makeCurrentBoard(dTag), boardStore);
+		return boardStore.upsertBoardFromNostr;
+	}
+
+	it('created_at below the stamp: ignored', async () => {
+		expect(await receive('stamp-older', S - 1, S)).not.toHaveBeenCalled();
+	});
+
+	it('created_at equal to the stamp: ignored', async () => {
+		expect(await receive('stamp-equal', S, S)).not.toHaveBeenCalled();
+	});
+
+	it('created_at above the stamp: a genuinely newer remote edit applies', async () => {
+		expect(await receive('stamp-newer', S + 1, S)).toHaveBeenCalledTimes(1);
+	});
+
+	it('an address without a stamp behaves as before', async () => {
+		expect(await receive('no-stamp', S - 1)).toHaveBeenCalledTimes(1);
+	});
+});

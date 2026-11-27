@@ -78,6 +78,38 @@ async function syncQueuedEvents(): Promise<void> {
   }
 }
 
+/** The stored session names another key than the signer holds */
+class SessionKeyMismatchError extends Error {}
+
+/**
+ * Extension signer bound to the session's pubkey (restored session or fresh login). Checked on every use: the key the
+ * extension reports before signing (applesauce caches it after the first success, so this catches a late or
+ * tampered start), and the pubkey of every event it returns (catches an account switch in the extension
+ * mid-session). Another key calls `onMismatch` and throws, so the event is never published.
+ */
+class SessionExtensionSigner extends ExtensionSigner {
+  constructor(private readonly expected: string, private readonly onMismatch: () => void) {
+    super();
+  }
+  async getPublicKey(): Promise<string> {
+    const pubkey = await super.getPublicKey();
+    if (pubkey !== this.expected) {
+      this.onMismatch();
+      throw new SessionKeyMismatchError("NIP-07 pubkey does not match the stored session");
+    }
+    return pubkey;
+  }
+  async signEvent(template: Parameters<ExtensionSigner["signEvent"]>[0]) {
+    await this.getPublicKey();
+    const event = await super.signEvent(template);
+    if (event.pubkey !== this.expected) {
+      this.onMismatch();
+      throw new SessionKeyMismatchError("NIP-07 extension signed with another account than the session's");
+    }
+    return event;
+  }
+}
+
 export class AuthStore {
   private sessionStore = persisted<UserSession | null>(
     "nostr-user-session",
@@ -142,9 +174,9 @@ export class AuthStore {
         return Promise.reject(message);
       }
 
-      const signer = new ExtensionSigner();
-      const pubkey = await signer.getPublicKey();
-      setSigner(signer); // before the profile query: AUTH-protected relays need it
+      const pubkey = await new ExtensionSigner().getPublicKey();
+      // bound to the account that logged in: an account switch in the extension ends the session
+      setSigner(new SessionExtensionSigner(pubkey, () => this.endSessionOnKeyMismatch())); // before the profile query: AUTH-protected relays need it
       const user = await toSessionUser(pubkey);
 
       this.currentUser = user;
@@ -410,6 +442,14 @@ export class AuthStore {
     console.log("🚪 User logged out - state cleared, instance preserved for reactive UI");
   }
 
+  /** The signer holds another key than the session: end it like a user logout (auth state, then the board UI). */
+  private endSessionOnKeyMismatch(): void {
+    void this.logout(); // synchronous up to its end: nothing is attributed to this session afterwards
+    import('./kanbanStore.svelte.js')
+      .then(({ boardStore }) => boardStore.invalidateDemoBoardCache?.())
+      .catch((error) => console.warn('[AuthStore] ⚠️ Board UI reset after key mismatch failed:', error));
+  }
+
   /**
    * Save Session (ohne Private Keys!)
    */
@@ -456,6 +496,20 @@ export class AuthStore {
           return;
         }
 
+        // Stored sessions are untrusted: an unknown signer type, or a demo session the config does not allow (or
+        // with a non-demo pubkey), is dropped instead of restored without a signer
+        const known = ["nip07", "nsec", "nip46", "demo"].includes(stored.signerType);
+        const demoOk = stored.signerType !== "demo" || (this.isDemoSessionAllowed() && /^demo-/.test(stored.pubkey));
+        if (!known || !demoOk) {
+          console.warn(`⚠️ Stored session with signer type ${JSON.stringify(stored.signerType)} not restored`);
+          await this.logout();
+          return;
+        }
+
+        // NIP-46: restored WITHOUT a signer and WITHOUT any pubkey check (the bunker is not reconnected after a
+        // reload), so this session is unverified and display-only; nothing can be signed until a new login.
+        // Changing this is a pending product decision.
+
         // CRITICAL PRE-CHECK: For nsec logins, verify nsec exists in sessionStorage
         // If not found, logout immediately before attempting any restoration
         if (stored.signerType === "nsec") {
@@ -486,25 +540,21 @@ export class AuthStore {
         if (stored.signerType === "nip07") {
           console.log("🔄 Rekonstruiere NIP-07 Signer nach Page Reload...");
           try {
-            // Set before verifying (as before): an extension that injects window.nostr late still signs later
-            signer = new ExtensionSigner();
+            // Set before verifying: an extension that injects window.nostr late is verified on first use
+            signer = new SessionExtensionSigner(stored.pubkey, () => this.endSessionOnKeyMismatch());
             setSigner(signer);
-            
-            // Verify signer is accessible
-            if ((await signer.getPublicKey()) !== stored.pubkey) {
-              throw new Error("NIP-07 pubkey mismatch - extension changed?");
-            }
+            await signer.getPublicKey();
             console.log("✅ NIP-07 Signer successfully reconnected!");
-            
 
             // ℹ️ Note: BoardStore will load boards from Nostr when initializeNostr() is called
             // Don't do it here - avoid duplicate loading and race conditions
 
           } catch (error) {
             console.warn("⚠️ NIP-07 Signer rekonstruktion fehlgeschlagen:", error);
-            // Fall back to demo if NIP-07 fails
+            // another key: the signer already dropped the session
+            if (error instanceof SessionKeyMismatchError) return;
             signer = null;
-            // A missing extension may still inject late; any other failure (e.g. another account) must not sign
+            // A missing extension may still inject late; any other failure must not sign
             if (!(error instanceof ExtensionMissingError)) setSigner(null);
           }
         } else if (stored.signerType === "nsec") {
@@ -526,8 +576,10 @@ export class AuthStore {
               // Don't do it here - avoid duplicate loading and race conditions
 
             } catch (error) {
-              console.warn(`⚠️ nsec Signer rekonstruktion fehlgeschlagen:`, error);
-              signer = null;
+              // the held key is not the session's (tampered session) or unusable: never restore that pubkey
+              console.warn(`⚠️ nsec Signer rekonstruktion fehlgeschlagen - logging out:`, error);
+              await this.logout();
+              return;
             }
           }
           

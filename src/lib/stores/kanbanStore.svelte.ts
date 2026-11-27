@@ -112,8 +112,9 @@ export class BoardStore {
         this.cachedSharedBoards = [];
         this.isLoadingSharedBoards = false;
         
-        // Migriere Demo-Board falls nötig
-        this.migrateDemoBoardToRealBoard();
+        // Demo board: removed now if the user already has boards here; otherwise only once the relay answered
+        // (settleDemoBoardAfterRelayLoad), so a fresh session never creates another default first board
+        if (this.getCurrentUserPubkey() && this.getAllBoards().length > 0) this.migrateDemoBoardToRealBoard();
         
         // Board-IDs neu laden (um Demo-Board zu entfernen bei auth)
         this.refreshBoardIds();
@@ -315,18 +316,7 @@ export class BoardStore {
             } else {
                 // Authenticated user: Create placeholder to prompt board creation
                 console.log('📝 Keine Boards gefunden - erstelle Platzhalter-Board für authentifizierten Benutzer');
-                const placeholder = new Board({
-                    id: 'placeholder-board',
-                    name: 'Willkommen',
-                    description: 'Erstellen Sie Ihr erstes Board',
-                    author: currentUserPubkey || 'anonymous',
-                    columns: []
-                });
-                // Add default columns for tests compatibility
-                placeholder.addColumn({ name: 'To Do', color: 'blue' });
-                placeholder.addColumn({ name: 'In Progress', color: 'orange' });
-                placeholder.addColumn({ name: 'Done', color: 'green' });
-                return placeholder;
+                return this.createWelcomePlaceholder();
             }
         }
         
@@ -360,6 +350,22 @@ export class BoardStore {
             author: 'anonymous',
             columns: []
         });
+    }
+
+    /** The authenticated user's empty state ("Willkommen"), never saved while unmodified (saveToStorage). */
+    private createWelcomePlaceholder(): Board {
+        const placeholder = new Board({
+            id: 'placeholder-board',
+            name: 'Willkommen',
+            description: 'Erstellen Sie Ihr erstes Board',
+            author: this.getCurrentUserPubkey() || 'anonymous',
+            columns: []
+        });
+        // Add default columns for tests compatibility
+        placeholder.addColumn({ name: 'To Do', color: 'blue' });
+        placeholder.addColumn({ name: 'In Progress', color: 'orange' });
+        placeholder.addColumn({ name: 'Done', color: 'green' });
+        return placeholder;
     }
 
     private saveToStorage(): void {
@@ -878,8 +884,32 @@ export class BoardStore {
         console.log('[BoardStore] ✅ Nostr ready signal set - components can now use Nostr');
     }
 
+    /** Republishes deferred publishes a reload/close interrupted (see publishClock), unless the relay has newer. */
+    public recoverPendingPublishes(): Promise<void> {
+        return this.nostrIntegration.recoverPendingPublishes(
+            (id) => (id === this.board.id ? this.board : BoardStorage.loadBoard(id)),
+            (board) => this.publishRecoveredBoard(board)
+        );
+    }
+
+    /** A recovered board record: only the owner's own board, through the owner publish (permission + dedupe). null: refused. */
+    private publishRecoveredBoard(board: Board): Promise<unknown> | null {
+        const me = authStore.getPubkey();
+        if (!me || board.author !== me || !PermissionChecks.canPublishBoard(board.getUserRole(me))) return null;
+        // Recovery never de-duplicates column names (dedupeColumnNames would start normal card publishes): a board with
+        // duplicates is not published here (record dropped); it goes out with the owner's next edit or the legacy migration
+        const names = board.columns.map((c) => c.name.trim().toLowerCase());
+        // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local scratch set, not UI state
+        if (new Set(names).size !== names.length) return null;
+        if (board === this.board) return this.publishBoardAndGetEventId({ recovered: true });
+        return this.nostrIntegration.publishBoard(board, { recovered: true });
+    }
+
     public async loadBoardsFromNostr(): Promise<void> {
-        await this.nostrIntegration.loadBoardsFromNostr(
+        // First, so its relay check decides and its events are built from local state before the load (and the
+        // live subscription after it) can overwrite that state with an older relay version
+        await this.recoverPendingPublishes();
+        const relayBoards = await this.nostrIntegration.loadBoardsFromNostr(
             this.board,
             (updatedBoardIds: string[], switched: boolean, newBoard?: Board) => {
                 // ⚡ FIX: Board IDs NICHT per Merge deduplizieren, sondern aus Storage ableiten.
@@ -949,6 +979,30 @@ export class BoardStore {
                 }
             }
         );
+        this.settleDemoBoardAfterRelayLoad(relayBoards);
+    }
+
+    /**
+     * After a logged-in user's boards were loaded from the relay: the demo board becomes the default first board
+     * only when the relay has none of the user's boards. Boards found locally remove it (and switch to one). A relay
+     * that was not reached (null) is not "empty": nothing is created, the normal empty state shows and the demo
+     * board stays stored, so a later successful load decides. Relay boards that are all deleted are not "none":
+     * nothing is created and the demo board goes.
+     */
+    private settleDemoBoardAfterRelayLoad(relayBoards: number | null): void {
+        if (!this.getCurrentUserPubkey() || !BoardStorage.loadBoard('demo-board')) return;
+        if (relayBoards === 0 || this.getAllBoards().length > 0) {
+            this.migrateDemoBoardToRealBoard();
+            return;
+        }
+        const onDemo = this.board.id === 'demo-board';
+        if (relayBoards !== null) this.deleteDemoBoard();
+        if (onDemo) {
+            // loadFromStorage would pick the still stored demo board
+            this.board = relayBoards === null ? this.createWelcomePlaceholder() : this.loadFromStorage();
+            this._columnOrder = this.board.columns.map(c => c.id);
+        }
+        this.updateTrigger++;
     }
 
     private async loadCardsFromNostr(board: Board): Promise<void> {
@@ -1547,10 +1601,10 @@ export class BoardStore {
      * The one place the owner's board event is published: duplicate column names are made unique here.
      * @returns Event-ID des publizierten Events oder null bei Fehler
      */
-    public async publishBoardAndGetEventId(): Promise<string | null> {
+    public async publishBoardAndGetEventId(opts?: { recovered?: boolean }): Promise<string | null> {
         if (!PermissionChecks.canPublishBoard(this.getCurrentUserRole(), this.board.id)) return null;
         this.dedupeColumnNames();
-        return await this.nostrIntegration.publishBoard(this.board);
+        return await this.nostrIntegration.publishBoard(this.board, opts);
     }
 
     /**

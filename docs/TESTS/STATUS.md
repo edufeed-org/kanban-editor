@@ -1,17 +1,18 @@
 # 📊 Test Suite Status Report
 
-**Letzte Aktualisierung:** 25.11.2026 (NIP-100 v2 Interop: voller Vitest-Lauf 56 Dateien, 640 bestanden, 1 uebersprungen)
-**Status:** Vollstaendig funktional (letzter Stand: gezielter Playwright-Lauf + svelte-check gruen)
+**Letzte Aktualisierung:** 26.11.2026 (Review-Runde 2 zu den E2E-Bugfixes: Nachreichen verzoegerter Publishes deckelt den gespeicherten Zeitstempel auf jetzt, speichert nach dem Relay-Laden keine veraltete Board-Kopie, bricht bei Kontowechsel ab, baut Karten-Tombstones nur aus dem Minimum und routet sie ueber das Board; der Live-Board-Handler ignoriert Board-Events, die nicht neuer als unser letzter Publish sind; 37 Playwright-Tests, alle bestanden; Vitest 61 Dateien, 739 bestanden, 1 uebersprungen)
+**Status:** Vollstaendig funktional (voller Playwright-Lauf dreimal in Folge gruen + svelte-check gruen)
 
 ## 🎯 Test-Übersicht
 
 | Kategorie | Status | Tests | Tool |
 |-----------|--------|--------|------|
-| **Vitest (Unit+Integration)** | ✅ Aktiv | 641 (640 passed, 1 skipped; Stand nach NIP-100 v2 Interop) | Vitest |
-| **E2E Tests** | Verifiziert (gezielter Lauf) | 1 (board-sharing Owner/Editor) | Playwright |
+| **Vitest (Unit+Integration)** | ✅ Aktiv | 740 (739 passed, 1 skipped) | Vitest |
+| **E2E Tests** | ✅ Aktiv | 37 (37 passed) | Playwright |
 | **Coverage** | ✅ 95% | - | Phase 1.5 Complete |
 
-**Letzter Vitest-Lauf:** `pnpm vitest run` → `Test Files 56 passed (56)`, `Tests 640 passed | 1 skipped (641)`
+**Letzter Vitest-Lauf:** `pnpm vitest run` → `Test Files 61 passed (61)`, `Tests 739 passed | 1 skipped (740)`
+**Letzter E2E-Lauf:** `pnpm run test:e2e` → `37 passed` (3 Laeufe in Folge, 0 failed, 0 flaky)
 
 > Voller Projektlauf ist historisch weiter in diesem Dokument referenziert; fuer den aktuellen Fix wurde zusaetzlich ein gezielter Regressionstest fuer Markdown/TipTap-Zeilenumbrueche aufgenommen.
 
@@ -291,18 +292,18 @@
 
 ### 2. **E2E Tests** (Playwright)
 
-#### A. `e2e/demo.test.ts` ✅
-**Browser:** Chromium
-**Test-Coverage:** 1/1 Basic Flow
-**Status:** ✅ Aktiv
+Siehe `e2e/README.md` (Ausfuehren, Konventionen). Browser: Chromium, lokaler Relay `ws://localhost:7000`;
+jeder Test nutzt einen eigenen Browser-Context und eine frische Identitaet (`newIdentity()`).
 
-**Getestete Szenarien:**
-- ✅ Homepage Loading (`/` → `h1` visible)
+| Datei | Tests | Abgedeckt |
+|-------|-------|-----------|
+| `e2e/auth-flows.spec.ts` | 10 | NIP-07/nsec-Login, nsec nur in sessionStorage, Logout, Session-Ablauf, manipulierte Session wird verworfen |
+| `e2e/board-with-auth.spec.ts` | 15 | Board-Zugriff, Karten (anlegen, kommentieren, bearbeiten, per Tastatur verschieben, Reload), Spalten (Zaehlung, anlegen, zwei schnelle Adds in neuer Session), Persistenz ueber Sessions (vom Relay), Aenderung kurz vor Reload (auch bei ganz neuem Board) erreicht andere Sessions und bleibt auf der neu geladenen Seite, zweite Session legt kein zweites "Mein erstes Board" an |
+| `e2e/board-sharing.spec.ts` | 12 | Owner laedt Editor ein, Spalten-Steuerung nur fuer Owner, Viewer nur lesend, Demo-Board anonym, zwei Editoren gleichzeitig, Bearbeiten/Verschieben hin und zurueck, Spalte umbenennen (Karten folgen), Karten-Tombstone, Kommentare (NIP-22) zwischen Nutzern, Einladungsfehler, offener Dialog behaelt Eingabe bei Fremd-Update (unberuehrte Felder folgen), Board-Steuerung nicht als disabled gemeldet, Listen-Zonen enthalten nur Listeneintraege |
 
-**Konfiguration:**
-- Build + Preview Server (120s Timeout)
-- Automatische Browser-Setup
-- 30s Test-Timeout, 10min Global-Timeout
+**Ehemals fixme (behoben 26.11.2026, Tests laufen normal):** manipulierte Session, verzoegerter Publish vor
+Reload, offener Karten-Dialog bei Fremd-Update. Der Tastatur-Helfer `activate()` ist entfernt: die dnd-Zonen
+setzen kein `aria-disabled` mehr, Board-Controls werden normal geklickt.
 
 ---
 
@@ -465,7 +466,8 @@ describe('Export/Import', () => {
 
 ### **E2E Test Suite Erweiterungen** ❌
 
-#### G. **Complete User Journeys** ❌ FEHLEND
+#### G. **Complete User Journeys** 🟡 TEILWEISE (Stand 26.11.2026)
+Auth, Board-Operationen und Multi-User-Sync sind in `e2e/*.spec.ts` abgedeckt (siehe Abschnitt 2); offen: Offline-Queue, Multi-Tab.
 **Dateien:** `e2e/*.test.ts`
 **Wichtigkeit:** 🟡 HOCH
 
@@ -568,12 +570,12 @@ describe('Real-time Features', () => {
 | **BoardStore Export/Import** | ✅ 100% | ✅ | ✅ | **95%** ⭐ **NEW** |
 | **ImportPopover Component** | ✅ 100% | ✅ | ❌ | **95%** ⭐ **NEW** |
 | **NostrEvents** | ❌ 0% | ❌ | ❌ | 0% |
-| **E2E Flows** | ❌ 0% | ❌ | ⚠️ | 10% |
+| **E2E Flows** | ❌ 0% | ❌ | ✅ | 37 Tests |
 
 **Total Test Suite:**
 - **Unit Tests:** 119 ✅ (Phase 1.5D Complete)
 - **Integration:** ✅ Tested
-- **E2E:** ⚠️ Basic (1 test)
+- **E2E:** ✅ 37 Tests (37 passed)
 - **Overall Coverage:** � **93%** (Phase 1.5 Complete)
 
 ---

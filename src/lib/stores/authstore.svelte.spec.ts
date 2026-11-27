@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
 	query: vi.fn(async (): Promise<any[]> => []),
 	publish: vi.fn(async () => ({})),
 	syncQueue: vi.fn(async () => {}),
+	boardStore: { invalidateDemoBoardCache: vi.fn() },
 	pool: { subscription: vi.fn(), publish: vi.fn() }
 }));
 vi.mock('$lib/nostr/pool', () => ({
@@ -29,10 +30,11 @@ vi.mock('$lib/nostr/pool', () => ({
 vi.mock('$lib/stores/syncManager.svelte.js', () => ({
 	getSyncManager: () => ({ syncQueue: h.syncQueue })
 }));
-vi.mock('$lib/stores/kanbanStore.svelte.js', () => ({ boardStore: {} }));
+vi.mock('$lib/stores/kanbanStore.svelte.js', () => ({ boardStore: h.boardStore }));
 
 import { NEVER } from 'rxjs';
-import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools';
+import { get } from 'svelte/store';
+import { finalizeEvent, generateSecretKey, getPublicKey, nip19 } from 'nostr-tools';
 import { NostrConnectSigner, Helpers } from 'applesauce-signers';
 import { currentSigner, setSigner } from '$lib/nostr/signer.svelte';
 import { AuthStore, NIP46_PERMISSIONS } from '$lib/stores/authStore.svelte.js';
@@ -47,6 +49,8 @@ const kind0 = (pubkey: string, created_at: number, profile: object) => ({
 	content: JSON.stringify(profile),
 	sig: 'sig'
 });
+
+const storedSession = () => get(persistedStores.get('nostr-user-session'));
 
 describe('AuthStore (unit)', () => {
 	let store: any;
@@ -66,6 +70,7 @@ describe('AuthStore (unit)', () => {
 		h.query.mockReset().mockResolvedValue([]);
 		h.publish.mockClear();
 		h.syncQueue.mockClear();
+		h.boardStore.invalidateDemoBoardCache.mockClear();
 		h.pool.subscription.mockReset().mockReturnValue(NEVER);
 		h.pool.publish.mockReset().mockResolvedValue([]);
 
@@ -181,6 +186,85 @@ describe('AuthStore (unit)', () => {
 		await restored.restoreSession();
 
 		expect(currentSigner()).toBeNull();
+		expect(restored.currentUser).toBeNull();
+		expect(storedSession()).toBeNull();
+		// @ts-ignore
+		delete window.nostr;
+	});
+
+	it('restoreSession keeps a NIP-07 session whose extension reports the stored pubkey', async () => {
+		const pk = getPublicKey(generateSecretKey());
+		// @ts-ignore
+		window.nostr = { getPublicKey: async () => pk, signEvent: vi.fn() };
+		await store.loginWithNip07();
+		setSigner(null);
+
+		const restored = new AuthStore();
+		await restored.restoreSession();
+
+		expect(restored.getPubkey()).toBe(pk);
+		expect(await currentSigner()!.getPublicKey()).toBe(pk);
+		// @ts-ignore
+		delete window.nostr;
+	});
+
+	it('restoreSession drops an nsec session whose stored pubkey does not match the held nsec', async () => {
+		await store.loginWithNsec(nip19.nsecEncode(generateSecretKey()));
+		const session = store.getStoredSession();
+		persistedStores.get('nostr-user-session').set({ ...session, pubkey: 'f'.repeat(64) });
+		setSigner(null);
+
+		const restored = new AuthStore();
+		await restored.restoreSession();
+
+		expect(restored.currentUser).toBeNull();
+		expect(currentSigner()).toBeNull();
+		expect(storedSession()).toBeNull();
+		expect(sessionStorage.getItem('nostr-nsec-temp')).toBeNull();
+	});
+
+	it('a late NIP-07 extension with another key: nothing is signed and the session is dropped', async () => {
+		const pk = getPublicKey(generateSecretKey());
+		// @ts-ignore
+		window.nostr = { getPublicKey: async () => pk, signEvent: vi.fn() };
+		await store.loginWithNip07();
+		setSigner(null);
+		// @ts-ignore
+		delete window.nostr;
+		const restored = new AuthStore();
+		await restored.restoreSession();
+		expect(restored.getPubkey()).toBe(pk); // not blocked on the missing extension
+
+		const signEvent = vi.fn();
+		// @ts-ignore
+		window.nostr = { getPublicKey: async () => getPublicKey(generateSecretKey()), signEvent };
+		await expect(currentSigner()!.signEvent({ kind: 1, created_at: 0, tags: [], content: '' })).rejects.toThrow();
+
+		expect(signEvent).not.toHaveBeenCalled();
+		expect(restored.currentUser).toBeNull();
+		expect(currentSigner()).toBeNull();
+		expect(storedSession()).toBeNull();
+		// the board UI clears like after a user logout (LeftSidebarFooter.handleLogout)
+		await vi.waitFor(() => expect(h.boardStore.invalidateDemoBoardCache).toHaveBeenCalled());
+		// @ts-ignore
+		delete window.nostr;
+	});
+
+	it('a late NIP-07 extension with the stored key signs normally', async () => {
+		const pk = getPublicKey(generateSecretKey());
+		// @ts-ignore
+		window.nostr = { getPublicKey: async () => pk, signEvent: vi.fn() };
+		await store.loginWithNip07();
+		setSigner(null);
+		// @ts-ignore
+		delete window.nostr;
+		const restored = new AuthStore();
+		await restored.restoreSession();
+
+		// @ts-ignore
+		window.nostr = { getPublicKey: async () => pk, signEvent: vi.fn() };
+		expect(await currentSigner()!.getPublicKey()).toBe(pk);
+		expect(restored.getPubkey()).toBe(pk);
 		// @ts-ignore
 		delete window.nostr;
 	});
@@ -198,6 +282,117 @@ describe('AuthStore (unit)', () => {
 		await restored.restoreSession();
 
 		expect(currentSigner()).not.toBeNull();
+	});
+
+	// I2: only known signer types are restored; demo only when the config allows it
+	describe('restore by signer type', () => {
+		const plant = (signerType: string, pubkey: string) =>
+			persistedStores.get('nostr-user-session').set({
+				pubkey, npub: 'npub-x', profile: { name: 'Planted' }, signerType, lastLogin: Date.now(), expires: Date.now() + 60_000
+			});
+		const demoConfig = (enabled: boolean) => localStorage.setItem('kanban-config', JSON.stringify({ allow_demo_session: { enabled } }));
+
+		for (const type of ['evil', '', 'NIP07']) {
+			it(`unknown signerType ${JSON.stringify(type)}: dropped, logged out, stored session cleared`, async () => {
+				plant(type, 'f'.repeat(64));
+				const restored = new AuthStore();
+				await restored.restoreSession();
+				expect(restored.currentUser).toBeNull();
+				expect(storedSession()).toBeNull();
+			});
+		}
+
+		it('demo with demo sessions disabled (or not configured): dropped', async () => {
+			for (const configure of [() => demoConfig(false), () => localStorage.removeItem('kanban-config')]) {
+				configure();
+				plant('demo', 'demo-abc12345');
+				const restored = new AuthStore();
+				await restored.restoreSession();
+				expect(restored.currentUser).toBeNull();
+				expect(storedSession()).toBeNull();
+			}
+		});
+
+		it('demo with demo sessions enabled: restored', async () => {
+			demoConfig(true);
+			plant('demo', 'demo-abc12345');
+			const restored = new AuthStore();
+			await restored.restoreSession();
+			expect(restored.getPubkey()).toBe('demo-abc12345');
+		});
+
+		it('demo with a pubkey that is not a demo id: dropped even when enabled', async () => {
+			demoConfig(true);
+			plant('demo', 'f'.repeat(64));
+			const restored = new AuthStore();
+			await restored.restoreSession();
+			expect(restored.currentUser).toBeNull();
+			expect(storedSession()).toBeNull();
+		});
+	});
+
+	// I3: applesauce caches the extension pubkey after the first success; the signed event itself is checked
+	describe('NIP-07: an event signed by another extension account is refused', () => {
+		const tpl = { kind: 1, created_at: 1, tags: [], content: 'x' };
+		const extension = (pk: string, signWith: Uint8Array) => ({
+			getPublicKey: async () => pk,
+			signEvent: vi.fn(async (t: any) => finalizeEvent(t, signWith))
+		});
+
+		it('restored session: the account switched after the first check → throws, session ended, board UI cleared', async () => {
+			const sk = generateSecretKey();
+			const pk = getPublicKey(sk);
+			// @ts-ignore
+			window.nostr = extension(pk, sk);
+			await store.loginWithNip07();
+			setSigner(null);
+			const restored = new AuthStore();
+			await restored.restoreSession(); // pubkey checked and cached here
+			h.boardStore.invalidateDemoBoardCache.mockClear();
+
+			// @ts-ignore
+			window.nostr.signEvent = vi.fn(async (t: any) => finalizeEvent(t, generateSecretKey())); // user switched accounts
+			await expect(currentSigner()!.signEvent(tpl)).rejects.toThrow();
+
+			expect(restored.currentUser).toBeNull();
+			expect(currentSigner()).toBeNull();
+			expect(storedSession()).toBeNull();
+			await vi.waitFor(() => expect(h.boardStore.invalidateDemoBoardCache).toHaveBeenCalled()); // like a normal logout
+			// @ts-ignore
+			delete window.nostr;
+		});
+
+		it('fresh login: the account switched after login → throws, session ended', async () => {
+			const sk = generateSecretKey();
+			// @ts-ignore
+			window.nostr = extension(getPublicKey(sk), sk);
+			await store.loginWithNip07();
+			expect((await currentSigner()!.signEvent(tpl)).pubkey).toBe(getPublicKey(sk));
+
+			// @ts-ignore
+			window.nostr.signEvent = vi.fn(async (t: any) => finalizeEvent(t, generateSecretKey()));
+			await expect(currentSigner()!.signEvent(tpl)).rejects.toThrow();
+			expect(store.currentUser).toBeNull();
+			expect(currentSigner()).toBeNull();
+			expect(storedSession()).toBeNull();
+			// @ts-ignore
+			delete window.nostr;
+		});
+
+		it('fresh login: getPublicKey of another account after login → refused before signing', async () => {
+			const sk = generateSecretKey();
+			const ext = extension(getPublicKey(sk), sk);
+			// @ts-ignore
+			window.nostr = ext;
+			await store.loginWithNip07();
+			ext.getPublicKey = async () => getPublicKey(generateSecretKey());
+			(currentSigner() as any).pubkey = undefined; // drop applesauce's cache: the extension is asked again
+			await expect(currentSigner()!.signEvent(tpl)).rejects.toThrow();
+			expect(ext.signEvent).not.toHaveBeenCalled();
+			expect(store.currentUser).toBeNull();
+			// @ts-ignore
+			delete window.nostr;
+		});
 	});
 
 	it('logout clears the signer and the nsec', async () => {
