@@ -12,7 +12,7 @@
  * - Lokale Boards ohne author → Guard übersprungen
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { handleCardEvent } from './card';
 import { Board } from '../../../../classes/BoardModel.js';
 
@@ -129,6 +129,12 @@ describe('handleCardEvent Authorization Guard', () => {
 	let ctx: ReturnType<typeof createCtx>;
 	let boardStore: ReturnType<typeof createBoardStore>;
 	let BoardStorageMock: any;
+
+	// handleCardEvent imports these lazily; the cold import (~2 s) must not land in the first test's 5 s budget
+	beforeAll(async () => {
+		await import('../../../syncManager.svelte.js');
+		await import('../../../../utils/nostrEvents.js');
+	}, 30000);
 
 	beforeEach(async () => {
 		ctx = createCtx();
