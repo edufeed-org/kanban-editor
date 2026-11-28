@@ -20,6 +20,7 @@ import { authStore } from "$lib/stores/authStore.svelte.js";
 import { settingsStore } from "$lib/stores/settingsStore.svelte.js";
 import { aiContextStore, type ContextCard } from '$lib/stores/aiContextStore.svelte.js';
 import { presenceStore } from '$lib/stores/presenceStore.svelte.js';
+import { trackPresence } from '$lib/stores/presenceTracking.svelte.js';
 import { showEditorPermissionToast } from '$lib/utils/permissionToast';
 import { toast } from "svelte-sonner";
 import MenuIcon from '@lucide/svelte/icons/menu';
@@ -149,54 +150,15 @@ $effect(() => {
 // ============================================================================
 // PRESENCE TRACKING: Start/Stop when board changes
 // ============================================================================
-$effect(() => {
-	const boardId = currentBoardId;
-	const boardData = boardStore.data;
-	
-	if (!boardId || !boardData) {
-		// No board loaded - clear users
-		presenceStore.stopTracking(true);
-		return;
-	}
-	
-	// Async initialization and tracking
-	(async () => {
-		if (boardStore.nostrReady) {
-			// Initialize on first use
-			if (!presenceStore.initialized) {
-				// Only use relaysPublic and relaysPrivate for presence, NOT relaysEdufeed
-				const presenceRelays = [
-					...settingsStore.settings.relaysPublic,
-					...settingsStore.settings.relaysPrivate
-				].filter((url, index, arr) => arr.indexOf(url) === index); // Deduplicate
-				
-				await presenceStore.initialize(presenceRelays);
-			}
-			
-			// Start tracking for current board
-			const boardAuthor = boardData.author || '';
-			console.log('🔍 [DEBUG] Board presence setup:', { 
-				boardId, 
-				boardAuthor, 
-				hasAuthor: !!boardAuthor,
-				currentUser: authStore.getPubkey()?.substring(0, 8)
-			});
-			
-			if (boardAuthor) {
-				await presenceStore.startTracking(boardId, boardAuthor);
-			} else {
-				console.warn('⚠️ [PRESENCE] Board has no author - cannot track presence');
-			}
-		}
-	})();
-	
-	// Cleanup when effect re-runs
-	// Note: Use stopTracking(false) to preserve users during board data changes
-	// Users are only cleared when switching to a different board (handled in startTracking)
-	return () => {
-		presenceStore.stopTracking(false);
-	};
-});
+trackPresence(
+	() => ({
+		boardId: currentBoardId,
+		author: boardStore.data?.author || '',
+		ready: boardStore.nostrReady
+	}),
+	// Only relaysPublic and relaysPrivate for presence, NOT relaysEdufeed
+	() => [...new Set([...settingsStore.settings.relaysPublic, ...settingsStore.settings.relaysPrivate])]
+);
 
 // Debounce-State für Toast-Benachrichtigungen
 let lastToastTime = 0;

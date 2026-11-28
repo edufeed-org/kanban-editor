@@ -8,6 +8,8 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
+- Praesenz: Bearbeiten eines Boards oder eingehende Ereignisse starten die Praesenz-Verfolgung nicht mehr neu; der Heartbeat kommt wieder alle 30 s statt mehrfach in kurzer Folge. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-28---praesenz-heartbeat-ohne-neustart).
+
 - Demo-Board-Arbeit geht beim Login nicht mehr verloren: Hat das Konto schon Boards, wird ein veraendertes Demo-Board als zusaetzliches lokales Board "Meine Demo-Arbeit" uebernommen (nicht publiziert); ein unveraendertes wird wie bisher verworfen. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-27---demo-board-arbeit-bei-bestehenden-boards).
 
 - Lokales Test-Relay: Kind 8571 (Column Order Patch, existiert nicht mehr) aus der Allowlist entfernt.
