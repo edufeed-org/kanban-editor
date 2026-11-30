@@ -2,7 +2,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { nip19, type NostrEvent } from 'nostr-tools';
 
 const h = vi.hoisted(() => ({ query: vi.fn() }));
-vi.mock('./pool', () => ({ query: h.query, hintRelays: (x: string[] = []) => ['wss://default', ...x] }));
+vi.mock('./pool', async () => ({
+	query: h.query,
+	hintRelays: (await vi.importActual<typeof import('./pool')>('./pool')).hintRelays
+}));
 
 import { parseRepoRef, resolveStatus, loadRepo, loadIssues, loadIssue, issueUrl } from './gitIssues';
 
@@ -44,11 +47,18 @@ describe('resolveStatus', () => {
 describe('loadRepo', () => {
 	it('reads name, relays and trusted pubkeys', async () => {
 		h.query.mockResolvedValue([ev({ kind: 30617, tags: [['d', 'kb'], ['name', 'Kanban'], ['relays', 'wss://a', 'wss://b'], ['maintainers', 'm1']] })]);
-		expect(await loadRepo({ coord: `30617:${PK}:kb`, relay: 'wss://hint' }, ['wss://extra'])).toEqual({
-			coord: `30617:${PK}:kb`, name: 'Kanban', relays: ['wss://a', 'wss://b'], trusted: [PK, 'm1']
-		});
+		const repo = await loadRepo({ coord: `30617:${PK}:kb`, relay: 'wss://hint' }, ['wss://extra']);
+		expect(repo).toMatchObject({ coord: `30617:${PK}:kb`, name: 'Kanban', trusted: [PK, 'm1'] });
+		expect(repo?.relays).toEqual(expect.arrayContaining(['wss://a/', 'wss://b/']));
 		expect(h.query.mock.calls[0][0]).toEqual({ kinds: [30617], authors: [PK], '#d': ['kb'] });
-		expect(h.query.mock.calls[0][1].relays).toEqual(['wss://default', 'wss://hint', 'wss://extra']);
+		expect(h.query.mock.calls[0][1].relays).toEqual(expect.arrayContaining(['wss://hint/', 'wss://extra/']));
+	});
+	it('only keeps safe announcement relays, capped at 5 beyond the defaults', async () => {
+		const urls = Array.from({ length: 7 }, (_, i) => `wss://r${i}.example`);
+		h.query.mockResolvedValue([ev({ kind: 30617, tags: [['d', 'kb'], ['relays', 'http://evil', 'ws://10.0.0.1', ...urls]] })]);
+		const { relays } = (await loadRepo({ coord: `30617:${PK}:kb` }))!;
+		expect(relays.some((r) => /evil|10\.0\.0\.1/.test(r))).toBe(false);
+		expect(relays.filter((r) => /^wss:\/\/r\d\.example/.test(r))).toEqual(urls.slice(0, 5).map((u) => `${u}/`));
 	});
 	it('returns null without announcement', async () => {
 		h.query.mockResolvedValue([]);

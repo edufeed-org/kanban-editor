@@ -94,7 +94,8 @@ export async function loadRepo(link: RepoLink, extraRelays: string[] = []): Prom
 	return {
 		coord: link.coord,
 		name: tagValue(announcement, 'name') ?? parsed.identifier,
-		relays: tagValues(announcement, 'relays'),
+		// untrusted (may come from a pasted naddr): same guard as every other hint relay
+		relays: hintRelays(tagValues(announcement, 'relays')),
 		// one level only: maintainers of maintainers do not count
 		trusted: [...new Set([announcement.pubkey, ...tagValues(announcement, 'maintainers')])]
 	};
@@ -113,13 +114,13 @@ function toIssue(e: NostrEvent, repo: string, statusEvents: NostrEvent[], truste
 	};
 }
 
-const loadStatusEvents = (ids: string[], relays: string[] | undefined) =>
+const loadStatusEvents = (ids: string[], relays: string[]) =>
 	ids.length
 		? query({ kinds: Object.keys(STATUS_BY_KIND).map(Number), '#e': ids }, { relays })
 		: Promise.resolve([]);
 
 export async function loadIssues(repo: Repo): Promise<Issue[]> {
-	const relays = repo.relays.length ? repo.relays : undefined;
+	const { relays } = repo;
 	const { identifier } = splitCoord(repo.coord) ?? { identifier: '' };
 	const events = await query(
 		{ kinds: [ISSUE], '#a': repo.trusted.map((pk) => coordOf(pk, identifier)) },
@@ -140,7 +141,7 @@ export async function loadIssue(
 	if (!event) return null;
 	const coord = tagValues(event, 'a').find((a) => splitCoord(a));
 	const repo = coord ? await loadRepo({ coord }, relays) : null;
-	const statusEvents = await loadStatusEvents([event.id], repo?.relays.length ? repo.relays : undefined);
+	const statusEvents = await loadStatusEvents([event.id], repo?.relays ?? hintRelays(relays));
 	return { issue: toIssue(event, coord ?? '', statusEvents, repo?.trusted ?? []), repo };
 }
 
