@@ -3,8 +3,10 @@ import { loadIssue } from '$lib/nostr/gitIssues';
 import { BoardStore } from './kanbanStore.svelte';
 import { authStore } from './authStore.svelte.js';
 import { BoardStorage } from './boardstore/storage.js';
+import { isCardTombstoned } from './boardstore/deletedCards.js';
+import { trackerCardId } from '$lib/utils/nostrEvents';
 
-vi.mock('$lib/nostr/gitIssues', () => ({ loadIssue: vi.fn() }));
+vi.mock('$lib/nostr/gitIssues', () => ({ loadIssue: vi.fn(), ISSUE: 1621 }));
 const publishOrQueue = vi.fn(async (e: any) => ({ ...e, id: 'ev' }));
 vi.mock('./syncManager.svelte', async (orig) => ({
 	...(await orig<any>()),
@@ -108,5 +110,69 @@ describe('BoardStore: tracker cards', () => {
 		store.editCard('t1', { heading: 'x' });
 		expect(card().updatedAt).toBe('2020-01-01T00:00:00.000Z');
 		expect(publishOrQueue).not.toHaveBeenCalled();
+	});
+
+	describe('repo links and placeIssue', () => {
+		const OWNER = 'a'.repeat(64);
+		const OTHER = 'b'.repeat(64);
+		const iss = (over: object = {}) => ({ id: 'c'.repeat(64), pubkey: 'p', subject: 'Bug', body: 'Text', labels: ['bug'], repo: '30617:p:kb', createdAt: 5, status: 'open' as const, ...over });
+		let publishCard: any;
+		const cardIds = () => (store as any).board.columns.flatMap((c: any) => c.cards.map((k: any) => k.id));
+
+		beforeEach(() => {
+			publishCard = vi.fn(async () => {});
+			(store as any).nostrIntegration = { publishCard, publishBoard: vi.fn(async () => 'ev') };
+			(store as any).board.id = 'real-board'; // the demo board lets everybody edit
+			(store as any).board.author = OWNER;
+		});
+
+		it('places an issue as a tracker card and publishes once; placing again keeps one card', () => {
+			vi.spyOn(authStore, 'getPubkey').mockReturnValue(OWNER);
+			const board = (store as any).board;
+			const id = store.placeIssue(iss() as any, colId, { coord: '30617:p:kb', name: 'Kanban', relays: ['wss://git.example'], trusted: [] });
+			expect(id).toBe(trackerCardId(board.id, 'c'.repeat(64)));
+			expect(board.findCardAndColumn(id).card).toMatchObject({ heading: 'Bug', content: 'Text', labels: ['bug'] });
+			expect(board.findCardAndColumn(id).card.tracked).toMatchObject({ kind: 1621, eventId: 'c'.repeat(64), relay: 'wss://git.example', repoName: 'Kanban', status: 'open' });
+			expect(publishCard).toHaveBeenCalledTimes(1);
+			expect(store.placeIssue(iss() as any, colId)).toBe(id);
+			expect(cardIds().filter((c: string) => c === id)).toHaveLength(1);
+			expect(publishCard).toHaveBeenCalledTimes(1);
+		});
+
+		it('shows the card again when it is placed, deleted and placed again', async () => {
+			vi.spyOn(authStore, 'getPubkey').mockReturnValue(OWNER);
+			const id = store.placeIssue(iss() as any, colId);
+			await store.deleteCard(id);
+			expect(cardIds()).not.toContain(id);
+			store.placeIssue(iss() as any, colId);
+			expect(cardIds()).toContain(id);
+			// a card event arriving from the relay must not be dropped as deleted
+			expect(isCardTombstoned((store as any).board.id, id)).toBe(false);
+		});
+
+		it('refuses a viewer', () => {
+			vi.spyOn(authStore, 'getPubkey').mockReturnValue(OTHER);
+			expect(store.placeIssue(iss() as any, colId)).toBe('');
+			expect(publishCard).not.toHaveBeenCalled();
+		});
+
+		it('stores repo links for the owner and publishes the board; a maintainer is refused', () => {
+			const link = { coord: '30617:p:kb', relay: 'wss://r' };
+			vi.spyOn(authStore, 'getPubkey').mockReturnValue(OWNER);
+			store.updateCurrentBoardMeta({ repos: [link] });
+			expect((store as any).board.repos).toEqual([link]);
+			expect((store as any).nostrIntegration.publishBoard).toHaveBeenCalled();
+			(store as any).board.maintainers = [OTHER];
+			vi.spyOn(authStore, 'getPubkey').mockReturnValue(OTHER);
+			store.updateCurrentBoardMeta({ repos: [] });
+			expect((store as any).board.repos).toEqual([link]);
+		});
+
+		it('takes the repo links over from a board event', () => {
+			const board = (store as any).board;
+			(store as any).boardIds = [...(store as any).boardIds, board.id];
+			store.upsertBoardFromNostr({ id: board.id, name: board.name, author: board.author, repos: [{ coord: '30617:p:kb' }], updatedAt: new Date(Date.now() + 60_000).toISOString() } as any);
+			expect(board.repos).toEqual([{ coord: '30617:p:kb' }]);
+		});
 	});
 });

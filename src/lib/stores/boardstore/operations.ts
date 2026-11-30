@@ -1,7 +1,7 @@
 // src/lib/stores/boardstore/operations.ts
 // Board-Operationen (CRUD für Columns/Cards)
 
-import { Board, Column, Card, type CardProps, type ColumnProps } from '../../classes/BoardModel.js';
+import { Board, Column, Card, type CardProps, type ColumnProps, type RepoLink } from '../../classes/BoardModel.js';
 import { generateDTag, generateTimestamp } from '../../utils/idGenerator.js';
 import type { CardItem, UIColumn } from './types.js';
 import type { NostrIntegration } from './nostr.js';
@@ -545,13 +545,15 @@ export class BoardOperations {
             tags?: string[];
             maintainers?: string[];
             ccLicense?: string;
+            repos?: RepoLink[];
         }
     ): void {
         const hasCoreMetaUpdate =
             updates.name !== undefined ||
             updates.description !== undefined ||
             updates.tags !== undefined ||
-            updates.ccLicense !== undefined;
+            updates.ccLicense !== undefined ||
+            updates.repos !== undefined;
 
         if (hasCoreMetaUpdate) {
             board.update({
@@ -559,6 +561,7 @@ export class BoardOperations {
                 description: updates.description,
                 tags: updates.tags,
                 ccLicense: updates.ccLicense,
+                repos: updates.repos,
             });
         }
         if (updates.maintainers !== undefined) {
@@ -835,6 +838,7 @@ export class BoardOperations {
             name: string; 
             description?: string; 
             tags?: string[];
+            repos?: RepoLink[];
             columns?: Array<{ id: string; name: string; color?: string }>;
             author?: string;
             maintainers?: string[]; // ⚡ CRITICAL FIX: Add maintainers (editors)
@@ -856,6 +860,7 @@ export class BoardOperations {
             currentBoard.name = boardProps.name;
             currentBoard.description = boardProps.description || '';
             currentBoard.tags = boardProps.tags || [];
+            currentBoard.repos = boardProps.repos || [];
             
             // ⚡ KRITISCH: Author MUSS synchronisiert werden, aber nicht ungeprüft überschrieben!
             // Kanonischer Owner wird aus erstem p-tag (nostrEventToBoard) geliefert.
@@ -963,6 +968,7 @@ export class BoardOperations {
                 followers: boardProps.followers || [], // ⚡ CRITICAL FIX: Include followers
                 publishState: (boardProps.publishState as any) || 'private',
                 tags: boardProps.tags || [],
+                repos: boardProps.repos || [],
                 columns: boardProps.columns || [],
                 // ⚡ v4.4 FIX: updatedAt vom Event übernehmen!
                 // VORHER: fehlte → Board constructor default = generateTimestamp() = NOW

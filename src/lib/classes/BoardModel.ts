@@ -377,11 +377,12 @@ export class Board {
         this.updatedAt = generateTimestamp();
     }
 
-    update(props: { name?: string; description?: string; tags?: string[]; ccLicense?: string }): void {
+    update(props: { name?: string; description?: string; tags?: string[]; ccLicense?: string; repos?: RepoLink[] }): void {
         if (props.name !== undefined) this.name = props.name;
         if (props.description !== undefined) this.description = props.description;
         if (props.tags !== undefined) this.tags = props.tags;
         if (props.ccLicense !== undefined) this.ccLicense = props.ccLicense;
+        if (props.repos !== undefined) this.repos = props.repos;
         this.updatedAt = generateTimestamp();
     }
 

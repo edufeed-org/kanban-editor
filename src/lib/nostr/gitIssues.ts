@@ -4,8 +4,8 @@ import { hintRelays, query } from './pool';
 
 // Read-only kinds (NIP-34): named constants, because the app never signs them (see NIP46_PERMISSIONS spec).
 const REPO_ANNOUNCEMENT = 30617;
-const ISSUE = 1621;
-const STATUS_BY_KIND: Record<number, IssueStatus> = {
+export const ISSUE = 1621;
+export const STATUS_BY_KIND: Record<number, IssueStatus> = {
 	1630: 'open',
 	1631: 'resolved',
 	1632: 'closed',

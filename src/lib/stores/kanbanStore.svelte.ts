@@ -1,5 +1,6 @@
-import { loadIssue } from '$lib/nostr/gitIssues';
-import { Board, type Column, type CardProps, type ColumnProps, type BoardProps } from '../classes/BoardModel.js';
+import { ISSUE, loadIssue, type Issue, type Repo } from '$lib/nostr/gitIssues';
+import { trackerCardId } from '$lib/utils/nostrEvents';
+import { Board, type RepoLink, type Column, type CardProps, type ColumnProps, type BoardProps } from '../classes/BoardModel.js';
 import { BoardRole, type BoardShare } from '../types/sharing.js';
 import { authStore } from './authStore.svelte.js';
 import { settingsStore } from './settingsStore.svelte.js';
@@ -24,7 +25,7 @@ import { PermissionChecks } from '$lib/utils/permissionCheck.js';
 import { showEditorPermissionToast } from '$lib/utils/permissionToast.js';
 import { toast } from 'svelte-sonner';
 import { clearAllBoardTombstones, clearBoardTombstone, isBoardTombstoned } from './boardstore/deletedBoards.js';
-import { tombstoneCard } from './boardstore/deletedCards.js';
+import { clearCardTombstone, tombstoneCard } from './boardstore/deletedCards.js';
 import { getTargetRelays } from '../utils/relaySelection.js';
 
 export type { CardItem, UIColumn };
@@ -1497,7 +1498,7 @@ export class BoardStore {
         this.triggerUpdate({ publish: false });
     }
 
-    public updateCurrentBoardMeta(updates: { name?: string; description?: string; publishState?: 'private' | 'published'; tags?: string[]; ccLicense?: string }): void {
+    public updateCurrentBoardMeta(updates: { name?: string; description?: string; publishState?: 'private' | 'published'; tags?: string[]; ccLicense?: string; repos?: RepoLink[] }): void {
         // Permission Check: Kann Benutzer Board-Einstellungen ändern?
         const userRole = this.getCurrentUserRole();
         const boardId = this.board.id;
@@ -1696,6 +1697,30 @@ export class BoardStore {
         }
         
         return cardId || '';
+    }
+
+    /** Places an issue on the board as a tracker card (same permission as creating a card); returns its id. */
+    public placeIssue(issue: Issue, columnId: string, repo?: Repo): string {
+        if (!PermissionChecks.canCreateCard(this.getCurrentUserRole(), this.board.id)) {
+            this.showPermissionDeniedToast('Du hast keine Berechtigung, Karten zu erstellen.', this.getCurrentUserRole());
+            return '';
+        }
+        const id = trackerCardId(this.board.id, issue.id);
+        if (this.board.columns.some(c => c.cards.some(k => k.tracked?.eventId === issue.id))) return id;
+        const column = this.board.findColumn(columnId);
+        if (!column) return '';
+        // a card deleted earlier carries the same id: lift the local tombstone, the new publish is newer than the relay one
+        clearCardTombstone(this.board.id, id);
+        const { author, authorName } = this.getAuthorFields();
+        const relay = repo?.relays.find(r => !defaultRelays().includes(r));
+        column.addCard({
+            id, heading: issue.subject, content: issue.body, labels: issue.labels, author, authorName: authorName || undefined,
+            tracked: { kind: ISSUE, eventId: issue.id, relay, repo: issue.repo, repoName: repo?.name, status: issue.status }
+        });
+        this.board.updateLastAccessed();
+        this.triggerUpdate();
+        this.publishCardAsync(id);
+        return id;
     }
 
     public editCard(cardId: string, updates: Partial<CardProps>): void {
@@ -3585,6 +3610,7 @@ export class BoardStore {
             name: boardProps.name,
             description: boardProps.description,
             tags: boardProps.tags,
+            repos: boardProps.repos,
             columns, // ⚡ NEU: Spalten-Sync
             author: boardProps.author,
             maintainers: boardProps.maintainers, // ⚡ CRITICAL FIX: Sync maintainers from Nostr!
