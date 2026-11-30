@@ -689,6 +689,12 @@ export class BoardOperations {
             // sollten beim Card-Update nicht verloren gehen
             const existingComments = existingCard.comments || [];
             
+            // A tracker card keeps its local issue copy: the event only carries a title snapshot
+            if (existingCard.tracked && cardProps.tracked) {
+                const { heading, content, labels, ...rest } = cardProps;
+                cardProps = { ...rest, tracked: { ...existingCard.tracked, ...cardProps.tracked } } as typeof cardProps;
+            }
+
             // Update existing card
             existingCard.update(cardProps);
             

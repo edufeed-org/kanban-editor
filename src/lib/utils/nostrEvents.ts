@@ -455,7 +455,7 @@ export function nostrEventToCard(event: NostrEvent): ParsedCard {
 
   const eTag = tags.find(t => t[0] === 'e' && t[1]);
   const tracked: TrackedRef | undefined =
-    tag('k') === '1621' && eTag ? { kind: Number(tag('k')), eventId: eTag[1], ...(eTag[2] ? { relay: eTag[2] } : {}) } : undefined;
+    tag('k') === '1621' && eTag && /^[0-9a-f]{64}$/.test(eTag[1]) ? { kind: Number(tag('k')), eventId: eTag[1], ...(eTag[2] ? { relay: eTag[2] } : {}) } : undefined;
 
   const rankRaw = tag('rank');
   const rank = rankRaw !== undefined ? parseInt(rankRaw, 10) : undefined;

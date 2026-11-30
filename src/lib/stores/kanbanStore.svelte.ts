@@ -1711,6 +1711,7 @@ export class BoardStore {
             // The text of a tracker card belongs to its issue
             const { heading, content, labels, ...rest } = updates;
             updates = rest;
+            if (Object.keys(updates).length === 0) return;
         }
 
         if (BoardOperations.updateCard(this.board, cardId, updates)) {
@@ -1723,16 +1724,18 @@ export class BoardStore {
     }
 
     /** Re-reads the issue of every tracker card into its local copy. Local only: no publish, `updatedAt` stays. */
-    public async refreshTrackedCards(): Promise<void> {
+    public async refreshTrackedCards(cardId?: string): Promise<void> {
         const boardId = this.board.id;
-        const cards = this.board.columns.flatMap(c => c.cards).filter(c => c.tracked);
-        await Promise.all(cards.map(async card => {
-            const tracked = card.tracked!;
+        const cards = this.board.columns.flatMap(c => c.cards).filter(c => c.tracked && (!cardId || c.id === cardId));
+        await Promise.all(cards.map(async old => {
+            const tracked = old.tracked!;
             let found = null;
             try {
                 found = await loadIssue(tracked.eventId, tracked.relay ? [tracked.relay] : []);
             } catch { /* unreachable below */ }
             if (this.board.id !== boardId) return;
+            const card = this.board.findCardAndColumn(old.id)?.card; // may have been replaced while loading
+            if (!card) return;
             card.update(found
                 ? {
                     heading: found.issue.subject,

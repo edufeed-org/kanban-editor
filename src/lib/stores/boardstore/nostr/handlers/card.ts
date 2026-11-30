@@ -157,7 +157,7 @@ export async function handleCardEvent(
 				?? currentBoard.findColumnByStatus(cardProps.legacyColumnName))?.id ?? cardProps.columnName;
 			console.log(`✅ Card ${cardProps.id} ist für aktuelles Board - normale Verarbeitung`);
 			boardStore.upsertCardFromNostr(cardProps);
-			if (cardProps.tracked) void boardStore.refreshTrackedCards();
+			if (cardProps.tracked) void boardStore.refreshTrackedCards(cardProps.id);
 		} else {
 			// shortcut: background boards ignore tombstones (card stays until that board reloads), add a background delete if this shows up
 			if (cardProps.archived) return;

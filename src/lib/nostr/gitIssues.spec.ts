@@ -99,4 +99,10 @@ describe('issueUrl', () => {
 		const url = issueUrl({ id: 'b'.repeat(64), pubkey: PK, subject: '', body: '', labels: [], repo: `30617:${PK}:kb`, createdAt: 1, status: 'open' });
 		expect(url).toMatch(new RegExp(`^https://gitworkshop.dev/${NPUB}/kb/issues/nevent1`));
 	});
+	it('returns an empty string for an invalid coordinate or id and encodes the identifier', () => {
+		const base = { pubkey: PK, subject: '', body: '', labels: [], createdAt: 1, status: 'open' as const };
+		expect(issueUrl({ ...base, id: 'b'.repeat(64), repo: '30617:nothex:kb' })).toBe('');
+		expect(issueUrl({ ...base, id: 'nothex', repo: `30617:${PK}:kb` })).toBe('');
+		expect(issueUrl({ ...base, id: 'b'.repeat(64), repo: `30617:${PK}:a/b` })).toContain('/a%2Fb/issues/');
+	});
 });

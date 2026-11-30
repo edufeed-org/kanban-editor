@@ -85,4 +85,28 @@ describe('BoardStore: tracker cards', () => {
 		store.editCard('t1', { heading: 'x', content: 'y', labels: ['z'], color: 'c' });
 		expect(card()).toMatchObject({ heading: 'Old', content: 'old', labels: ['x'], color: 'c' });
 	});
+
+	it('an equal-time card event keeps the local issue copy', () => {
+		(store as any).board.findCardAndColumn('t1').card.tracked = { kind: 1621, eventId: EID, status: 'open', repoName: 'Kanban', unreachable: true };
+		store.upsertCardFromNostr({
+			id: 't1', heading: 'Untitled', columnId: colId, updatedAt: '2021-01-01T00:00:00.000Z',
+			tracked: { kind: 1621, eventId: EID, relay: 'wss://r' }
+		} as any);
+		expect(card()).toMatchObject({ heading: 'Old', content: 'old', labels: ['x'] });
+		expect(card().tracked).toMatchObject({ status: 'open', repoName: 'Kanban', unreachable: true, relay: 'wss://r' });
+	});
+
+	it('refreshTrackedCards(cardId) loads only that card', async () => {
+		(store as any).board.findColumn(colId).addCard({ id: 't2', heading: 'Two', tracked: { kind: 1621, eventId: 'b'.repeat(64) } });
+		vi.mocked(loadIssue).mockResolvedValue(null);
+		await store.refreshTrackedCards('t2');
+		expect(loadIssue).toHaveBeenCalledTimes(1);
+		expect(loadIssue).toHaveBeenCalledWith('b'.repeat(64), []);
+	});
+
+	it('editCard returns early when the guard strips every field', () => {
+		store.editCard('t1', { heading: 'x' });
+		expect(card().updatedAt).toBe('2020-01-01T00:00:00.000Z');
+		expect(publishOrQueue).not.toHaveBeenCalled();
+	});
 });

@@ -169,6 +169,8 @@
 		authorName: ''
 	});
 
+	const trackedUrl = $derived(card.tracked?.repo ? issueUrl({ id: card.tracked.eventId, repo: card.tracked.repo }) : '');
+
 	// The text of a tracker card belongs to its issue
 	const textLocked = $derived(readOnly || !!card.tracked);
 
@@ -570,8 +572,8 @@
 			{#if card.tracked}
 				<div class="flex items-center justify-between gap-2 text-xs text-muted-foreground">
 					<span>{card.tracked.repoName ?? ''}</span>
-					{#if card.tracked.repo}
-						<Button variant="secondary" size="sm" href={issueUrl({ id: card.tracked.eventId, repo: card.tracked.repo })} target="_blank" rel="noopener noreferrer">
+					{#if trackedUrl}
+						<Button variant="secondary" size="sm" href={trackedUrl} target="_blank" rel="noopener noreferrer">
 							<ExternalLinkIcon class="mr-2 h-4 w-4" />
 							Issue öffnen
 						</Button>

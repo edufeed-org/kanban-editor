@@ -697,7 +697,8 @@ describe('nostrEvents - legacy markers (migration)', () => {
 });
 
 describe('issue tracker cards', () => {
-    const issue = { kind: 1621, eventId: 'e1', relay: 'wss://r' };
+    const HEX = 'e'.repeat(64);
+    const issue = { kind: 1621, eventId: HEX, relay: 'wss://r' };
     const trackerEvent = () => {
         const card = new Card({ id: 'c1', heading: 'Bug', content: 'body', labels: ['x'], tracked: issue });
         return { ...cardToNostrEvent(card, 'Todo', 0, '30301:pk:b1'), id: 'x', pubkey: 'pk', sig: '' };
@@ -707,7 +708,7 @@ describe('issue tracker cards', () => {
     it('writes k, e, title, alt and no description or t tags', () => {
         const e = trackerEvent();
         expect(e.tags).toContainEqual(['k', '1621']);
-        expect(e.tags).toContainEqual(['e', 'e1', 'wss://r']);
+        expect(e.tags).toContainEqual(['e', HEX, 'wss://r']);
         expect(e.tags).toContainEqual(['title', 'Bug']);
         expect(e.tags).toContainEqual(['alt', 'Git issue: Bug']);
         expect(tagNames(e)).not.toContain('description');
@@ -727,6 +728,12 @@ describe('issue tracker cards', () => {
         expect(noE.tracked).toBeUndefined();
         expect(noE.isTracker).toBe(true);
     });
+    it('no tracked for a non-hex e value', () => {
+        const base = { id: 'x', pubkey: 'pk', kind: 30302, created_at: 1, content: '', sig: '' };
+        const c = nostrEventToCard({ ...base, tags: [['d', 'c'], ['k', '1621'], ['e', 'nothex']] });
+        expect(c.tracked).toBeUndefined();
+        expect(c.isTracker).toBe(true);
+    });
     it('board repo tags round-trip and the event has no a tag', () => {
         const board = new Board({ id: 'b1', name: 'B', author: 'pk', repos: [{ coord: '30617:pk:repo', relay: 'wss://r' }, { coord: '30617:pk:other' }] });
         const e = boardToNostrEvent(board);
@@ -742,7 +749,7 @@ describe('issue tracker cards', () => {
         const foreign = { id: 'b', pubkey: 'm', kind: 30302, created_at: 2000, content: '', sig: '', tags: [['d', 'c1'], ['title', 'T2']] };
         const [w] = foldCardEvents([own, foreign]);
         expect(w.tags).toContainEqual(['k', '1621']);
-        expect(w.tags).toContainEqual(['e', 'e1', 'wss://r']);
+        expect(w.tags).toContainEqual(['e', HEX, 'wss://r']);
     });
     it('trackerCardId joins board and issue id', () => {
         expect(trackerCardId('b1', 'e1')).toBe('b1-e1');

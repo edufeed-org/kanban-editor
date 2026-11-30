@@ -37,7 +37,7 @@ const coordOf = (pubkey: string, identifier: string) => `${REPO_ANNOUNCEMENT}:${
 
 function splitCoord(coord: string): { pubkey: string; identifier: string } | null {
 	const [kind, pubkey, ...rest] = coord.split(':');
-	return kind === String(REPO_ANNOUNCEMENT) && pubkey && rest.length
+	return kind === String(REPO_ANNOUNCEMENT) && /^[0-9a-f]{64}$/.test(pubkey ?? '') && rest.join(':')
 		? { pubkey, identifier: rest.join(':') }
 		: null;
 }
@@ -147,6 +147,8 @@ export async function loadIssue(
 
 // shortcut: URL shape unverified (gitworkshop.dev is a client-rendered app), check against a live issue page.
 export function issueUrl(issue: Pick<Issue, 'id' | 'repo'> & Partial<Issue>): string {
-	const { pubkey, identifier } = splitCoord(issue.repo) ?? { pubkey: '', identifier: '' };
-	return `https://gitworkshop.dev/${nip19.npubEncode(pubkey)}/${identifier}/issues/${nip19.neventEncode({ id: issue.id, author: issue.pubkey })}`;
+	const coord = splitCoord(issue.repo);
+	if (!coord || !/^[0-9a-f]{64}$/.test(issue.id)) return '';
+	const { pubkey, identifier } = coord;
+	return `https://gitworkshop.dev/${nip19.npubEncode(pubkey)}/${encodeURIComponent(identifier)}/issues/${nip19.neventEncode({ id: issue.id, author: issue.pubkey })}`;
 }
