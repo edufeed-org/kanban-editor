@@ -22,7 +22,9 @@ import {
     cacheShortlink,
     EVENT_KINDS,
     isLegacyBoardEvent,
-    isLegacyCardEvent
+    isLegacyCardEvent,
+    foldCardEvents,
+    trackerCardId
 } from './nostrEvents.js';
 import { Card, Board } from '../classes/BoardModel.js';
 import { query } from '$lib/nostr/pool';
@@ -691,5 +693,58 @@ describe('nostrEvents - legacy markers (migration)', () => {
     });
     it.each(['col_label', 'label', 'r'])('card: %s tag is legacy', (name) => {
         expect(isLegacyCardEvent(ev(30302, [...v2Card, [name, 'v']]))).toBe(true);
+    });
+});
+
+describe('issue tracker cards', () => {
+    const issue = { kind: 1621, eventId: 'e1', relay: 'wss://r' };
+    const trackerEvent = () => {
+        const card = new Card({ id: 'c1', heading: 'Bug', content: 'body', labels: ['x'], tracked: issue });
+        return { ...cardToNostrEvent(card, 'Todo', 0, '30301:pk:b1'), id: 'x', pubkey: 'pk', sig: '' };
+    };
+    const tagNames = (e: { tags: string[][] }) => e.tags.map(t => t[0]);
+
+    it('writes k, e, title, alt and no description or t tags', () => {
+        const e = trackerEvent();
+        expect(e.tags).toContainEqual(['k', '1621']);
+        expect(e.tags).toContainEqual(['e', 'e1', 'wss://r']);
+        expect(e.tags).toContainEqual(['title', 'Bug']);
+        expect(e.tags).toContainEqual(['alt', 'Git issue: Bug']);
+        expect(tagNames(e)).not.toContain('description');
+        expect(tagNames(e)).not.toContain('t');
+    });
+    it('parses tracked from k 1621 + e', () => {
+        const c = nostrEventToCard(trackerEvent());
+        expect(c.tracked).toEqual(issue);
+        expect(c.isTracker).toBe(true);
+    });
+    it('no tracked for k other than 1621 or without e', () => {
+        const base = { id: 'x', pubkey: 'pk', kind: 30302, created_at: 1, content: '', sig: '' };
+        const other = nostrEventToCard({ ...base, tags: [['d', 'c'], ['k', '1'], ['e', 'e1']] });
+        const noE = nostrEventToCard({ ...base, tags: [['d', 'c'], ['k', '1621'], ['a', '30617:pk:r']] });
+        expect(other.tracked).toBeUndefined();
+        expect(other.isTracker).toBe(true);
+        expect(noE.tracked).toBeUndefined();
+        expect(noE.isTracker).toBe(true);
+    });
+    it('board repo tags round-trip and the event has no a tag', () => {
+        const board = new Board({ id: 'b1', name: 'B', author: 'pk', repos: [{ coord: '30617:pk:repo', relay: 'wss://r' }, { coord: '30617:pk:other' }] });
+        const e = boardToNostrEvent(board);
+        expect(e.tags).toContainEqual(['repo', '30617:pk:repo', 'wss://r']);
+        expect(e.tags).toContainEqual(['repo', '30617:pk:other']);
+        expect(tagNames(e)).not.toContain('a');
+        const back = nostrEventToBoard({ ...e, id: 'x', pubkey: 'pk', sig: '' });
+        expect(back.repos).toEqual([{ coord: '30617:pk:repo', relay: 'wss://r' }, { coord: '30617:pk:other' }]);
+    });
+    it('a foreign version without ts, k, e inherits k and e', () => {
+        const own = { ...trackerEvent(), id: 'a', created_at: 1000 };
+        own.tags = own.tags.map(t => (t[0] === 'ts' ? ['ts', '1000000'] : t));
+        const foreign = { id: 'b', pubkey: 'm', kind: 30302, created_at: 2000, content: '', sig: '', tags: [['d', 'c1'], ['title', 'T2']] };
+        const [w] = foldCardEvents([own, foreign]);
+        expect(w.tags).toContainEqual(['k', '1621']);
+        expect(w.tags).toContainEqual(['e', 'e1', 'wss://r']);
+    });
+    it('trackerCardId joins board and issue id', () => {
+        expect(trackerCardId('b1', 'e1')).toBe('b1-e1');
     });
 });

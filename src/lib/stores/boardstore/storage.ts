@@ -152,6 +152,7 @@ export class BoardStorage {
             followers: data.followers || [],
             tags: data.tags || [],
             ccLicense: data.ccLicense || 'cc-by-4.0',
+            repos: data.repos || [],
             // ISO strings only: a number would be read as Unix seconds by the constructor
             createdAt: typeof data.createdAt === 'string' ? data.createdAt : undefined,
             updatedAt: data.updatedAt, // ← KRITISCH: Timestamp MUSS aus localStorage kommen!
@@ -174,6 +175,7 @@ export class BoardStorage {
                     labels: cardData.labels || [],
                     links: cardData.links || [],
                     attendees: cardData.attendees || [],
+                    tracked: cardData.tracked,
                     publishState: cardData.publishState || 'private',
                     rank: cardData.rank,
                     createdAt: typeof cardData.createdAt === 'string' ? cardData.createdAt : undefined,

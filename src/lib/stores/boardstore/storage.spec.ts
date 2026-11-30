@@ -589,4 +589,18 @@ describe('BoardStorage.reconstructBoard round-trip', () => {
         expect(restored.createdAt).toBe(board.createdAt);
         expect(restored.followers).toEqual(['b'.repeat(64)]);
     });
+
+    it('keeps board repos and card tracked', async () => {
+        const { Board } = await import('../../classes/BoardModel.js');
+        const tracked = { kind: 1621, eventId: 'e1', relay: 'wss://r', repo: '30617:pk:r', repoName: 'R', status: 'open' as const };
+        const board = new Board({
+            id: 'board-tracker-123', name: 'T', author: 'a'.repeat(64),
+            repos: [{ coord: '30617:pk:r', relay: 'wss://r' }],
+            columns: [{ id: 'col-1', name: 'Todo', cards: [] }]
+        });
+        board.columns[0].addCard({ id: 'card-1', heading: 'Bug', tracked });
+        const restored = BoardStorage.reconstructBoard(JSON.parse(JSON.stringify(board.getContextData(true))));
+        expect(restored.repos).toEqual([{ coord: '30617:pk:r', relay: 'wss://r' }]);
+        expect(restored.columns[0].cards[0].tracked).toEqual(tracked);
+    });
 });

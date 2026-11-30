@@ -9,6 +9,23 @@ import { BoardRole } from '../types/sharing.js';
 
 export type PublishState = 'private' | 'published';
 
+export type IssueStatus = 'open' | 'draft' | 'resolved' | 'closed';
+
+export interface TrackedRef {
+    kind: number;
+    eventId: string;
+    relay?: string;
+    repo?: string; // "30617:<pubkey>:<identifier>", filled when the issue was read
+    repoName?: string;
+    status?: IssueStatus;
+    unreachable?: boolean;
+}
+
+export interface RepoLink {
+    coord: string;
+    relay?: string;
+}
+
 // Basis-Interface für alle Elemente, die eine Nostr-d-tag-ID benötigen
 export interface NostrElement {
     id: string;
@@ -39,6 +56,7 @@ export interface CardProps {
     labels?: string[];
     links?: Link[];
     attendees?: string[];
+    tracked?: TrackedRef;
     publishState?: PublishState;
     author?: string; // Nostr Public Key (hex pubkey) - Ersteller der Karte
     authorName?: string; // ← NEU: Lesbar Display Name für UI (z.B. "Johan Amos Comenius")
@@ -75,6 +93,7 @@ export interface BoardProps {
     hasUnseenChanges?: boolean; // ✅ NEW (REFACTORING): Moved from metadata
     tags?: string[];
     ccLicense?: string;
+    repos?: RepoLink[];
 }
 
 export interface AIAction {
@@ -97,6 +116,7 @@ export class Card {
     public labels: string[] = [];
     public links: Link[] = [];
     public attendees: string[] = [];
+    public tracked?: TrackedRef;
     public publishState: PublishState = 'private';
     public author?: string; // Nostr Public Key (hex pubkey) - Ersteller der Karte
     public authorName?: string; // ← NEU: Lesbar Display Name für UI
@@ -115,6 +135,7 @@ export class Card {
         this.labels = props.labels || [];
         this.links = props.links || [];
         this.attendees = props.attendees || [];
+        this.tracked = props.tracked;
         this.publishState = props.publishState || 'private';
         this.author = props.author;
         this.authorName = props.authorName; // ← NEU: authorName laden
@@ -152,6 +173,7 @@ export class Card {
         if (props.labels !== undefined) this.labels = props.labels;
         if (props.links !== undefined) this.links = props.links;
         if (props.attendees !== undefined) this.attendees = props.attendees;
+        if (props.tracked !== undefined) this.tracked = props.tracked;
         if (props.publishState !== undefined) this.publishState = props.publishState;
         if (props.author !== undefined) this.author = props.author;
         if (props.authorName !== undefined) this.authorName = props.authorName; // ← NEU
@@ -202,7 +224,8 @@ export class Card {
             updatedAt: this.updatedAt, // ← CRITICAL: Timestamps für Serialisierung
             comments: this.comments, // ⚡ FIX: Komplette Comments mit id, eventId, createdAt, syncStatus!
             links: this.links.map(l => ({ url: l.url, title: l.title })),
-            attendees: this.attendees // ← ✅ FIXED: attendees serialisieren!
+            attendees: this.attendees, // ← ✅ FIXED: attendees serialisieren!
+            tracked: this.tracked
         };
     }
 }
@@ -303,6 +326,7 @@ export class Board {
     public hasUnseenChanges: boolean; // ✅ NEW (REFACTORING): Moved from metadata
     public tags: string[] = [];
     public ccLicense: string = 'cc-by-4.0';
+    public repos: RepoLink[] = [];
 
     constructor(props: BoardProps) {
         this.id = props.id || generateDTag('board');
@@ -317,6 +341,7 @@ export class Board {
         this.followers = props.followers || []; // ← NEU: Aus Props laden
         this.tags = props.tags || [];
         this.ccLicense = props.ccLicense || 'cc-by-4.0';
+        this.repos = props.repos || [];
         
         // ✅ NEW (REFACTORING): Initialize new fields from metadata migration
         // ⚡ FIX: DON'T auto-generate lastAccessedAt - only use if provided!
@@ -558,6 +583,7 @@ export class Board {
         description: string,
         tags: string[],
         ccLicense: string,
+        repos: RepoLink[],
         publishState: PublishState,
         createdAt: string,
         updatedAt: string,
@@ -576,6 +602,7 @@ export class Board {
             description: this.description || '',
             tags: this.tags,
             ccLicense: this.ccLicense,
+            repos: this.repos,
             publishState: this.publishState,
             createdAt: this.createdAt,
             updatedAt: this.updatedAt,
