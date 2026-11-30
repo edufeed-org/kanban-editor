@@ -1,3 +1,4 @@
+import { loadIssue } from '$lib/nostr/gitIssues';
 import { Board, type Column, type CardProps, type ColumnProps, type BoardProps } from '../classes/BoardModel.js';
 import { BoardRole, type BoardShare } from '../types/sharing.js';
 import { authStore } from './authStore.svelte.js';
@@ -226,6 +227,7 @@ export class BoardStore {
                 authorName: card.authorName,
                 image: card.image,
                 link: card.links?.[0]?.url,
+                tracked: card.tracked,
                 columnId: col.id,
                 boardId: this.board.id
             }))
@@ -1012,8 +1014,8 @@ export class BoardStore {
         const targetBoardId = board.id;
 
         const cardLoad = await this.nostrIntegration.loadCardsForBoard(board, (cardProps: any) => {
-            // Tracker cards (any `k` tag) are skipped until the tracker spec ships
-            if (cardProps.isTracker) return false;
+            // Tracker cards of other kinds than a git issue stay skipped
+            if (cardProps.isTracker && !cardProps.tracked) return false;
 
             try {
                 // ⚠️ Wichtig: Card-Loads können asynchron eintreffen.
@@ -1058,6 +1060,7 @@ export class BoardStore {
         if (this.board.id === targetBoardId) {
             this.triggerUpdate({ publish: false });
             console.log('✅ Alle Cards vom Relay geladen und synchronisiert');
+            void this.refreshTrackedCards();
             // The board flag is consumed here, so only the load that fetched the board event sees it
             const legacyBoard = this.nostrIntegration.legacyBoardIds.delete(targetBoardId);
             if (legacyBoard || cardLoad.legacyCardIds.length > 0) this.migrateLegacyBoard(legacyBoard, cardLoad.legacyCardIds);
@@ -1704,6 +1707,12 @@ export class BoardStore {
             return; // Silently fail - Permission denied message already shown
         }
         
+        if (this.board.findCardAndColumn(cardId)?.card.tracked) {
+            // The text of a tracker card belongs to its issue
+            const { heading, content, labels, ...rest } = updates;
+            updates = rest;
+        }
+
         if (BoardOperations.updateCard(this.board, cardId, updates)) {
             // ⚡ Update lastAccessedAt damit Board in Liste nach oben rutscht
             this.board.updateLastAccessed();
@@ -1711,6 +1720,36 @@ export class BoardStore {
             this.triggerUpdate();
             this.publishCardAsync(cardId);
         }
+    }
+
+    /** Re-reads the issue of every tracker card into its local copy. Local only: no publish, `updatedAt` stays. */
+    public async refreshTrackedCards(): Promise<void> {
+        const boardId = this.board.id;
+        const cards = this.board.columns.flatMap(c => c.cards).filter(c => c.tracked);
+        await Promise.all(cards.map(async card => {
+            const tracked = card.tracked!;
+            let found = null;
+            try {
+                found = await loadIssue(tracked.eventId, tracked.relay ? [tracked.relay] : []);
+            } catch { /* unreachable below */ }
+            if (this.board.id !== boardId) return;
+            card.update(found
+                ? {
+                    heading: found.issue.subject,
+                    content: found.issue.body,
+                    labels: found.issue.labels,
+                    tracked: {
+                        ...tracked,
+                        repo: found.issue.repo || undefined,
+                        repoName: found.repo?.name,
+                        status: found.issue.status,
+                        unreachable: false,
+                    },
+                    updatedAt: card.updatedAt
+                }
+                : { tracked: { ...tracked, unreachable: true }, updatedAt: card.updatedAt });
+        }));
+        if (cards.length > 0 && this.board.id === boardId) this.triggerUpdate({ publish: false });
     }
 
     /**

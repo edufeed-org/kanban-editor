@@ -23,6 +23,8 @@
 		readOnly?: boolean;
 	} = $props();
 
+	const STATUS_LABEL = { open: 'offen', draft: 'Entwurf', resolved: 'erledigt', closed: 'geschlossen' } as const;
+
 	let showModal = $state(false);
 	let showSidebar = $state(false);
 	let showPopover = $state(false);
@@ -103,6 +105,7 @@
 		}
 	}
 	let localLabels = $state(card.labels || []);
+	let localTracked = $state(card.tracked);
 	
 	// ✅ FIX: Lokale State für author-bezogene Felder (reaktiv!)
 	let localAuthor = $state(card.author);
@@ -391,6 +394,9 @@
 				if (attendeesJSON !== localAttendeesJSON) {
 					localAttendees = updatedCard.attendees || [];
 				}				
+				if (JSON.stringify(updatedCard.tracked) !== JSON.stringify(localTracked)) {
+					localTracked = updatedCard.tracked;
+				}
 				// Update labels
 				const labelsJSON = JSON.stringify(updatedCard.labels || []);
 				const localLabelsJSON = JSON.stringify(localLabels);
@@ -583,6 +589,16 @@
 		<div class="card-header-content gap-0">
 			<div class="flex flex-col gap-0 flex-1">
 				<!-- Card Title mit Comment Badge -->
+				{#if localTracked}
+					<div class="flex items-center gap-2 pb-1 text-xs text-muted-foreground">
+						<span class="truncate">{localTracked.repoName ?? ''}</span>
+						{#if localTracked.unreachable}
+							<span>Issue nicht erreichbar</span>
+						{:else if localTracked.status}
+							<Badge variant="outline" class="text-xs px-1.5 py-0">{STATUS_LABEL[localTracked.status]}</Badge>
+						{/if}
+					</div>
+				{/if}
 				<div class="flex items-center justify-between border-b pb-2">
 					<Card.Title class="text-sm flex-1">{localName}</Card.Title>
 					{#if !readOnly}

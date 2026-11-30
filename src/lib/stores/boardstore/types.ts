@@ -1,7 +1,7 @@
 // src/lib/stores/boardstore/types.ts
 // UI-Typen für Kompatibilität mit bestehenden Komponenten
 
-import type { PublishState } from '../../classes/BoardModel.js';
+import type { PublishState, TrackedRef } from '../../classes/BoardModel.js';
 
 export type CardItem = {
     id: number | string;
@@ -17,6 +17,7 @@ export type CardItem = {
     authorName?: string; // Display name (readable), author = pubkey (Nostr)
     image?: string;
     link?: string;
+    tracked?: TrackedRef;
     columnId?: string;
     boardId?: string;
 };

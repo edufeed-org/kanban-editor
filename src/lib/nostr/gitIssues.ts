@@ -146,7 +146,7 @@ export async function loadIssue(
 }
 
 // shortcut: URL shape unverified (gitworkshop.dev is a client-rendered app), check against a live issue page.
-export function issueUrl(issue: Issue): string {
+export function issueUrl(issue: Pick<Issue, 'id' | 'repo'> & Partial<Issue>): string {
 	const { pubkey, identifier } = splitCoord(issue.repo) ?? { pubkey: '', identifier: '' };
 	return `https://gitworkshop.dev/${nip19.npubEncode(pubkey)}/${identifier}/issues/${nip19.neventEncode({ id: issue.id, author: issue.pubkey })}`;
 }

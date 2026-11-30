@@ -51,8 +51,8 @@ export async function handleCardEvent(
 		const dTag = cardEvent.tags?.find((t: string[]) => t[0] === 'd')?.[1];
 		const parse = (local?: any) => nostrEventToCard(local ? inheritOwnTags(cardEvent, localCardTags(local)) : cardEvent);
 		let cardProps = parse(currentBoard.findCardAndColumn(dTag)?.card);
-		// Tracker cards (any `k` tag) are skipped until the tracker spec ships
-		if (cardProps.isTracker) return;
+		// Tracker cards of other kinds than a git issue stay skipped
+		if (cardProps.isTracker && !cardProps.tracked) return;
 
 		// Prefer ms timestamp from custom tag (ts) for deterministic LWW.
 		// Fallback to created_at (seconds) when not present.
@@ -157,6 +157,7 @@ export async function handleCardEvent(
 				?? currentBoard.findColumnByStatus(cardProps.legacyColumnName))?.id ?? cardProps.columnName;
 			console.log(`✅ Card ${cardProps.id} ist für aktuelles Board - normale Verarbeitung`);
 			boardStore.upsertCardFromNostr(cardProps);
+			if (cardProps.tracked) void boardStore.refreshTrackedCards();
 		} else {
 			// shortcut: background boards ignore tombstones (card stays until that board reloads), add a background delete if this shows up
 			if (cardProps.archived) return;
