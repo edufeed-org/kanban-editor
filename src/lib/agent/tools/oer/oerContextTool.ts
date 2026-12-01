@@ -49,6 +49,16 @@ export async function executeSearchOerForCard(
     }
     
     const { card, column } = result;
+
+    // Tracker-Karte: Text stammt aus einem externen Issue, nicht in die Suche
+    if (card.tracked) {
+        return {
+            tool_call_id: '',
+            tool_name: 'search_oer_for_card',
+            success: false,
+            error: '❌ Diese Karte spiegelt ein externes Git-Issue; eine OER-Suche aus ihrem Text ist nicht möglich.'
+        };
+    }
     
     // Suchbegriffe aus der Karte extrahieren
     const searchTerms = extractSearchTerms(card, column.name, additionalTerms);

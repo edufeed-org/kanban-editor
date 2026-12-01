@@ -1,17 +1,17 @@
 # 📊 Test Suite Status Report
 
-**Letzte Aktualisierung:** 01.12.2026 (Issue-Tracker-Karten, Review-Fixes und Drop-Payload `dropPayload.spec.ts`: neue Unit-Tests in `gitIssues.spec.ts`, `issueInbox.svelte.spec.ts`, `kanbanStore.tracker.spec.ts`, `snapshot.spec.ts`, `toolExecutor.spec.ts`; 40 Playwright-Tests, alle bestanden; Board-Art-Dialog: `loadUserRepos` in `gitIssues.spec.ts`, `createBoard`-Optionen in `kanbanStore.tracker.spec.ts`; Vitest 70 Dateien, 842 bestanden, 1 uebersprungen; Review-Fixes Board-Dialog: `gitIssues.spec.ts` (unsicheres Grasp-Relay), neu `kanbanStore.createBoard.svelte.spec.ts`)
+**Letzte Aktualisierung:** 01.12.2026 (Issue-Tracker-Karten, Review-Fixes und Drop-Payload `dropPayload.spec.ts`: neue Unit-Tests in `gitIssues.spec.ts`, `issueInbox.svelte.spec.ts`, `kanbanStore.tracker.spec.ts`, `snapshot.spec.ts`, `toolExecutor.spec.ts`; 40 Playwright-Tests, alle bestanden; Board-Art-Dialog: `loadUserRepos` in `gitIssues.spec.ts`, `createBoard`-Optionen in `kanbanStore.tracker.spec.ts`; Vitest 72 Dateien, 848 bestanden, 1 uebersprungen; neu `toolSystemPrompt.spec.ts` (Tracker-Text nicht im KI-Prompt), `oerContextTool.spec.ts`; Review-Fixes Board-Dialog: `gitIssues.spec.ts` (unsicheres Grasp-Relay), neu `kanbanStore.createBoard.svelte.spec.ts`)
 **Status:** Vollstaendig funktional (voller Playwright-Lauf einmal gruen am 01.12.2026 + svelte-check gruen)
 
 ## 🎯 Test-Übersicht
 
 | Kategorie | Status | Tests | Tool |
 |-----------|--------|--------|------|
-| **Vitest (Unit+Integration)** | ✅ Aktiv | 843 (842 passed, 1 skipped) | Vitest |
+| **Vitest (Unit+Integration)** | ✅ Aktiv | 849 (848 passed, 1 skipped) | Vitest |
 | **E2E Tests** | ✅ Aktiv | 40 (40 passed) | Playwright |
 | **Coverage** | ✅ 95% | - | Phase 1.5 Complete |
 
-**Letzter Vitest-Lauf:** `pnpm vitest run` → `Test Files 70 passed (70)`, `Tests 842 passed | 1 skipped (843)`
+**Letzter Vitest-Lauf:** `pnpm vitest run` → `Test Files 72 passed (72)`, `Tests 848 passed | 1 skipped (849)`
 **Letzter E2E-Lauf:** `pnpm run test:e2e` → `40 passed` (1 voller Lauf am 01.12.2026)
 
 > Voller Projektlauf ist historisch weiter in diesem Dokument referenziert; fuer den aktuellen Fix wurde zusaetzlich ein gezielter Regressionstest fuer Markdown/TipTap-Zeilenumbrueche aufgenommen.

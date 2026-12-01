@@ -933,7 +933,7 @@
                 <RadioGroup.Root bind:value={metaForm.publishState} disabled={!canEditBoardMeta}>
                     <div class="flex items-center space-x-2">
                         <RadioGroup.Item value="private" id="state-private" />
-                        <Label for="state-private" class="font-normal">Privat (nur lokal)</Label>
+                        <Label for="state-private" class="font-normal">Privat (nur private Relays)</Label>
                     </div>
                     <div class="flex items-center space-x-2">
                         <RadioGroup.Item value="published" id="state-published" />
