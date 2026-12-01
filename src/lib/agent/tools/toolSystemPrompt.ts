@@ -48,7 +48,7 @@ const MAX_CARD_CONTENT_CHARS = 120;
 const MAX_CARDS_JSON_CHARS = 2500;
 /** Maximale Titellaenge bei Tracker-Karten (Titel stammt von Dritten) */
 const MAX_TRACKED_HEADING_CHARS = 120;
-const trackedHeading = (h: string) => h.replace(/[\r\n]+/g, ' ').slice(0, MAX_TRACKED_HEADING_CHARS);
+export const trackedHeading = (h: string) => h.replace(/[\r\n]+/g, ' ').slice(0, MAX_TRACKED_HEADING_CHARS);
 
 export function buildToolSystemPrompt(boardContext: BoardContext, selectedCard?: SelectedCardContext | null): string {
     // Spalten-Namen extrahieren

@@ -16,6 +16,7 @@ export {
 // System Prompt Builder
 export {
     buildToolSystemPrompt,
+    trackedHeading,
     buildMinimalSystemPrompt,
     type SelectedCardContext
 } from './toolSystemPrompt';

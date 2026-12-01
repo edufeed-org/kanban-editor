@@ -35,6 +35,7 @@
     toolDefinitions,
     getToolDefinitions,
     buildToolSystemPrompt,
+    trackedHeading,
     executeToolCalls,
     summarizeResults,
     type ToolCall,
@@ -165,7 +166,7 @@
           boardDetails += `\n## ${column.name} (${column.cards?.length || 0} Karten)\n`;
           if (column.cards && column.cards.length > 0) {
             for (const card of column.cards) {
-              boardDetails += `- ${card.heading}`;
+              boardDetails += `- ${card.tracked ? trackedHeading(card.heading) : card.heading}`;
               if (card.content && !card.tracked) boardDetails += `: ${card.content.substring(0, 100)}${card.content.length > 100 ? '...' : ''}`;
               boardDetails += '\n';
             }
@@ -277,7 +278,7 @@ Antworte NUR mit der Markdown-Zusammenfassung, ohne zusätzliche Erklärungen.`;
             const additionalCards = contextCards.slice(1).map(cc => {
               const col = boardContext.columns?.find((c: { id: string }) => c.id === cc.columnId);
               const crd = col?.cards?.find((c: { id: string }) => c.id === cc.cardId);
-              return `- "${cc.cardName}" (${cc.columnName})${crd?.content && !crd.tracked ? `: ${crd.content.slice(0, 100)}...` : ''}`;
+              return `- "${crd?.tracked ? trackedHeading(cc.cardName) : cc.cardName}" (${cc.columnName})${crd?.content && !crd.tracked ? `: ${crd.content.slice(0, 100)}...` : ''}`;
             }).join('\n');
             selectedCardContext.content = `${selectedCardContext.content || ''}\n\n[Weitere ausgewählte Karten:]\n${additionalCards}`;
           }
