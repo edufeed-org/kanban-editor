@@ -1,4 +1,5 @@
-import { test, expect, type Browser, type Page } from '@playwright/test';
+import { test, expect } from './test-helpers';
+import type { Browser, Page } from '@playwright/test';
 import {
   loginWithNip07,
   newIdentity,

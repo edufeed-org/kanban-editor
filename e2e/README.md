@@ -38,3 +38,11 @@ If a run is interrupted, restore the config with `git checkout static/config.jso
 - Wait on conditions (`expect(...).toBeVisible()`, `expect.poll`), never fixed sleeps. Changes from another
   user or a new session come over the relay and the same board/card is published at most once per second, so
   cross-user assertions use a longer timeout.
+
+## Cleanup of test events
+
+The suite deletes what it creates on the local relay (`ws://localhost:7000`). After each test, the auto fixture in
+`test-helpers.ts` closes the extra contexts the test opened, then publishes kind 5 deletions (by event id) for all
+events of the identities that test made with `newIdentity()`. The fixed `TEST_NSEC` key is shared by all workers, so
+`global-teardown.ts` deletes its events once after the whole run. Cleanup failures only log a warning. The kind 5
+events themselves stay on the relay. Events of earlier runs (keys no longer known) are not cleaned up.

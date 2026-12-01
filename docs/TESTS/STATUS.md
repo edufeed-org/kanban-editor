@@ -581,6 +581,8 @@ describe('Real-time Features', () => {
 
 ---
 
+Die E2E-Suite loescht die von ihr erzeugten Events auf dem lokalen Relay nach jedem Test (kind 5 pro Identitaet) bzw. am Laufende (Fixture-Key), siehe `e2e/README.md`.
+
 **Report erstellt:** 31.10.2025 13:17:22  
 **Phase:** 1.5D Export/Import Unit Tests - **100% COMPLETE** ✅  
 **Status:** Ready for Phase 1.5E (Manual Testing) + Phase 2 (Nostr Publishing)
