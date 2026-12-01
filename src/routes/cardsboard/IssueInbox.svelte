@@ -6,6 +6,7 @@
 	import { activeRepoFilter, issueInbox, unplaced } from '$lib/stores/issueInbox.svelte.js';
 	import { issueUrl, type Issue, type Repo } from '$lib/nostr/gitIssues';
 	import { trackerCardId } from '$lib/utils/nostrEvents.js';
+	import { broadcastCardDragState } from '$lib/utils/cardDragState.js';
 	import type { CardItem } from './types.js';
 	import GripVerticalIcon from '@lucide/svelte/icons/grip-vertical';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
@@ -42,6 +43,8 @@
 	// svelte-dnd-action owns `items` while a drag runs; otherwise they follow the store
 	let items = $state<InboxItem[]>([]);
 	let dragging = false;
+	let dragEndTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => () => clearTimeout(dragEndTimer));
 	$effect(() => {
 		const next = entries.map(toItem);
 		if (!dragging) items = next;
@@ -75,8 +78,13 @@
 	<ul
 		class="flex min-h-10 flex-1 flex-col gap-2 overflow-y-auto"
 		use:dragHandleZone={{ items, flipDurationMs: 0, dropFromOthersDisabled: true, delayTouchStart: 300, centreDraggedOnCursor: true, autoAriaDisabled: true, zoneTabIndex: -1, zoneItemTabIndex: -1 }}
-		onconsider={(e) => { dragging = true; items = e.detail.items as InboxItem[]; }}
-		onfinalize={() => { dragging = false; items = entries.map(toItem); }}
+		onconsider={(e) => { dragging = true; clearTimeout(dragEndTimer); broadcastCardDragState(true, 'inbox'); items = e.detail.items as InboxItem[]; }}
+		onfinalize={() => {
+			dragging = false;
+			items = entries.map(toItem);
+			// same delay as Column keeps the hint stable while finalize propagates
+			dragEndTimer = setTimeout(() => broadcastCardDragState(false, 'inbox'), 120);
+		}}
 	>
 		{#each items as item (item.id)}
 			{@const url = issueUrl(item.issue)}
