@@ -33,6 +33,8 @@ export interface SelectedCardContext {
     columnName: string;
     content?: string;
     labels?: string[];
+    /** Spiegelt ein externes Git-Issue: Text ist Fremdinhalt und kommt nicht in den Prompt */
+    tracked?: boolean;
 }
 
 /**
@@ -44,6 +46,9 @@ export interface SelectedCardContext {
 const MAX_CARD_CONTENT_CHARS = 120;
 /** Maximale Zeichenlaenge fuer das gesamte cardsJson-Segment */
 const MAX_CARDS_JSON_CHARS = 2500;
+/** Maximale Titellaenge bei Tracker-Karten (Titel stammt von Dritten) */
+const MAX_TRACKED_HEADING_CHARS = 120;
+const trackedHeading = (h: string) => h.replace(/[\r\n]+/g, ' ').slice(0, MAX_TRACKED_HEADING_CHARS);
 
 export function buildToolSystemPrompt(boardContext: BoardContext, selectedCard?: SelectedCardContext | null): string {
     // Spalten-Namen extrahieren
@@ -51,7 +56,15 @@ export function buildToolSystemPrompt(boardContext: BoardContext, selectedCard?:
     
     // Alle Karten mit gekuerztem Inhalt (verhindert zu grosse Payloads)
     const allCards = boardContext.columns?.flatMap((col: { id: string; name: string; cards?: Array<{ id: string; heading: string; content?: string; labels?: string[]; tracked?: unknown }> }) => 
-        col.cards?.map(card => ({
+        col.cards?.map(card => card.tracked ? {
+            // Tracker-Karte: Issue-Text (content, labels) nie in den Prompt
+            column: col.name,
+            id: card.id,
+            heading: trackedHeading(card.heading),
+            content: undefined,
+            labels: undefined,
+            tracked: true as const
+        } : ({
             column: col.name,
             id: card.id,
             heading: card.heading,
@@ -61,7 +74,7 @@ export function buildToolSystemPrompt(boardContext: BoardContext, selectedCard?:
                     : card.content)
                 : '(leer)',
             labels: card.labels?.length ? card.labels : undefined,
-            tracked: card.tracked ? true : undefined
+            tracked: undefined
         })) || []
     ) || [];
 
@@ -83,11 +96,13 @@ export function buildToolSystemPrompt(boardContext: BoardContext, selectedCard?:
 
 ## 🎯 AKTUELL SELEKTIERTE KARTE (WICHTIG!)
 Der Nutzer hat folgende Karte ausgewaehlt/geoeffnet:
-- **Titel:** ${selectedCard.cardName}
+- **Titel:** ${selectedCard.tracked ? trackedHeading(selectedCard.cardName) : selectedCard.cardName}
 - **ID:** ${selectedCard.cardId}
 - **Spalte:** ${selectedCard.columnName}
-- **Inhalt:** ${selectedCard.content || '(leer)'}
-- **Labels:** ${selectedCard.labels?.join(', ') || '(keine)'}
+${selectedCard.tracked
+    ? '- **Inhalt/Labels:** (externes Git-Issue, Text nicht im Kontext)'
+    : `- **Inhalt:** ${selectedCard.content || '(leer)'}
+- **Labels:** ${selectedCard.labels?.join(', ') || '(keine)'}`}
 
   ✅ **PRIORITaeT:** Beziehe dich STANDARDMaeSSIG NUR auf diese Karte.
   Ignoriere andere Karten, ausser der Nutzer nennt sie explizit.
