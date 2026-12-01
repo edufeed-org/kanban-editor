@@ -14,7 +14,7 @@ import * as nip19 from 'nostr-tools/nip19';
 import type { EventTemplate, NostrEvent } from 'nostr-tools';
 import { sign } from '$lib/nostr/signer.svelte';
 import { makeDataUrl, sha256Hex } from '$lib/utils/ambEncoding';
-import { cardToNostrEvent, createBoardNaddrUrl } from '$lib/utils/nostrEvents';
+import { cardToNostrEvent, createBoardNaddrUrl, snapshotData } from '$lib/utils/nostrEvents';
 import { 
     loadVocabulary, 
     loadAllVocabularies, 
@@ -782,7 +782,7 @@ export async function publishBoardToEdufeed(
         
         // Publish snapshot (30303) with full board JSON, attach snapshot id + checksum to AMB tags
         try {
-            const boardContext = board.getContextData(true);
+            const boardContext = snapshotData(board);
             // Include both 'd' tag (for replaceable events) and 'a' tag (for VersionHistory query)
             const boardAddressRef = `30301:${options.pubkey}:${board.id}`;
             const snapshotTemplate: EventTemplate = {

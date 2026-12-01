@@ -3,7 +3,7 @@
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
 	import { buttonVariants } from '$lib/components/ui/button/index.js';
 	import { boardStore } from '$lib/stores/kanbanStore.svelte.js';
-	import { issueInbox, unplaced } from '$lib/stores/issueInbox.svelte.js';
+	import { activeRepoFilter, issueInbox, unplaced } from '$lib/stores/issueInbox.svelte.js';
 	import { issueUrl, type Issue, type Repo } from '$lib/nostr/gitIssues';
 	import { trackerCardId } from '$lib/utils/nostrEvents.js';
 	import type { CardItem } from './types.js';
@@ -22,8 +22,9 @@
 			)
 		)
 	);
+	let filter = $derived(activeRepoFilter(repoFilter, issueInbox.repos));
 	let entries = $derived(
-		unplaced(issueInbox.issues, placedIds).filter((i) => !repoFilter || i.repo === repoFilter)
+		unplaced(issueInbox.issues, placedIds).filter((i) => !filter || i.repo === filter)
 	);
 	let repoName = (coord: string) =>
 		issueInbox.repos.find((r) => r.coord === coord)?.name ?? coord.split(':').slice(2).join(':');

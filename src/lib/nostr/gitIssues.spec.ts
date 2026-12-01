@@ -7,7 +7,7 @@ vi.mock('./pool', async () => ({
 	hintRelays: (await vi.importActual<typeof import('./pool')>('./pool')).hintRelays
 }));
 
-import { parseRepoRef, resolveStatus, loadRepo, loadIssues, loadIssue, issueUrl } from './gitIssues';
+import { parseRepoRef, resolveStatus, loadRepo, loadIssues, loadIssuesById, issueUrl } from './gitIssues';
 
 const PK = 'a'.repeat(64);
 const NPUB = nip19.npubEncode(PK);
@@ -15,7 +15,9 @@ const ev = (o: Partial<NostrEvent> & { kind: number }): NostrEvent => ({
 	id: 'x'.repeat(64), pubkey: PK, created_at: 1, tags: [], content: '', sig: '', ...o
 });
 
-beforeEach(() => h.query.mockReset());
+beforeEach(() => {
+	h.query.mockReset();
+});
 
 describe('parseRepoRef', () => {
 	it('reads naddr, nostr:// and gitworkshop links', () => {
@@ -23,6 +25,9 @@ describe('parseRepoRef', () => {
 		expect(parseRepoRef(naddr)).toEqual({ coord: `30617:${PK}:kb`, relay: 'wss://r1' });
 		expect(parseRepoRef(`nostr://${NPUB}/relay.ngit.dev/kb`)).toEqual({ coord: `30617:${PK}:kb`, relay: 'wss://relay.ngit.dev' });
 		expect(parseRepoRef(`https://gitworkshop.dev/${NPUB}/kb`)).toEqual({ coord: `30617:${PK}:kb` });
+	});
+	it('takes the first segment after the npub of an https link', () => {
+		expect(parseRepoRef(`https://gitworkshop.dev/${NPUB}/kb/issues`)).toEqual({ coord: `30617:${PK}:kb` });
 	});
 	it('rejects other kinds and junk', () => {
 		expect(parseRepoRef(nip19.naddrEncode({ kind: 30301, pubkey: PK, identifier: 'kb' }))).toBeNull();
@@ -77,20 +82,84 @@ describe('loadIssues', () => {
 	});
 });
 
-describe('loadIssue', () => {
-	it('returns null when not found', async () => {
-		h.query.mockResolvedValue([]);
-		expect(await loadIssue('i1', ['wss://a'])).toBeNull();
+describe('loadIssues status failure', () => {
+	it('rejects instead of reporting every issue open when the status query fails', async () => {
+		const repo = { coord: `30617:${PK}:kb`, name: 'K', relays: ['wss://a'], trusted: [PK] };
+		h.query.mockResolvedValueOnce([ev({ kind: 1621, id: 'i1' })]).mockRejectedValueOnce(new Error('timeout'));
+		await expect(loadIssues(repo)).rejects.toThrow('timeout');
+		expect(h.query.mock.calls[1][1]).toMatchObject({ requireRelay: true });
 	});
-	it('loads the repo from the first 30617 a tag', async () => {
-		const coord = `30617:${PK}:kb`;
-		h.query
-			.mockResolvedValueOnce([ev({ kind: 1621, id: 'i1', tags: [['a', '1:z:q'], ['a', coord], ['subject', 'S']] })])
-			.mockResolvedValueOnce([ev({ kind: 30617, tags: [['name', 'K']] })])
-			.mockResolvedValueOnce([]);
-		const r = await loadIssue('i1', ['wss://a']);
+});
+
+describe('loadIssuesById', () => {
+	const M = 'd'.repeat(64);
+	const OTHER = 'c'.repeat(64);
+	const coord = `30617:${PK}:kb`;
+	// answers by kind, so the order of parallel queries does not matter
+	const relay = (r: { issues?: NostrEvent[]; repos?: NostrEvent[]; status?: NostrEvent[] | Error }) =>
+		h.query.mockImplementation(async (f: any) => {
+			if (f.kinds[0] === 1621) return r.issues ?? [];
+			if (f.kinds[0] === 30617) return (r.repos ?? []).filter((e) => e.pubkey === f.authors[0]);
+			if (r.status instanceof Error) throw r.status;
+			return r.status ?? [];
+		});
+	const st = (kind: number, pubkey: string, created_at = 2) => ev({ kind, pubkey, created_at, id: `${kind}${pubkey}`, tags: [['e', 'i1']] });
+
+	it('returns an empty map when not found', async () => {
+		relay({});
+		expect((await loadIssuesById(['i1'], ['wss://a'])).size).toBe(0);
+	});
+	it("counts a maintainer's status and names the repo", async () => {
+		relay({
+			issues: [ev({ kind: 1621, id: 'i1', pubkey: OTHER, tags: [['a', '1:z:q'], ['a', coord], ['subject', 'S']] })],
+			repos: [ev({ kind: 30617, tags: [['d', 'kb'], ['name', 'K'], ['maintainers', M]] })],
+			status: [st(1632, M)]
+		});
+		const r = (await loadIssuesById(['i1'], ['wss://a'])).get('i1');
 		expect(r?.repo?.coord).toBe(coord);
-		expect(r?.issue).toMatchObject({ subject: 'S', repo: coord, status: 'open' });
+		expect(r?.statusKnown).toBe(true);
+		expect(r?.issue).toMatchObject({ subject: 'S', repo: coord, status: 'closed' });
+	});
+	it('without an announcement only the author counts', async () => {
+		relay({ issues: [ev({ kind: 1621, id: 'i1', pubkey: OTHER, tags: [['a', coord]] })], status: [st(1631, OTHER, 1), st(1632, M, 5)] });
+		const r = (await loadIssuesById(['i1'], ['wss://a'])).get('i1');
+		expect(r?.repo).toBeNull();
+		expect(r?.issue).toMatchObject({ repo: coord, status: 'resolved' });
+	});
+	it('prefers a linked repo over the first a tag and does not load its announcement', async () => {
+		const linked = { coord: `30617:${M}:kb`, name: 'Linked', relays: ['wss://l/'], trusted: [M, PK] };
+		relay({ issues: [ev({ kind: 1621, id: 'i1', pubkey: OTHER, tags: [['a', `30617:${OTHER}:kb`], ['a', coord]] })], status: [st(1632, PK)] });
+		const r = (await loadIssuesById(['i1'], ['wss://a'], [linked])).get('i1');
+		expect(r?.repo).toBe(linked);
+		expect(r?.issue).toMatchObject({ repo: linked.coord, status: 'closed' });
+		expect(h.query.mock.calls.some(([f]) => f.kinds[0] === 30617)).toBe(false);
+	});
+	it('falls back to the first a tag whose announcement loads', async () => {
+		relay({
+			issues: [ev({ kind: 1621, id: 'i1', pubkey: OTHER, tags: [['a', `30617:${OTHER}:kb`], ['a', coord]] })],
+			repos: [ev({ kind: 30617, tags: [['d', 'kb'], ['name', 'K']] })]
+		});
+		expect((await loadIssuesById(['i1'], ['wss://a'])).get('i1')?.repo?.coord).toBe(coord);
+	});
+	it('marks the status unknown when the status query fails', async () => {
+		relay({ issues: [ev({ kind: 1621, id: 'i1' })], status: new Error('timeout') });
+		expect((await loadIssuesById(['i1'], ['wss://a'])).get('i1')?.statusKnown).toBe(false);
+	});
+	it('reads many issues with one issue query and one status query, each announcement once', async () => {
+		const tags = [['a', coord]];
+		relay({
+			issues: [ev({ kind: 1621, id: 'i1', tags }), ev({ kind: 1621, id: 'i2', tags })],
+			repos: [ev({ kind: 30617, tags: [['d', 'kb']] })]
+		});
+		const cache = new Map();
+		const r = await loadIssuesById(['i1', 'i2'], ['wss://a'], [], cache);
+		expect(r.size).toBe(2);
+		await loadIssuesById(['i1'], ['wss://a'], [], cache);
+		const kinds = h.query.mock.calls.map(([f]) => f.kinds[0]);
+		expect(kinds.filter((k) => k === 1621)).toHaveLength(2);
+		expect(kinds.filter((k) => k === 30617)).toHaveLength(1);
+		expect(kinds.filter((k) => k === 1630)).toHaveLength(2);
+		expect(h.query.mock.calls[0][0].ids).toEqual(['i1', 'i2']);
 	});
 });
 

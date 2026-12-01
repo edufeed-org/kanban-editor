@@ -11,7 +11,8 @@ import { BoardStorage } from '../storage.js';
 import {
 	boardToNostrEvent,
 	createCommentEvent,
-	createDeletionEvent
+	createDeletionEvent,
+	snapshotData
 } from '$lib/utils/nostrEvents.js';
 import { getTargetRelays } from '$lib/utils/relaySelection.js';
 import { query } from '$lib/nostr/pool';
@@ -389,7 +390,7 @@ export async function publishSnapshot(
 		const timestamp = Math.floor(Date.now() / 1000);
 
 		// Build tags according to BOARD-VERSIONING.md spec
-		const boardData = board.getContextData(true); // full = true for all details
+		const boardData = snapshotData(board);
 		// Kind 30303 is addressable - the unique d tag below keeps each snapshot a separate record
 		const snapshotEvent: EventTemplate = {
 			kind: 30303,

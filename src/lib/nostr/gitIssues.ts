@@ -58,8 +58,10 @@ export function parseRepoRef(input: string): RepoLink | null {
 		const [npub, ...rest] = url.protocol === 'nostr:' ? [url.hostname, ...parts] : parts;
 		const d = nip19.decode(npub ?? '');
 		if (d.type !== 'npub' || !rest.length) return null;
-		const identifier = rest[rest.length - 1];
-		const relay = url.protocol === 'nostr:' && rest.length > 1 ? `wss://${rest[0]}` : undefined;
+		// only nostr:// carries a relay segment; an https link may continue after the id (/issues, ...)
+		const nostr = url.protocol === 'nostr:';
+		const identifier = nostr ? rest[rest.length - 1] : rest[0];
+		const relay = nostr && rest.length > 1 ? `wss://${rest[0]}` : undefined;
 		return { coord: coordOf(d.data, identifier), ...(relay ? { relay } : {}) };
 	} catch {
 		return null;
@@ -114,18 +116,22 @@ function toIssue(e: NostrEvent, repo: string, statusEvents: NostrEvent[], truste
 	};
 }
 
+// requireRelay: a failed query must not read as "no status events", which would make every issue open
 const loadStatusEvents = (ids: string[], relays: string[]) =>
 	ids.length
-		? query({ kinds: Object.keys(STATUS_BY_KIND).map(Number), '#e': ids }, { relays })
+		? query({ kinds: Object.keys(STATUS_BY_KIND).map(Number), '#e': ids }, { relays, requireRelay: true })
 		: Promise.resolve([]);
 
+/** The repo's own coordinate plus the same identifier under every trusted pubkey. */
+export function repoCoords(repo: Repo): string[] {
+	const { identifier } = splitCoord(repo.coord) ?? { identifier: '' };
+	return [...new Set([repo.coord, ...repo.trusted.map((pk) => coordOf(pk, identifier))])];
+}
+
+/** Rejects when the status events cannot be read. */
 export async function loadIssues(repo: Repo): Promise<Issue[]> {
 	const { relays } = repo;
-	const { identifier } = splitCoord(repo.coord) ?? { identifier: '' };
-	const events = await query(
-		{ kinds: [ISSUE], '#a': repo.trusted.map((pk) => coordOf(pk, identifier)) },
-		{ relays }
-	);
+	const events = await query({ kinds: [ISSUE], '#a': repoCoords(repo) }, { relays });
 	const statusEvents = await loadStatusEvents(
 		events.map((e) => e.id),
 		relays
@@ -133,16 +139,49 @@ export async function loadIssues(repo: Repo): Promise<Issue[]> {
 	return events.map((e) => toIssue(e, repo.coord, statusEvents, repo.trusted));
 }
 
-export async function loadIssue(
-	eventId: string,
-	relays: string[]
-): Promise<{ issue: Issue; repo: Repo | null } | null> {
-	const [event] = await query({ kinds: [ISSUE], ids: [eventId] }, { relays: hintRelays(relays) });
-	if (!event) return null;
-	const coord = tagValues(event, 'a').find((a) => splitCoord(a));
-	const repo = coord ? await loadRepo({ coord }, relays) : null;
-	const statusEvents = await loadStatusEvents([event.id], repo?.relays ?? hintRelays(relays));
-	return { issue: toIssue(event, coord ?? '', statusEvents, repo?.trusted ?? []), repo };
+/** A linked repo named by any of the coordinates, else the first coordinate whose announcement loads (once per cache). */
+async function repoOf(coords: string[], linked: Repo[], relays: string[], cache: Map<string, Promise<Repo | null>>) {
+	const match = linked.find((r) => repoCoords(r).some((c) => coords.includes(c)));
+	if (match) return match;
+	for (const coord of coords) {
+		if (!cache.has(coord)) cache.set(coord, loadRepo({ coord }, relays).catch(() => null));
+		const repo = await cache.get(coord);
+		if (repo) return repo;
+	}
+	return null;
+}
+
+/**
+ * Reads issues by id from one relay set: one issue query and one status query.
+ * `statusKnown` is false when the status query failed (the status shown is then a guess).
+ */
+export async function loadIssuesById(
+	ids: string[],
+	relays: string[],
+	linked: Repo[] = [],
+	repoCache = new Map<string, Promise<Repo | null>>()
+): Promise<Map<string, { issue: Issue; repo: Repo | null; statusKnown: boolean }>> {
+	const events = await query({ kinds: [ISSUE], ids }, { relays: hintRelays(relays) });
+	const withRepo = await Promise.all(
+		events.map(async (e) => {
+			const coords = tagValues(e, 'a').filter((a) => splitCoord(a));
+			return { e, coords, repo: await repoOf(coords, linked, relays, repoCache) };
+		})
+	);
+	let statusEvents: NostrEvent[] = [];
+	let statusKnown = true;
+	try {
+		const repoRelays = withRepo.flatMap((r) => r.repo?.relays ?? []);
+		statusEvents = await loadStatusEvents(events.map((e) => e.id), hintRelays([...relays, ...repoRelays]));
+	} catch {
+		statusKnown = false;
+	}
+	return new Map(
+		withRepo.map(({ e, coords, repo }) => [
+			e.id,
+			{ issue: toIssue(e, repo?.coord ?? coords[0] ?? '', statusEvents, repo?.trusted ?? []), repo, statusKnown }
+		])
+	);
 }
 
 // shortcut: URL shape unverified (gitworkshop.dev is a client-rendered app), check against a live issue page.

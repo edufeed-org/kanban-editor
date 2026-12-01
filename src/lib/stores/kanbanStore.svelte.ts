@@ -1,4 +1,5 @@
-import { ISSUE, loadIssue, type Issue, type Repo } from '$lib/nostr/gitIssues';
+import { ISSUE, loadIssuesById, type Issue, type Repo } from '$lib/nostr/gitIssues';
+import { issueInbox } from './issueInbox.svelte';
 import { trackerCardId } from '$lib/utils/nostrEvents';
 import { Board, type RepoLink, type Column, type CardProps, type ColumnProps, type BoardProps } from '../classes/BoardModel.js';
 import { BoardRole, type BoardShare } from '../types/sharing.js';
@@ -1732,13 +1733,6 @@ export class BoardStore {
             return; // Silently fail - Permission denied message already shown
         }
         
-        if (this.board.findCardAndColumn(cardId)?.card.tracked) {
-            // The text of a tracker card belongs to its issue
-            const { heading, content, labels, ...rest } = updates;
-            updates = rest;
-            if (Object.keys(updates).length === 0) return;
-        }
-
         if (BoardOperations.updateCard(this.board, cardId, updates)) {
             // ⚡ Update lastAccessedAt damit Board in Liste nach oben rutscht
             this.board.updateLastAccessed();
@@ -1748,36 +1742,57 @@ export class BoardStore {
         }
     }
 
-    /** Re-reads the issue of every tracker card into its local copy. Local only: no publish, `updatedAt` stays. */
+    private refreshRun = 0;
+    private refreshRunOfCard = new Map<string, number>();
+
+    /**
+     * Re-reads the issue of every tracker card into its local copy. Local only: no publish, `updatedAt` stays.
+     * One issue and one status query per relay hint; a later-started refresh of a card wins.
+     */
     public async refreshTrackedCards(cardId?: string): Promise<void> {
         const boardId = this.board.id;
+        const run = ++this.refreshRun;
         const cards = this.board.columns.flatMap(c => c.cards).filter(c => c.tracked && (!cardId || c.id === cardId));
-        await Promise.all(cards.map(async old => {
-            const tracked = old.tracked!;
-            let found = null;
-            try {
-                found = await loadIssue(tracked.eventId, tracked.relay ? [tracked.relay] : []);
-            } catch { /* unreachable below */ }
-            if (this.board.id !== boardId) return;
-            const card = this.board.findCardAndColumn(old.id)?.card; // may have been replaced while loading
-            if (!card) return;
-            card.update(found
+        const linked = issueInbox.repos;
+        const repoCache = new Map<string, Promise<Repo | null>>();
+        const idsByRelay = new Map<string, string[]>();
+        for (const card of cards) {
+            this.refreshRunOfCard.set(card.id, run);
+            const relay = card.tracked!.relay ?? '';
+            idsByRelay.set(relay, [...(idsByRelay.get(relay) ?? []), card.tracked!.eventId]);
+        }
+        const results = await Promise.all([...idsByRelay].map(([relay, ids]) =>
+            loadIssuesById(ids, [...(relay ? [relay] : []), ...linked.flatMap(r => r.relays)], linked, repoCache)
+                .catch(() => new Map()) // unreachable below
+        ));
+        const found = new Map(results.flatMap(r => [...r]));
+        if (this.board.id !== boardId) return;
+        let applied = false;
+        for (const { id } of cards) {
+            if (this.refreshRunOfCard.get(id) !== run) continue; // a later refresh of this card is under way or done
+            this.refreshRunOfCard.delete(id);
+            const card = this.board.findCardAndColumn(id)?.card; // may have been replaced while loading
+            const tracked = card?.tracked;
+            if (!card || !tracked) continue;
+            const hit = found.get(tracked.eventId);
+            card.update(hit
                 ? {
-                    heading: found.issue.subject,
-                    content: found.issue.body,
-                    labels: found.issue.labels,
+                    heading: hit.issue.subject,
+                    content: hit.issue.body,
+                    labels: hit.issue.labels,
                     tracked: {
                         ...tracked,
-                        repo: found.issue.repo || undefined,
-                        repoName: found.repo?.name,
-                        status: found.issue.status,
+                        repo: hit.issue.repo || undefined,
+                        repoName: hit.repo?.name,
+                        status: hit.statusKnown ? hit.issue.status : tracked.status,
                         unreachable: false,
                     },
                     updatedAt: card.updatedAt
                 }
                 : { tracked: { ...tracked, unreachable: true }, updatedAt: card.updatedAt });
-        }));
-        if (cards.length > 0 && this.board.id === boardId) this.triggerUpdate({ publish: false });
+            applied = true;
+        }
+        if (applied) this.triggerUpdate({ publish: false });
     }
 
     /**
@@ -1794,6 +1809,7 @@ export class BoardStore {
         }
         
         const { card, column } = result;
+        if (card.tracked) return ''; // its text belongs to a third-party issue
         const { author, authorName } = this.getAuthorFields();
         
         // Create duplicate with "Kopie" prefix

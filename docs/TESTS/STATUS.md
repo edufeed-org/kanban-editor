@@ -1,17 +1,17 @@
 # 📊 Test Suite Status Report
 
-**Letzte Aktualisierung:** 30.11.2026 (Issue-Tracker-Karten: neue E2E-Suite `e2e/issue-tracker.spec.ts`, `visibleCardEvents` zeigt Kind-1621-Tracker-Karten; 39 Playwright-Tests, alle bestanden; Vitest 67 Dateien, 803 bestanden, 1 uebersprungen)
-**Status:** Vollstaendig funktional (voller Playwright-Lauf dreimal in Folge gruen + svelte-check gruen)
+**Letzte Aktualisierung:** 01.12.2026 (Issue-Tracker-Karten, Review-Fixes: neue Unit-Tests in `gitIssues.spec.ts`, `issueInbox.svelte.spec.ts`, `kanbanStore.tracker.spec.ts`, `snapshot.spec.ts`, `toolExecutor.spec.ts`; 39 Playwright-Tests, alle bestanden; Vitest 67 Dateien, 824 bestanden, 1 uebersprungen)
+**Status:** Vollstaendig funktional (voller Playwright-Lauf einmal gruen am 01.12.2026 + svelte-check gruen)
 
 ## 🎯 Test-Übersicht
 
 | Kategorie | Status | Tests | Tool |
 |-----------|--------|--------|------|
-| **Vitest (Unit+Integration)** | ✅ Aktiv | 804 (803 passed, 1 skipped) | Vitest |
+| **Vitest (Unit+Integration)** | ✅ Aktiv | 825 (824 passed, 1 skipped) | Vitest |
 | **E2E Tests** | ✅ Aktiv | 39 (39 passed) | Playwright |
 | **Coverage** | ✅ 95% | - | Phase 1.5 Complete |
 
-**Letzter Vitest-Lauf:** `pnpm vitest run` → `Test Files 67 passed (67)`, `Tests 803 passed | 1 skipped (804)`
+**Letzter Vitest-Lauf:** `pnpm vitest run` → `Test Files 67 passed (67)`, `Tests 824 passed | 1 skipped (825)`
 **Letzter E2E-Lauf:** `pnpm run test:e2e` → `39 passed` (1 voller Lauf am 30.11.2026)
 
 > Voller Projektlauf ist historisch weiter in diesem Dokument referenziert; fuer den aktuellen Fix wurde zusaetzlich ein gezielter Regressionstest fuer Markdown/TipTap-Zeilenumbrueche aufgenommen.

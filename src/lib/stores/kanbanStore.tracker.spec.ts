@@ -1,12 +1,16 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
-import { loadIssue } from '$lib/nostr/gitIssues';
+import { loadIssuesById } from '$lib/nostr/gitIssues';
+import { pasteHandler } from '$lib/paste/PasteHandler.js';
+import { BoardOperations } from './boardstore/operations.js';
 import { BoardStore } from './kanbanStore.svelte';
 import { authStore } from './authStore.svelte.js';
 import { BoardStorage } from './boardstore/storage.js';
 import { isCardTombstoned } from './boardstore/deletedCards.js';
 import { trackerCardId } from '$lib/utils/nostrEvents';
 
-vi.mock('$lib/nostr/gitIssues', () => ({ loadIssue: vi.fn(), ISSUE: 1621 }));
+vi.mock('$lib/nostr/gitIssues', () => ({ loadIssuesById: vi.fn(), ISSUE: 1621 }));
+const inbox = vi.hoisted(() => ({ repos: [] as any[] }));
+vi.mock('./issueInbox.svelte', () => ({ issueInbox: inbox }));
 const publishOrQueue = vi.fn(async (e: any) => ({ ...e, id: 'ev' }));
 vi.mock('./syncManager.svelte', async (orig) => ({
 	...(await orig<any>()),
@@ -16,8 +20,15 @@ vi.mock('./syncManager.svelte', async (orig) => ({
 const EID = 'a'.repeat(64);
 const issue = (over: object = {}) => ({
 	issue: { id: EID, pubkey: 'p', subject: 'New', body: 'Body', labels: ['bug'], repo: '30617:p:kb', createdAt: 1, status: 'closed', ...over },
-	repo: { coord: '30617:p:kb', name: 'Kanban', relays: [], trusted: [] }
+	repo: { coord: '30617:p:kb', name: 'Kanban', relays: [], trusted: [] },
+	statusKnown: true
 });
+const found = (over: object = {}, statusKnown = true) => new Map([[EID, { ...issue(over), statusKnown }]]);
+const deferred = <T>() => {
+	let resolve!: (v: T) => void;
+	const promise = new Promise<T>((r) => (resolve = r));
+	return { promise, resolve };
+};
 
 describe('BoardStore: tracker cards', () => {
 	let store: BoardStore;
@@ -40,7 +51,9 @@ describe('BoardStore: tracker cards', () => {
 			tracked: { kind: 1621, eventId: EID }
 		});
 		publishOrQueue.mockClear();
-		vi.mocked(loadIssue).mockReset();
+		vi.mocked(loadIssuesById).mockReset();
+		vi.mocked(loadIssuesById).mockResolvedValue(new Map());
+		inbox.repos = [];
 	});
 
 	afterEach(() => {
@@ -55,7 +68,6 @@ describe('BoardStore: tracker cards', () => {
 			cb({ id: 'l2', heading: 'Other', columnId: colId, isTracker: true });
 			return { legacyCardIds: [] };
 		});
-		vi.mocked(loadIssue).mockResolvedValue(null);
 		await (store as any).loadCardsFromNostr(board);
 		expect(board.findCardAndColumn('l1')?.card.tracked?.eventId).toBe(EID);
 		expect(board.findCardAndColumn('l2')).toBeNull();
@@ -63,7 +75,7 @@ describe('BoardStore: tracker cards', () => {
 
 	it('refreshTrackedCards copies the issue locally without publishing or touching updatedAt', async () => {
 		const save = vi.spyOn(BoardStorage, 'saveBoard');
-		vi.mocked(loadIssue).mockResolvedValue(issue() as any);
+		vi.mocked(loadIssuesById).mockResolvedValue(found() as any);
 		await store.refreshTrackedCards();
 		expect(card()).toMatchObject({ heading: 'New', content: 'Body', labels: ['bug'], updatedAt: '2020-01-01T00:00:00.000Z' });
 		expect(card().tracked).toMatchObject({ status: 'closed', repoName: 'Kanban', repo: '30617:p:kb', unreachable: false });
@@ -74,11 +86,10 @@ describe('BoardStore: tracker cards', () => {
 	});
 
 	it('marks the card unreachable when the issue is missing or loading rejects', async () => {
-		vi.mocked(loadIssue).mockResolvedValueOnce(null);
 		await store.refreshTrackedCards();
 		expect(card().heading).toBe('Old');
 		expect(card().tracked.unreachable).toBe(true);
-		vi.mocked(loadIssue).mockRejectedValueOnce(new Error('boom'));
+		vi.mocked(loadIssuesById).mockRejectedValueOnce(new Error('boom'));
 		await expect(store.refreshTrackedCards()).resolves.toBeUndefined();
 		expect(card().tracked.unreachable).toBe(true);
 	});
@@ -100,10 +111,69 @@ describe('BoardStore: tracker cards', () => {
 
 	it('refreshTrackedCards(cardId) loads only that card', async () => {
 		(store as any).board.findColumn(colId).addCard({ id: 't2', heading: 'Two', tracked: { kind: 1621, eventId: 'b'.repeat(64) } });
-		vi.mocked(loadIssue).mockResolvedValue(null);
 		await store.refreshTrackedCards('t2');
-		expect(loadIssue).toHaveBeenCalledTimes(1);
-		expect(loadIssue).toHaveBeenCalledWith('b'.repeat(64), []);
+		expect(loadIssuesById).toHaveBeenCalledTimes(1);
+		expect(vi.mocked(loadIssuesById).mock.calls[0][0]).toEqual(['b'.repeat(64)]);
+	});
+
+	it('keeps the previous status when the status query failed', async () => {
+		card().tracked = { kind: 1621, eventId: EID, status: 'closed' };
+		vi.mocked(loadIssuesById).mockResolvedValue(found({ status: 'open' }, false) as any);
+		await store.refreshTrackedCards();
+		expect(card().heading).toBe('New');
+		expect(card().tracked.status).toBe('closed');
+	});
+
+	it('reads cards on one relay set with one call, passing the linked repos and their relays', async () => {
+		const col = (store as any).board.findColumn(colId);
+		col.addCard({ id: 't2', heading: 'Two', tracked: { kind: 1621, eventId: 'b'.repeat(64) } });
+		col.addCard({ id: 't3', heading: 'Three', tracked: { kind: 1621, eventId: 'c'.repeat(64), relay: 'wss://x' } });
+		inbox.repos = [{ coord: '30617:p:kb', name: 'Kanban', relays: ['wss://linked/'], trusted: ['p'] }];
+		await store.refreshTrackedCards();
+		const calls = vi.mocked(loadIssuesById).mock.calls;
+		expect(calls).toHaveLength(2);
+		expect(calls.map((c) => c[0])).toEqual(expect.arrayContaining([[EID, 'b'.repeat(64)], ['c'.repeat(64)]]));
+		for (const c of calls) {
+			expect(c[1]).toContain('wss://linked/');
+			expect(c[2]).toBe(inbox.repos);
+		}
+		expect(calls[0][3]).toBe(calls[1][3]); // one announcement cache per run
+	});
+
+	it('a later-started refresh wins and the current tracked fields survive the await', async () => {
+		const first = deferred<any>();
+		const second = deferred<any>();
+		vi.mocked(loadIssuesById).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+		const a = store.refreshTrackedCards();
+		const b = store.refreshTrackedCards();
+		card().tracked = { ...card().tracked, relay: 'wss://new' }; // e.g. a card event arrived meanwhile
+		second.resolve(found({ subject: 'Second', status: 'open' }));
+		await b;
+		first.resolve(found({ subject: 'First', status: 'closed' }));
+		await a;
+		expect(card().heading).toBe('Second');
+		expect(card().tracked).toMatchObject({ status: 'open', relay: 'wss://new' });
+	});
+
+	it('a pasted heading or text does not change a tracker card', async () => {
+		vi.spyOn(pasteHandler, 'handlePaste').mockResolvedValue({ success: true, type: 'text', cardUpdates: { heading: 'H', content: 'C' } } as any);
+		const res = await store.handleCardPaste('t1', {} as any);
+		expect(card()).toMatchObject({ heading: 'Old', content: 'old' });
+		expect(res.success).toBe(false);
+		expect(publishOrQueue).not.toHaveBeenCalled();
+	});
+
+	it('BoardOperations.updateCard strips the issue text of a tracker card for every caller', () => {
+		const board = (store as any).board;
+		expect(BoardOperations.updateCard(board, 't1', { heading: 'x', labels: ['y'] })).toBe(false);
+		expect(BoardOperations.updateCard(board, 't1', { heading: 'x', color: 'c' })).toBe(true);
+		expect(card()).toMatchObject({ heading: 'Old', labels: ['x'], color: 'c' });
+	});
+
+	it('duplicateCard refuses a tracker card', () => {
+		const before = (store as any).board.columns.flatMap((c: any) => c.cards).length;
+		expect(store.duplicateCard('t1')).toBe('');
+		expect((store as any).board.columns.flatMap((c: any) => c.cards).length).toBe(before);
 	});
 
 	it('editCard returns early when the guard strips every field', () => {
@@ -148,6 +218,20 @@ describe('BoardStore: tracker cards', () => {
 			expect(cardIds()).toContain(id);
 			// a card event arriving from the relay must not be dropped as deleted
 			expect(isCardTombstoned((store as any).board.id, id)).toBe(false);
+		});
+
+		it('a card deleted here comes back when a newer version arrives, an older one stays out', async () => {
+			vi.spyOn(authStore, 'getPubkey').mockReturnValue(OWNER);
+			const board = (store as any).board;
+			const id = store.createCard(colId, 'Normal');
+			await store.deleteCard(id);
+			const at = (ms: number) => ({ id, heading: 'Back', columnId: colId, updatedAt: new Date(ms).toISOString(), updatedAtMs: ms });
+			store.upsertCardFromNostr(at(Date.now() - 60_000) as any);
+			expect(cardIds()).not.toContain(id);
+			expect(isCardTombstoned(board.id, id)).toBe(true);
+			store.upsertCardFromNostr(at(Date.now() + 60_000) as any);
+			expect(cardIds()).toContain(id);
+			expect(isCardTombstoned(board.id, id)).toBe(false);
 		});
 
 		it('refuses a viewer', () => {

@@ -326,6 +326,19 @@ export function cardToNostrEvent(
   };
 }
 
+/** Board JSON for a snapshot (kind 30303): a tracker card keeps its title snapshot, never the issue's text or labels. */
+export function snapshotData(board: Board): ReturnType<Board['getContextData']> {
+  const data = board.getContextData(true);
+  for (const column of data.columns) {
+    column.cards = column.cards.map((card: any) => {
+      if (!card.tracked) return card;
+      const { labels: _labels, tracked: { kind, eventId, relay }, ...rest } = card;
+      return { ...rest, content: '', tracked: { kind, eventId, relay } };
+    });
+  }
+  return data;
+}
+
 /** Card id of a tracker card for an issue: stable per board and issue. */
 export function trackerCardId(boardId: string, issueId: string): string {
   return `${boardId}-${issueId}`;

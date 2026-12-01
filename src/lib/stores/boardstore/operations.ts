@@ -6,7 +6,7 @@ import { generateDTag, generateTimestamp } from '../../utils/idGenerator.js';
 import type { CardItem, UIColumn } from './types.js';
 import type { NostrIntegration } from './nostr.js';
 import { BoardStorage } from './storage.js';
-import { isCardTombstoned } from './deletedCards.js';
+import { cardTombstoneTime, clearCardTombstone } from './deletedCards.js';
 import { unknownTimestampToMs } from './nostr/time.js';
 import { nostrEventToCard, visibleCardEvents } from '../../utils/nostrEvents.js';
 import type { NostrEvent } from 'nostr-tools';
@@ -67,6 +67,13 @@ export class BoardOperations {
         if (!result) {
             console.error(`❌ Karte ${cardId} nicht gefunden`);
             return false;
+        }
+
+        if (result.card.tracked) {
+            // The text of a tracker card belongs to its issue (the issue refresh writes it via card.update)
+            const { heading, content, labels, ...rest } = updates;
+            updates = rest;
+            if (Object.keys(updates).length === 0) return false;
         }
 
         result.card.update(updates);
@@ -593,11 +600,6 @@ export class BoardOperations {
     ): boolean {
         console.log(`📥 upsertCardFromNostr: ${cardProps.heading || cardProps.id}`);
 
-        if (cardProps?.id && isCardTombstoned(board.id, cardProps.id)) {
-            console.warn(`⛔ Skipping tombstoned card ${cardProps.id}`);
-            return false;
-        }
-
         const toTimestampMs = (value: unknown): number => {
             if (value === null || value === undefined) return 0;
             if (typeof value === 'number' && Number.isFinite(value)) {
@@ -610,6 +612,17 @@ export class BoardOperations {
             }
             return 0;
         };
+
+        // Deleted here: only a version newer than the delete brings the card back (same rule as a tombstone event)
+        const deletedAt = cardProps?.id ? cardTombstoneTime(board.id, cardProps.id) : undefined;
+        if (deletedAt !== undefined) {
+            const incomingMs = toTimestampMs((cardProps as any).updatedAtMs) || toTimestampMs(cardProps.updatedAt);
+            if (incomingMs <= deletedAt) {
+                console.warn(`⛔ Skipping tombstoned card ${cardProps.id}`);
+                return false;
+            }
+            clearCardTombstone(board.id, cardProps.id!);
+        }
         
         // 1. Find target column
         // cardProps sollte columnId haben (aus Event deserialisiert)

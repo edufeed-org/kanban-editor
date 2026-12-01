@@ -523,6 +523,7 @@
 					>
 						<BrainIcon class="h-4 w-4" />
 					</Button>
+					{#if !card.tracked}
 					<Button 
 						variant="ghost" 
 						size="sm"
@@ -542,6 +543,7 @@
 					>
 						<SquarePlusIcon class="h-4 w-4" />
 					</Button>
+					{/if}
 					<Button 
 						variant="ghost" 
 						size="sm"

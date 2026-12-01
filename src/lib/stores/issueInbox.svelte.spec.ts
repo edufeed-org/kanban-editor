@@ -2,12 +2,13 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { loadRepo, loadIssues } from '$lib/nostr/gitIssues';
 import { liveEvents } from './boardstore/nostr/subscriptions';
 import { boardStore } from './kanbanStore.svelte';
-import { issueInbox, unplaced } from './issueInbox.svelte';
+import { activeRepoFilter, issueInbox, unplaced } from './issueInbox.svelte';
 
 vi.mock('$lib/nostr/gitIssues', () => ({
 	loadRepo: vi.fn(),
 	loadIssues: vi.fn(),
 	ISSUE: 1621,
+	repoCoords: (r: any) => [r.coord, ...r.trusted.map((pk: string) => `t:${pk}`)],
 	STATUS_BY_KIND: { 1630: 'open', 1631: 'resolved', 1632: 'closed', 1633: 'draft' }
 }));
 vi.mock('./boardstore/nostr/subscriptions', () => ({ liveEvents: vi.fn() }));
@@ -28,6 +29,13 @@ describe('unplaced', () => {
 			issue('placed', { createdAt: 9 })
 		];
 		expect(unplaced(list, new Set(['placed'])).map((i) => i.id)).toEqual(['new', 'old']);
+	});
+});
+
+describe('activeRepoFilter', () => {
+	it('drops a filter for a repo that is no longer linked', () => {
+		expect(activeRepoFilter('a', [repo('a'), repo('b')])).toBe('a');
+		expect(activeRepoFilter('gone', [repo('a')])).toBe('');
 	});
 });
 
@@ -97,6 +105,32 @@ describe('issueInbox', () => {
 		expect(loadIssues).toHaveBeenCalledTimes(2);
 		expect(issueInbox.issues.map((i) => i.id)).toEqual(['fresh']);
 		expect(boardStore.refreshTrackedCards).toHaveBeenCalledTimes(1);
+	});
+
+	it('keeps a repo whose status query fails, without its issues', async () => {
+		vi.mocked(loadIssues).mockRejectedValue(new Error('timeout'));
+		issueInbox.watch([{ coord: 'a' }]);
+		await flush();
+		expect(issueInbox.repos.map((r) => r.coord)).toEqual(['a']);
+		expect(issueInbox.issues).toEqual([]);
+	});
+
+	it('lists an issue named by two linked coords once', async () => {
+		vi.mocked(loadIssues).mockImplementation(async (r: any) => [issue('same', { repo: r.coord })]);
+		issueInbox.watch([{ coord: 'a' }, { coord: 'b' }]);
+		await flush();
+		expect(issueInbox.issues.map((i) => i.id)).toEqual(['same']);
+	});
+
+	it('subscribes to every trusted coord, since the moment the load started', async () => {
+		vi.mocked(loadRepo).mockImplementation(async (l: any) => ({ ...repo(l.coord), trusted: ['p1'] }));
+		const now = vi.spyOn(Date, 'now').mockReturnValueOnce(1_000_000).mockReturnValue(9_000_000);
+		issueInbox.watch([{ coord: 'a' }]);
+		await flush();
+		now.mockRestore();
+		const [filters] = vi.mocked(liveEvents).mock.calls[0] as any;
+		expect(filters.map((f: any) => f['#a'])).toEqual([['a', 't:p1'], ['a', 't:p1']]);
+		expect(filters.map((f: any) => f.since)).toEqual([1000, 1000]);
 	});
 
 	it('stop clears pending reloads', async () => {
