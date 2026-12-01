@@ -8,7 +8,7 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
-- Drag & Drop: Ein Kartendrop verschiebt keine anderen Karten mehr zurueck in eine alte Spalte (betraf Karten, die zuvor per Menue, Tastatur oder von einem anderen Editor verschoben wurden). Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-30---issue-tracker-karten).
+- Drag & Drop: Ein Kartendrop verschiebt keine anderen Karten mehr zurueck in eine alte Spalte (betraf Karten, die zuvor per Menue, Tastatur oder von einem anderen Editor verschoben wurden); dasselbe gilt fuer das Umsortieren von Spalten. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-30---issue-tracker-karten).
 
 - Issue-Boards: Der Board-Owner kann in den Board-Einstellungen ngit-Repos verknuepfen. Owner und Maintainer sehen links eine Inbox mit den offenen Issues dieser Repos und legen sie per Menue oder Drag als Karte in eine Spalte; Titel, Text und Status kommen live vom Issue (nur lokal, nie in Events oder Snapshots). Alle, die das Board sehen, sehen diese Karten. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-30---issue-tracker-karten).
 

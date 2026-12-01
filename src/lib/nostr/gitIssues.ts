@@ -162,6 +162,7 @@ export async function loadIssuesById(
 	linked: Repo[] = [],
 	repoCache = new Map<string, Promise<Repo | null>>()
 ): Promise<Map<string, { issue: Issue; repo: Repo | null; statusKnown: boolean }>> {
+	// shortcut: requireRelay throws only if the query failed AND returned nothing, so after a partial failure ids that did not arrive count as missing; upgrade when per-relay results are needed.
 	const events = await query({ kinds: [ISSUE], ids }, { relays: hintRelays(relays), requireRelay: true });
 	const withRepo = await Promise.all(
 		events.map(async (e) => {

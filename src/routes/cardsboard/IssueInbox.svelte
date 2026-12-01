@@ -44,7 +44,10 @@
 	let items = $state<InboxItem[]>([]);
 	let dragging = false;
 	let dragEndTimer: ReturnType<typeof setTimeout> | undefined;
-	$effect(() => () => clearTimeout(dragEndTimer));
+	$effect(() => () => {
+		if (dragging || dragEndTimer) broadcastCardDragState(false, 'inbox'); // destroyed mid-drag: do not leave the drop hint on
+		clearTimeout(dragEndTimer);
+	});
 	$effect(() => {
 		const next = entries.map(toItem);
 		if (!dragging) items = next;

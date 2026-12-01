@@ -311,8 +311,8 @@
 
 			const result: ColumnType[] = [];
 			for (const id of uniqueIds) {
-				// Prefer local state (während DnD aktualisiert), fallback to parent snapshot.
-				const source = columns.find((c) => String(c.id) === id) || columns_inner.find((c) => String(c.id) === id);
+				// Items aus dem Store (lokale Kopie kann veraltet sein, sonst wandert eine remote verschobene Karte zurueck).
+				const source = columns_inner.find((c) => String(c.id) === id) || columns.find((c) => String(c.id) === id);
 				if (source) result.push(source);
 			}
 			return result;
