@@ -8,6 +8,8 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
+- Board-Einstellungen: Die Option "Privat (nur lokal)" heisst jetzt "Privat (nur private Relays)", weil private Boards signiert und an die privaten Relays gesendet werden.
+
 - Sicherheit: Issue-Text (Inhalt, Labels) von Tracker-Karten gelangt nicht mehr in den System-Prompt der KI und nicht in die Board-Zusammenfassung; Titel werden auf 120 Zeichen gekuerzt. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-01---tracker-karten-text-nicht-im-ki-prompt).
 
 - Neues Board: Ein Dialog fragt Name und Art (Lern-Board oder Issue-Board). Ein Issue-Board bekommt die Spalten To Do, In Progress, Review, Done und die gewaehlten Repos (eigene und gefolgte aus den ngit-Listen des Nutzers, oder per Link). Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-30---issue-tracker-karten).
