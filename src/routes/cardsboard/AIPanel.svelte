@@ -35,7 +35,7 @@
     toolDefinitions,
     getToolDefinitions,
     buildToolSystemPrompt,
-    trackedHeading,
+    aiBoardContext,
     executeToolCalls,
     summarizeResults,
     type ToolCall,
@@ -151,7 +151,7 @@
     
     try {
       // Get board context
-      const boardContext = boardStore.getContextData(true);
+      const boardContext = aiBoardContext(boardStore.getContextData(true));
       const columnCount = boardContext.columns?.length || 0;
       const cardCount = boardContext.columns?.reduce((sum: number, c: any) => sum + (c.cards?.length || 0), 0) || 0;
       
@@ -166,8 +166,8 @@
           boardDetails += `\n## ${column.name} (${column.cards?.length || 0} Karten)\n`;
           if (column.cards && column.cards.length > 0) {
             for (const card of column.cards) {
-              boardDetails += `- ${card.tracked ? trackedHeading(card.heading) : card.heading}`;
-              if (card.content && !card.tracked) boardDetails += `: ${card.content.substring(0, 100)}${card.content.length > 100 ? '...' : ''}`;
+              boardDetails += `- ${card.heading}`;
+              if (card.content) boardDetails += `: ${card.content.substring(0, 100)}${card.content.length > 100 ? '...' : ''}`;
               boardDetails += '\n';
             }
           }
@@ -247,7 +247,7 @@ Antworte NUR mit der Markdown-Zusammenfassung, ohne zusätzliche Erklärungen.`;
     
     try {
       // Step 1: Build board context for system prompt
-      const boardContext = boardStore.getContextData(true);
+      const boardContext = aiBoardContext(boardStore.getContextData(true));
       console.log('?? [Tool-Based] Board context:', {
         columns: boardContext.columns?.length || 0,
         cards: boardContext.columns?.reduce((sum: number, c: any) => sum + (c.cards?.length || 0), 0) || 0
@@ -265,12 +265,12 @@ Antworte NUR mit der Markdown-Zusammenfassung, ohne zusätzliche Erklärungen.`;
         if (card) {
           selectedCardContext = {
             cardId: primaryCard.cardId,
-            cardName: primaryCard.cardName,
+            cardName: card.heading,
             columnId: primaryCard.columnId,
             columnName: primaryCard.columnName,
-            content: card?.tracked ? undefined : card?.content,
-            labels: card?.tracked ? undefined : card?.labels,
-            tracked: card?.tracked ? true : undefined
+            content: card.content,
+            labels: card.labels,
+            tracked: card.tracked ? true : undefined
           };
           
           // Für mehrere Karten: erweitere Context
@@ -278,9 +278,9 @@ Antworte NUR mit der Markdown-Zusammenfassung, ohne zusätzliche Erklärungen.`;
             const additionalCards = contextCards.slice(1).map(cc => {
               const col = boardContext.columns?.find((c: { id: string }) => c.id === cc.columnId);
               const crd = col?.cards?.find((c: { id: string }) => c.id === cc.cardId);
-              return `- "${crd?.tracked ? trackedHeading(cc.cardName) : cc.cardName}" (${cc.columnName})${crd?.content && !crd.tracked ? `: ${crd.content.slice(0, 100)}...` : ''}`;
+              return `- "${crd?.heading ?? cc.cardName}" (${cc.columnName})${crd?.content ? `: ${crd.content.slice(0, 100)}...` : ''}`;
             }).join('\n');
-            selectedCardContext.content = `${selectedCardContext.content || ''}\n\n[Weitere ausgewählte Karten:]\n${additionalCards}`;
+            selectedCardContext.furtherCards = additionalCards;
           }
           
           console.log('🎯 [Tool-Based] Context cards:', contextCards.length);
