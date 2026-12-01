@@ -1,4 +1,4 @@
-import { type Browser, type Page, type Locator, expect } from '@playwright/test';
+import { test as base, type Browser, type Page, type Locator, expect } from '@playwright/test';
 import { generateSecretKey, getPublicKey, finalizeEvent, nip19, Relay } from 'nostr-tools';
 
 // Fixed key for the auth tests (local relay only).
@@ -18,8 +18,65 @@ export interface Identity {
 export function newIdentity(): Identity {
   const sk = generateSecretKey();
   const pubkey = getPublicKey(sk);
-  return { nsec: nip19.nsecEncode(sk), pubkey, npub: nip19.npubEncode(pubkey) };
+  const id = { nsec: nip19.nsecEncode(sk), pubkey, npub: nip19.npubEncode(pubkey) };
+  created.push(id);
+  return id;
 }
+
+// Identities made since the last cleanup (one list per worker; its tests run one after another).
+const created: Identity[] = [];
+
+/**
+ * Delete every event of `keys` from the local relay (kind 5 by id; this relay ignores deletion by `a` tag).
+ * Never throws: a failed cleanup must not fail a test.
+ */
+export async function deleteEventsOf(keys: Identity[]): Promise<void> {
+  for (const key of keys) {
+    let relay: Relay | undefined;
+    try {
+      const sk = nip19.decode(key.nsec).data as Uint8Array;
+      relay = await Relay.connect(LOCAL_RELAY, { enablePing: false });
+      const ids = await new Promise<string[]>((resolve) => {
+        const found: string[] = [];
+        const done = () => { sub.close(); resolve(found); };
+        const timer = setTimeout(done, 5000);
+        const sub = relay!.subscribe([{ authors: [key.pubkey] }], {
+          onevent: (e) => { if (e.kind !== 5) found.push(e.id); },
+          oneose: () => { clearTimeout(timer); done(); }
+        });
+      });
+      for (let i = 0; i < ids.length; i += 40) {
+        const del = finalizeEvent({ kind: 5, created_at: Math.floor(Date.now() / 1000), content: '', tags: ids.slice(i, i + 40).map((id) => ['e', id]) }, sk);
+        await relay.publish(del);
+      }
+    } catch (err) {
+      console.warn('e2e cleanup failed for', key.pubkey, err);
+    } finally {
+      relay?.close();
+    }
+  }
+}
+
+/**
+ * `test` with an auto fixture that, after each test, closes the extra browser contexts the test opened and deletes
+ * the events of the identities it created. It is set up first, so it is torn down last.
+ */
+export const test = base.extend<{ cleanup: void }>({
+  cleanup: [async ({ browser }, use) => {
+    const contexts: Awaited<ReturnType<Browser['newContext']>>[] = [];
+    const orig = browser.newContext.bind(browser);
+    browser.newContext = async (...args) => {
+      const context = await orig(...args);
+      contexts.push(context);
+      return context;
+    };
+    await use();
+    browser.newContext = orig;
+    await Promise.all(contexts.map((c) => c.close().catch(() => {})));
+    await deleteEventsOf(created.splice(0));
+  }, { auto: true }]
+});
+export { expect };
 
 /**
  * Mock NIP-07 window.nostr extension for testing

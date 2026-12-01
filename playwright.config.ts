@@ -1,8 +1,11 @@
 import { defineConfig, devices } from '@playwright/test';
+import path from 'node:path';
 
 export default defineConfig({
 	testDir: './e2e',
 	
+	globalTeardown: path.join(__dirname, 'e2e/global-teardown.ts'), // absolute: wrapper configs elsewhere must find it
+
 	fullyParallel: true,
 	
 	forbidOnly: !!process.env.CI,
