@@ -200,6 +200,9 @@ test.describe('Authenticated Board Operations', () => {
         await new Promise((r) => setTimeout(r, 1050 - (Date.now() % 1000)));
         const started = Math.floor(Date.now() / 1000);
         (document.querySelector('[data-testid="create-board-button"]') as HTMLElement).click();
+        const confirm = () => [...document.querySelectorAll<HTMLElement>('[data-testid="new-board-dialog"] button')].find((b) => b.textContent?.trim() === 'Board erstellen');
+        while (!confirm()) await new Promise((r) => setTimeout(r, 10));
+        confirm()!.click();
         const title = () => document.querySelector('header [title="Klicken zum Bearbeiten"]')?.textContent?.trim();
         const add = () => document.querySelector<HTMLElement>('[aria-label="Neue Spalte hinzufügen"]');
         while (!location.pathname.includes('naddr1') || title() !== 'Neues Board' || !add()) await new Promise((r) => setTimeout(r, 10));

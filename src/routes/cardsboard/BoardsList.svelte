@@ -16,6 +16,8 @@
     import { parseRepoRef } from '$lib/nostr/gitIssues';
     import { issueInbox } from '$lib/stores/issueInbox.svelte.js';
 
+    import { ISSUE_BOARD_COLUMNS, type RepoLink } from '$lib/classes/BoardModel';
+    import NewBoardDialog from './NewBoardDialog.svelte';
     import MenuItem from './MenuItem.svelte';
     import SubmenuItem from './SubmenuItem.svelte';
 
@@ -98,6 +100,7 @@
     let wissenswertesPopoverOpen = $state(false);
     let faqDialogOpen = $state(false);
     let publicBoardsDialogOpen = $state(false);
+    let newBoardDialogOpen = $state(false);
     let importFile = $state<File | null>(null);
     let importMode = $state<'merge' | 'new' | 'overwrite'>('merge');
     
@@ -293,10 +296,14 @@
     }
 
     // Event: Neues Board erstellen
-    async function handleCreateBoard() {
+    async function handleCreateBoard(result: { name: string; kind: 'learning' | 'issues'; repos: RepoLink[] }) {
         isCreating = true;
         try {
-            const newBoardId = boardStore.createBoard('Neues Board');
+            const newBoardId = boardStore.createBoard(
+                result.name,
+                undefined,
+                result.kind === 'issues' ? { columns: ISSUE_BOARD_COLUMNS, repos: result.repos } : undefined
+            );
             boardStore.loadBoard(newBoardId);
             currentBoardId = newBoardId;
             navigateToBoardUrl();
@@ -870,7 +877,7 @@
     </div>
 
     <Button
-        onclick={authStore.isAuthenticated ? handleCreateBoard : null}
+        onclick={authStore.isAuthenticated ? () => { newBoardDialogOpen = true; } : null}
         disabled={authStore.isAuthenticated ? false : true}
         class="w-full gap-2 h-auto py-2 whitespace-normal"
         variant="default"
@@ -884,6 +891,8 @@
         <span class="break-words text-left">Neues Board</span>
     </Button>
 </div>
+
+<NewBoardDialog bind:open={newBoardDialogOpen} onCreate={handleCreateBoard} />
 
 <!-- Board Settings Dialog -->
 <Dialog.Root bind:open={settingsDialogOpen}>

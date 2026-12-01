@@ -7,7 +7,7 @@ vi.mock('./pool', async () => ({
 	hintRelays: (await vi.importActual<typeof import('./pool')>('./pool')).hintRelays
 }));
 
-import { parseRepoRef, resolveStatus, loadRepo, loadIssues, loadIssuesById, issueUrl } from './gitIssues';
+import { parseRepoRef, resolveStatus, loadRepo, loadIssues, loadIssuesById, issueUrl, loadUserRepos, GIT_FALLBACK_RELAY } from './gitIssues';
 
 const PK = 'a'.repeat(64);
 const NPUB = nip19.npubEncode(PK);
@@ -173,5 +173,55 @@ describe('issueUrl', () => {
 		expect(issueUrl({ ...base, id: 'b'.repeat(64), repo: '30617:nothex:kb' })).toBe('');
 		expect(issueUrl({ ...base, id: 'nothex', repo: `30617:${PK}:kb` })).toBe('');
 		expect(issueUrl({ ...base, id: 'b'.repeat(64), repo: `30617:${PK}:a/b` })).toContain('/a%2Fb/issues/');
+	});
+});
+
+describe('loadUserRepos', () => {
+	const OTHER = 'b'.repeat(64);
+	const repo = (pubkey: string, d: string, name?: string, created_at = 1) =>
+		ev({ kind: 30617, pubkey, created_at, tags: [['d', d], ...(name ? [['name', name]] : [])] });
+	/** Answers by kind: lists, own repos (authors = [PK]) and followed announcements. */
+	const relayWith = (lists: NostrEvent[], own: NostrEvent[], followed: NostrEvent[] = []) =>
+		h.query.mockImplementation(async (f: any) =>
+			f.kinds.includes(10317) ? lists : f.authors?.length === 1 && f.authors[0] === PK && !f['#d'] ? own : followed
+		);
+
+	it('reads own repos from the grasp list relays, newest per d, name else d', async () => {
+		relayWith(
+			[ev({ kind: 10317, tags: [['g', 'wss://grasp.example']] })],
+			[repo(PK, 'b-repo', 'Beta', 1), repo(PK, 'a-repo', 'Old', 1), repo(PK, 'a-repo', 'Alpha', 2), repo(PK, 'c-repo')]
+		);
+		const { own, followed } = await loadUserRepos(PK);
+		expect(own.map((r) => r.name)).toEqual(['Alpha', 'Beta', 'c-repo']);
+		expect(own[0]).toEqual({ coord: `30617:${PK}:a-repo`, relay: 'wss://grasp.example', name: 'Alpha' });
+		expect(followed).toEqual([]);
+		const ownCall = h.query.mock.calls.find((c) => c[0].kinds?.[0] === 30617)!;
+		expect(ownCall[1]).toMatchObject({ requireRelay: true });
+		expect(ownCall[1].relays).toContain('wss://grasp.example/');
+	});
+
+	it('falls back to the ngit relay without a grasp list', async () => {
+		relayWith([], [repo(PK, 'kb', 'KB')]);
+		const { own } = await loadUserRepos(PK);
+		expect(own[0].relay).toBe(GIT_FALLBACK_RELAY);
+		expect(h.query.mock.calls[0][1].relays).toContain(`${GIT_FALLBACK_RELAY}/`);
+	});
+
+	it('lists followed repos without own and invalid ones; unknown announcement falls back to the id', async () => {
+		relayWith(
+			[ev({ kind: 10018, tags: [['a', `30617:${OTHER}:known`], ['a', `30617:${OTHER}:gone`], ['a', `30617:${PK}:mine`], ['a', 'junk'], ['a', `30023:${OTHER}:x`]] })],
+			[repo(PK, 'mine', 'Mine')],
+			[repo(OTHER, 'known', 'Known')]
+		);
+		const { followed } = await loadUserRepos(PK);
+		expect(followed.map((r) => [r.coord, r.name])).toEqual([
+			[`30617:${OTHER}:gone`, 'gone'],
+			[`30617:${OTHER}:known`, 'Known']
+		]);
+	});
+
+	it('rejects when a lookup fails', async () => {
+		h.query.mockRejectedValue(new Error('offline'));
+		await expect(loadUserRepos(PK)).rejects.toThrow('offline');
 	});
 });

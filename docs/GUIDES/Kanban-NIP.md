@@ -42,6 +42,7 @@ Published only by the board owner.
 ```
 
 - The owner is `event.pubkey`. It is never derived from a `p` tag; parsing drops any `p` equal to `event.pubkey` (legacy boards listed the owner as first `p`).
+- Read only, never signed: kind 10317 (NIP-34 user grasp list, `g` relays) and 10018 (followed git repos, `a` tags) of the user fill the repo checklist of the new-board dialog.
 - `repo` links an ngit repo (NIP-34 announcement, kind 30617) to the board; its open issues show up in the Inbox for the owner and maintainers. Only the owner sets it. Kanbanstr drops the tag on an edit there; the repos must then be linked again (placed tracker cards stay).
 - A board event carries no `a` tag (Kanbanstr would treat it as a legacy board and parse `content` as JSON).
 - Column names are unique within a board (case-insensitive, trimmed), because the name is the key cards use. Older boards may still have duplicates: before the owner publishes the board, later duplicates are renamed to "Name 2", "Name 3" (first free number) and their cards are republished. A maintainer on a board that still has duplicates writes the column id to the card's `s` for the affected columns.

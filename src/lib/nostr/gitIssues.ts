@@ -4,6 +4,8 @@ import { hintRelays, query } from './pool';
 
 // Read-only kinds (NIP-34): named constants, because the app never signs them (see NIP46_PERMISSIONS spec).
 const REPO_ANNOUNCEMENT = 30617;
+const GRASP_LIST = 10317; // NIP-34 user grasp list
+const GIT_REPOS_LIST = 10018; // NIP-51 followed git repositories
 export const ISSUE = 1621;
 export const STATUS_BY_KIND: Record<number, IssueStatus> = {
 	1630: 'open',
@@ -40,6 +42,59 @@ function splitCoord(coord: string): { pubkey: string; identifier: string } | nul
 	return kind === String(REPO_ANNOUNCEMENT) && /^[0-9a-f]{64}$/.test(pubkey ?? '') && rest.join(':')
 		? { pubkey, identifier: rest.join(':') }
 		: null;
+}
+
+export const GIT_FALLBACK_RELAY = 'wss://relay.ngit.dev';
+
+export interface RepoChoice extends RepoLink {
+	name: string;
+}
+
+const newest = (events: NostrEvent[]) => events.sort((a, b) => b.created_at - a.created_at)[0];
+const byName = (a: RepoChoice, b: RepoChoice) => a.name.localeCompare(b.name);
+
+/** Own repos (announcements by `pubkey`) and followed repos (kind 10018) on the user's git relays. Rejects when a lookup fails. */
+export async function loadUserRepos(pubkey: string): Promise<{ own: RepoChoice[]; followed: RepoChoice[] }> {
+	const lists = await query(
+		{ kinds: [GRASP_LIST, GIT_REPOS_LIST], authors: [pubkey] },
+		{ relays: hintRelays([GIT_FALLBACK_RELAY]), requireRelay: true }
+	);
+	const grasp = newest(lists.filter((e) => e.kind === GRASP_LIST));
+	const follows = newest(lists.filter((e) => e.kind === GIT_REPOS_LIST));
+	const gitRelays = tagValues(grasp ?? ({ tags: [] } as unknown as NostrEvent), 'g');
+	const [relay] = gitRelays.length ? gitRelays : [GIT_FALLBACK_RELAY]; // a hint only: guarded by hintRelays wherever it is used
+	const relays = hintRelays(gitRelays.length ? gitRelays : [GIT_FALLBACK_RELAY]);
+	// newest announcement per coordinate
+	const latest = (events: NostrEvent[]) => {
+		const map = new Map<string, NostrEvent>();
+		for (const e of events.sort((a, b) => a.created_at - b.created_at)) {
+			const d = tagValue(e, 'd');
+			if (d) map.set(coordOf(e.pubkey, d), e);
+		}
+		return map;
+	};
+	const choice = (coord: string, e?: NostrEvent): RepoChoice => ({
+		coord,
+		relay,
+		name: (e && tagValue(e, 'name')) || (splitCoord(coord)?.identifier ?? coord)
+	});
+
+	const ownEvents = latest(await query({ kinds: [REPO_ANNOUNCEMENT], authors: [pubkey] }, { relays, requireRelay: true }));
+	const own = [...ownEvents].map(([coord, e]) => choice(coord, e)).sort(byName);
+
+	const followedCoords = [...new Set(follows ? tagValues(follows, 'a') : [])].filter((c) => {
+		const parts = splitCoord(c);
+		return parts && parts.pubkey !== pubkey;
+	});
+	if (!followedCoords.length) return { own, followed: [] };
+	const parts = followedCoords.map((c) => splitCoord(c)!);
+	const found = latest(
+		await query(
+			{ kinds: [REPO_ANNOUNCEMENT], authors: [...new Set(parts.map((p) => p.pubkey))], '#d': [...new Set(parts.map((p) => p.identifier))] },
+			{ relays, requireRelay: true }
+		)
+	);
+	return { own, followed: followedCoords.map((c) => choice(c, found.get(c))).sort(byName) };
 }
 
 /** Accepts an naddr, a nostr://<npub>/<relay>/<id> URL or a gitworkshop.dev/<npub>/<id> link. */

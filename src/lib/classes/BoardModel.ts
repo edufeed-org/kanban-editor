@@ -26,6 +26,9 @@ export interface RepoLink {
     relay?: string;
 }
 
+/** Columns of a new issue board (the Inbox is its backlog). */
+export const ISSUE_BOARD_COLUMNS = ['To Do', 'In Progress', 'Review', 'Done'];
+
 // Basis-Interface für alle Elemente, die eine Nostr-d-tag-ID benötigen
 export interface NostrElement {
     id: string;

@@ -179,3 +179,24 @@ of board export and of the AI context. `Board` gets `repos: { coord, relay? }[]`
 - Interop is unverified: it is not known how Kanbanstr or NoorNote show a kind-1621 tracker card.
   A live check as in `nip100-interop-live-check` belongs to step 1.
 - The `repo` board tag is not part of any spec; worth raising with the NIP-100 draft.
+
+## Addendum 2026-12-01: board kind on creation
+
+**Why:** an issue board needs other columns than a learning board and is useless without linked repos; asking once at creation saves the detour through the board settings.
+
+**Approaches:** (a) fixed git relay in `config.json` as the place to look for the user's repos; (b) the user's NIP-65 relay list; (c) the NIP-34 user grasp list (kind 10317). Chosen: (c). Checked against a real account: the grasp list names the git relays, the NIP-65 list held none, and the app's own relays held only part of the announcements.
+
+**Design**
+
+- "Neues Board" opens a dialog: name (prefilled "Neues Board") and kind, "Lern-Board" (default) or "Issue-Board".
+- Lern-Board: columns from the settings (`defaultColumns`), as before.
+- Issue-Board: columns `To Do`, `In Progress`, `Review`, `Done` (the Inbox is the backlog). The dialog shows the user's repos as a checklist in two groups, "Meine Repos" and "Gefolgt", plus the same paste field as the board settings. Chosen repos become the board's `repo` tags at creation.
+- Repo lookup for a pubkey (read-only):
+  1. kinds 10317 and 10018 by the user, from the app relays plus `wss://relay.ngit.dev`;
+  2. git relays = `g` tags of the 10317, else `wss://relay.ngit.dev`; all through `hintRelays`;
+  3. own repos = kind 30617 by the user on the git relays, newest per `d`;
+  4. followed repos = `a` tags of the 10018 that are valid `30617:` coordinates, without the own ones; names from one batched 30617 query, identifier as fallback.
+- A failed lookup shows a message; the paste field still works and the board can be created.
+- Board creation without the dialog (automatic board after deleting the last one) is unchanged.
+
+**Not built:** more kinds, editable templates, repos where the user is only a maintainer (not queryable; paste or follow them), the fallback relay as a config entry.

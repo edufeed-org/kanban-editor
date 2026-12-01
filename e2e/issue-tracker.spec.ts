@@ -3,6 +3,7 @@ import {
     newIdentity,
     loginAs,
     createBoard,
+    openNewBoardDialog,
     openEditorsDialog,
     openInNewSession,
     deleteCard,
@@ -80,6 +81,24 @@ test.describe('Issue tracker cards', () => {
         await visitor.goto(url);
         await expect(card(column(visitor, 'Material'), `Offen eins ${tag}`)).toBeVisible(SYNC);
         await expect(inbox(visitor)).toHaveCount(0);
+    });
+
+    test('Ein Issue-Board aus dem Neues-Board-Dialog hat vier Spalten, das verknüpfte Repo und die Inbox', async ({ browser }) => {
+        const tag = uniqueName('Kind');
+        const { naddr } = await seed(tag);
+        const owner = await userPage(browser, newIdentity());
+        await openNewBoardDialog(owner);
+        const dialog = owner.getByTestId('new-board-dialog');
+        await dialog.getByLabel('Issue-Board').click();
+        await dialog.getByLabel('Repo verknüpfen').fill(naddr);
+        await dialog.getByRole('button', { name: 'Repo hinzufügen' }).click();
+        await expect(dialog.getByRole('checkbox', { name: `repo-${tag}`.replace(/\s+/g, '-') })).toBeChecked();
+        await dialog.getByRole('button', { name: 'Board erstellen' }).click();
+
+        await expect(owner).toHaveURL(/\/cardsboard\/naddr1/);
+        for (const name of ['To Do', 'In Progress', 'Review', 'Done']) await expect(column(owner, name)).toBeVisible();
+        await expect(column(owner, 'Material')).toHaveCount(0);
+        await expect(inbox(owner).getByText(`Offen eins ${tag}`)).toBeVisible(SYNC);
     });
 
     test('Ein gelöschtes und erneut gelegtes Issue bleibt nach Reload in der Spalte', async ({ browser }) => {

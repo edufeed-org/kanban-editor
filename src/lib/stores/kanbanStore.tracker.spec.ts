@@ -3,9 +3,11 @@ import { loadIssuesById } from '$lib/nostr/gitIssues';
 import { pasteHandler } from '$lib/paste/PasteHandler.js';
 import { BoardOperations } from './boardstore/operations.js';
 import { BoardStore } from './kanbanStore.svelte';
+import { settingsStore } from './settingsStore.svelte.js';
 import { authStore } from './authStore.svelte.js';
 import { BoardStorage } from './boardstore/storage.js';
 import { isCardTombstoned } from './boardstore/deletedCards.js';
+import { ISSUE_BOARD_COLUMNS } from '$lib/classes/BoardModel';
 import { trackerCardId } from '$lib/utils/nostrEvents';
 
 vi.mock('$lib/nostr/gitIssues', () => ({ loadIssuesById: vi.fn(), ISSUE: 1621 }));
@@ -59,6 +61,18 @@ describe('BoardStore: tracker cards', () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
 		localStorage.clear();
+	});
+
+	it('createBoard takes columns and repos from the options, else the settings columns', () => {
+		const repos = [{ coord: '30617:p:kb', relay: 'wss://r' }];
+		store.createBoard('Issues', undefined, { columns: ISSUE_BOARD_COLUMNS, repos });
+		const issues = (store as any).board;
+		expect(issues.columns.map((c: any) => c.name)).toEqual(ISSUE_BOARD_COLUMNS);
+		expect(issues.repos).toEqual(repos);
+		store.createBoard('Lernen');
+		const plain = (store as any).board;
+		expect(plain.columns.map((c: any) => c.name)).toEqual(settingsStore.settings.defaultColumns);
+		expect(plain.repos).toEqual([]);
 	});
 
 	it('loads a k=1621 card event into its column and skips a k=1 one', async () => {

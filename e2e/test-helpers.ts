@@ -166,12 +166,19 @@ export function boardTitle(page: Page): Locator {
   return page.locator('header').getByTitle('Klicken zum Bearbeiten');
 }
 
+/** Open the "Neues Board" dialog. */
+export async function openNewBoardDialog(page: Page) {
+  await page.getByTestId('create-board-button').click();
+  await expect(page.getByTestId('new-board-dialog')).toBeVisible();
+}
+
 /**
  * Create a board, rename it to `name`, and return its URL (/cardsboard/naddr…), which other users can open.
  * The new board has the configured default columns (Material, Einstieg, Erarbeitung, Sicherung).
  */
 export async function createBoard(page: Page, name: string): Promise<string> {
-  await page.getByTestId('create-board-button').click();
+  await openNewBoardDialog(page);
+  await page.getByTestId('new-board-dialog').getByRole('button', { name: 'Board erstellen' }).click();
   await expect(page).toHaveURL(/\/cardsboard\/naddr1/);
   await expect(boardTitle(page)).toHaveText('Neues Board');
   await boardTitle(page).click();

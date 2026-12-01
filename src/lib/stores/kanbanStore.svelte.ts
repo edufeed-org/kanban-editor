@@ -474,7 +474,7 @@ export class BoardStore {
         });
     }
 
-    public createBoard(name: string, description?: string): string {
+    public createBoard(name: string, description?: string, options?: { columns?: string[]; repos?: RepoLink[] }): string {
         const { author, authorName } = this.getAuthorFields();
         const board = new Board({
             name,
@@ -483,10 +483,11 @@ export class BoardStore {
             authorName: authorName || undefined,
             maintainers: [],
             publishState: settingsStore.settings.defaultBoardPublishState,
+            repos: options?.repos,
             columns: []
         });
 
-        settingsStore.settings.defaultColumns.forEach((colName: string) => {
+        (options?.columns ?? settingsStore.settings.defaultColumns).forEach((colName: string) => {
             board.addColumn({
                 name: colName,
                 color: this.getDefaultColorForColumn(colName)
