@@ -4,6 +4,7 @@
 	import { dragHandleZone } from 'svelte-dnd-action';
  	import Column from "./Column.svelte";
 	import IssueInbox from "./IssueInbox.svelte";
+	import { buildDropPayload } from "./dropPayload";
 	import type { Issue, Repo } from '$lib/nostr/gitIssues';
  	import { settingsStore } from '$lib/stores/settingsStore.svelte.js';
  	import { boardStore } from '$lib/stores/kanbanStore.svelte.js';
@@ -359,18 +360,15 @@
    }
 	
    function handleItemFinalize(columnIdx: number, newItems: CardItem[]) {
+		const columnId = columns[columnIdx].id;
 		// an issue dragged in from the Inbox becomes a card first, so the sync only sets its position
 		for (const item of newItems as (CardItem & { issue?: Issue; repo?: Repo })[]) {
 			if (item.issue && !boardStore.data?.findCardAndColumn(String(item.id))) {
-				boardStore.placeIssue(item.issue, columns[columnIdx].id, item.repo);
+				boardStore.placeIssue(item.issue, columnId, item.repo);
 			}
 		}
-		// Immutable update: Erstelle neues columns Array
-		const updatedColumns = columns.map((col, idx) => 
-			idx === columnIdx 
-				? { ...col, items: newItems }
-				: col
-		);
+		// other columns from the store, not the local copy: it misses moves made without a local drag
+		const updatedColumns = buildDropPayload(columns_inner, columnId, newItems);
 		columns = updatedColumns;
 		onFinalUpdate(updatedColumns);
 	}
