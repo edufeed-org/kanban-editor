@@ -21,6 +21,7 @@ import { settingsStore } from "$lib/stores/settingsStore.svelte.js";
 import { aiContextStore, type ContextCard } from '$lib/stores/aiContextStore.svelte.js';
 import { presenceStore } from '$lib/stores/presenceStore.svelte.js';
 import { trackPresence } from '$lib/stores/presenceTracking.svelte.js';
+import { issueInbox } from '$lib/stores/issueInbox.svelte.js';
 import { showEditorPermissionToast } from '$lib/utils/permissionToast';
 import { toast } from "svelte-sonner";
 import MenuIcon from '@lucide/svelte/icons/menu';
@@ -159,6 +160,16 @@ trackPresence(
 	// Only relaysPublic and relaysPrivate for presence, NOT relaysEdufeed
 	() => [...new Set([...settingsStore.settings.relaysPublic, ...settingsStore.settings.relaysPrivate])]
 );
+
+// ============================================================================
+// ISSUE INBOX: watch the linked repos of the shown board
+// ============================================================================
+// a string, so board edits that leave the repos alone do not rerun the effect
+let repoLinks = $derived(JSON.stringify(boardStore.data?.repos ?? []));
+$effect(() => {
+	issueInbox.watch(JSON.parse(repoLinks));
+	return () => issueInbox.stop();
+});
 
 // Debounce-State für Toast-Benachrichtigungen
 let lastToastTime = 0;

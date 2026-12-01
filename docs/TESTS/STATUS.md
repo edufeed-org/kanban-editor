@@ -1,18 +1,18 @@
 # 📊 Test Suite Status Report
 
-**Letzte Aktualisierung:** 26.11.2026 (Review-Runde 2 zu den E2E-Bugfixes: Nachreichen verzoegerter Publishes deckelt den gespeicherten Zeitstempel auf jetzt, speichert nach dem Relay-Laden keine veraltete Board-Kopie, bricht bei Kontowechsel ab, baut Karten-Tombstones nur aus dem Minimum und routet sie ueber das Board; der Live-Board-Handler ignoriert Board-Events, die nicht neuer als unser letzter Publish sind; 37 Playwright-Tests, alle bestanden; Vitest 61 Dateien, 739 bestanden, 1 uebersprungen)
+**Letzte Aktualisierung:** 30.11.2026 (Issue-Tracker-Karten: neue E2E-Suite `e2e/issue-tracker.spec.ts`, `visibleCardEvents` zeigt Kind-1621-Tracker-Karten; 39 Playwright-Tests, alle bestanden; Vitest 67 Dateien, 803 bestanden, 1 uebersprungen)
 **Status:** Vollstaendig funktional (voller Playwright-Lauf dreimal in Folge gruen + svelte-check gruen)
 
 ## 🎯 Test-Übersicht
 
 | Kategorie | Status | Tests | Tool |
 |-----------|--------|--------|------|
-| **Vitest (Unit+Integration)** | ✅ Aktiv | 763 (762 passed, 1 skipped) | Vitest |
-| **E2E Tests** | ✅ Aktiv | 37 (37 passed) | Playwright |
+| **Vitest (Unit+Integration)** | ✅ Aktiv | 804 (803 passed, 1 skipped) | Vitest |
+| **E2E Tests** | ✅ Aktiv | 39 (39 passed) | Playwright |
 | **Coverage** | ✅ 95% | - | Phase 1.5 Complete |
 
-**Letzter Vitest-Lauf:** `pnpm vitest run` → `Test Files 64 passed (64)`, `Tests 762 passed | 1 skipped (763)`
-**Letzter E2E-Lauf:** `pnpm run test:e2e` → `37 passed` (3 Laeufe in Folge, 0 failed, 0 flaky)
+**Letzter Vitest-Lauf:** `pnpm vitest run` → `Test Files 67 passed (67)`, `Tests 803 passed | 1 skipped (804)`
+**Letzter E2E-Lauf:** `pnpm run test:e2e` → `39 passed` (1 voller Lauf am 30.11.2026)
 
 > Voller Projektlauf ist historisch weiter in diesem Dokument referenziert; fuer den aktuellen Fix wurde zusaetzlich ein gezielter Regressionstest fuer Markdown/TipTap-Zeilenumbrueche aufgenommen.
 
@@ -300,6 +300,7 @@ jeder Test nutzt einen eigenen Browser-Context und eine frische Identitaet (`new
 | `e2e/auth-flows.spec.ts` | 10 | NIP-07/nsec-Login, nsec nur in sessionStorage, Logout, Session-Ablauf, manipulierte Session wird verworfen |
 | `e2e/board-with-auth.spec.ts` | 15 | Board-Zugriff, Karten (anlegen, kommentieren, bearbeiten, per Tastatur verschieben, Reload), Spalten (Zaehlung, anlegen, zwei schnelle Adds in neuer Session), Persistenz ueber Sessions (vom Relay), Aenderung kurz vor Reload (auch bei ganz neuem Board) erreicht andere Sessions und bleibt auf der neu geladenen Seite, zweite Session legt kein zweites "Mein erstes Board" an |
 | `e2e/board-sharing.spec.ts` | 12 | Owner laedt Editor ein, Spalten-Steuerung nur fuer Owner, Viewer nur lesend, Demo-Board anonym, zwei Editoren gleichzeitig, Bearbeiten/Verschieben hin und zurueck, Spalte umbenennen (Karten folgen), Karten-Tombstone, Kommentare (NIP-22) zwischen Nutzern, Einladungsfehler, offener Dialog behaelt Eingabe bei Fremd-Update (unberuehrte Felder folgen), Board-Steuerung nicht als disabled gemeldet, Listen-Zonen enthalten nur Listeneintraege |
+| `e2e/issue-tracker.spec.ts` | 2 | Owner verknuepft ein Repo (ungueltiger Link zeigt Fehler), Inbox zeigt nur offene Issues, Legen per Menue (Karte mit Badge "offen", Inbox zaehlt runter), Reload, Besucher ohne Login sieht die Karte, aber keine Inbox; geloeschtes und neu gelegtes Issue gewinnt nach Reload und in frischer Session gegen den Tombstone. Ziehen aus der Inbox nicht abgedeckt (Playwright-Mausdrag startet in svelte-dnd-action hier nicht) |
 
 **Ehemals fixme (behoben 26.11.2026, Tests laufen normal):** manipulierte Session, verzoegerter Publish vor
 Reload, offener Karten-Dialog bei Fremd-Update. Der Tastatur-Helfer `activate()` ist entfernt: die dnd-Zonen

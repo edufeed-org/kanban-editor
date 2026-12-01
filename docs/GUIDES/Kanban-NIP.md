@@ -35,12 +35,14 @@ Published only by the board owner.
         ["p", "<maintainer-pubkey>"],    // one per maintainer, never the owner
         ["t", "<tag>"],                  // one t tag per value
         ["license", "cc-by-4.0"],        // ext
-        ["state", "draft|published|archived"]  // ext
+        ["state", "draft|published|archived"],  // ext
+        ["repo", "30617:<announcement-pubkey>:<identifier>", "<relay hint>"]  // ext, one per linked git repo
     ]
 }
 ```
 
 - The owner is `event.pubkey`. It is never derived from a `p` tag; parsing drops any `p` equal to `event.pubkey` (legacy boards listed the owner as first `p`).
+- `repo` links an ngit repo (NIP-34 announcement, kind 30617) to the board; its open issues show up in the Inbox for the owner and maintainers. Only the owner sets it. Kanbanstr drops the tag on an edit there; the repos must then be linked again (placed tracker cards stay).
 - A board event carries no `a` tag (Kanbanstr would treat it as a legacy board and parse `content` as JSON).
 - Column names are unique within a board (case-insensitive, trimmed), because the name is the key cards use. Older boards may still have duplicates: before the owner publishes the board, later duplicates are renamed to "Name 2", "Name 3" (first free number) and their cards are republished. A maintainer on a board that still has duplicates writes the column id to the card's `s` for the affected columns.
 
@@ -77,7 +79,7 @@ Published by the owner or a maintainer.
 - **One publish per address per second.** Relays compare `created_at` in whole seconds and drop a second event at the same address within one second. A client publishes each board/card address at most once per second, with `created_at` greater than the last one for that address and never ahead of the clock; a request in the same second is deferred to the next second and built from the state at that moment. `ts` stays the real millisecond time. (This client also records a deferred publish in localStorage, so a reload or close inside the wait republishes it on the next start, above the `created_at` already used — unless the relay cannot be reached (kept for later) or already holds a newer version or kind 5 of that address or its board (dropped). A recovered card tombstone carries only `d`, `a`, `title`, `alt`, `s`, `rank`, `["archived","1"]` and `["binned"]`.)
 - **Column** is resolved from `s`: exact name, then case-insensitive name, then legacy column id, then the legacy `col_label`. On a miss a card that already exists locally keeps its column; a new card goes to the first column.
 - **Board reference** is the `a` tag whose value starts with `30301:` (tracker cards may carry a second `a` tag).
-- **Tracker cards** (any `k` tag) are skipped by the loader for now.
+- **Tracker cards** for ngit issues: a card with `["k","1621"]` and an `e` tag holding the issue's event id (64 hex) is shown; any other card with a `k` tag is skipped. `d` is `<board d>-<issue id>`, so one issue is one card per board and two maintainers placing it produce the same card. `title` and `alt` (`Git issue: <subject>`) are a snapshot at placement time for clients without tracker support; this client shows the live issue subject, body and labels and writes no `description` or `t`. The status (open, resolved, closed, draft) is the newest kind 1630–1633 event for the issue signed by the issue's author or by the repo announcement's pubkey or `maintainers` (one level). Deleting the card writes the usual tombstone; placing the issue again publishes a newer version at the same address, which wins.
 - **Delete** = republish with BOTH `["archived","1"]` (NoorNote) and `["binned"]` (Kanbanstr); neither tag is in the NIP-100 draft. A card is hidden when its winning version carries either tag; a newer version without them restores it. No NIP-09 kind 5: an `a`-addressed deletion would also remove the tombstone just published at the same address, and other maintainers' older versions would resurface.
 - **Column rename** (owner only) republishes the board and every card in that column with the new `s` and a fresh `ts`.
 - Card `p` tags are assignees only (metadata), NOT edit permission. Only the board's `p` tags (maintainers) grant write permission.
@@ -148,6 +150,9 @@ proposal to the NIP.
 8. **Board `content` is not constrained.** Kanbanstr parses a non-empty board `content` as JSON (its
    old format) and drops the board when that fails, so a board with a plain-text description in
    `content` is invisible there. The draft should say `content` is empty.
+9. **No way to link a board to a repo.** This app adds a board tag `["repo","30617:<pk>:<id>","<relay>"]`
+   to collect a repo's issues for placing as tracker cards. Other clients drop it on edit (see 7). A
+   NIP-defined tag (or allowing a non-legacy `a` tag on boards, see 6) would let it survive.
 9. **Two publishes of one address within a second.** `created_at` has whole-second resolution and
    relays keep one event per address, so the second publish is dropped. The draft's "use the event
    timestamp to resolve conflicts" does not cover this; we defer the second publish to the next second.

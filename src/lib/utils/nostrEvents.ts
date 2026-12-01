@@ -418,7 +418,8 @@ export function visibleCardEvents(
 ): { visible: NostrEvent[]; archived: NostrEvent[] } {
   const winners = foldCardEvents(events.filter(e => isAllowedAuthor(e.pubkey)));
   return {
-    visible: winners.filter(e => !isArchivedCardEvent(e) && !e.tags.some(t => t[0] === 'k')),
+    // tracker cards: only kind-1621 ones with an issue id are shown
+    visible: winners.filter(e => !isArchivedCardEvent(e) && (!e.tags.some(t => t[0] === 'k') || !!nostrEventToCard(e).tracked)),
     archived: winners.filter(isArchivedCardEvent),
   };
 }

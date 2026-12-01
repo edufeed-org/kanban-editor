@@ -1,5 +1,5 @@
 import { type Browser, type Page, type Locator, expect } from '@playwright/test';
-import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools';
+import { generateSecretKey, getPublicKey, finalizeEvent, nip19, Relay } from 'nostr-tools';
 
 // Fixed key for the auth tests (local relay only).
 export const TEST_NSEC = 'nsec1ufnus6pju578ste3v90xd5m2decpuzpql2295m3sknqcjzyys9ls0qlc85';
@@ -272,4 +272,61 @@ export async function openInNewSession(browser: Browser, id: Identity, name: str
 
 function escapeRegex(input: string): string {
   return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// ============================================================================
+// Issue tracker helpers
+// ============================================================================
+
+const LOCAL_RELAY = 'ws://localhost:7000';
+
+/**
+ * Publish a repo announcement (30617) owned by `owner`, its issues (1621) and, for each `closed` issue, a status
+ * event (1632) to the local relay only. Returns the repo's naddr and the issue ids in input order.
+ */
+export async function seedRepo(
+  owner: Identity,
+  identifier: string,
+  issues: { subject: string; content: string; closed?: boolean }[]
+): Promise<{ naddr: string; issueIds: string[] }> {
+  const sk = nip19.decode(owner.nsec).data as Uint8Array;
+  const coord = `30617:${owner.pubkey}:${identifier}`;
+  const now = Math.floor(Date.now() / 1000);
+  const relay = await Relay.connect(LOCAL_RELAY);
+  try {
+    const sign = (kind: number, tags: string[][], content = '', created_at = now) =>
+      finalizeEvent({ kind, tags, content, created_at }, sk);
+    await relay.publish(sign(30617, [['d', identifier], ['name', identifier], ['relays', LOCAL_RELAY]]));
+    const issueIds: string[] = [];
+    for (const [i, issue] of issues.entries()) {
+      const event = sign(1621, [['a', coord], ['subject', issue.subject]], issue.content, now - issues.length + i);
+      await relay.publish(event);
+      issueIds.push(event.id);
+      if (issue.closed) await relay.publish(sign(1632, [['e', event.id], ['a', coord]]));
+    }
+    return { naddr: nip19.naddrEncode({ kind: 30617, pubkey: owner.pubkey, identifier, relays: [LOCAL_RELAY] }), issueIds };
+  } finally {
+    relay.close();
+  }
+}
+
+/** Owner: link a repo to the open board in the board settings. */
+export async function linkRepo(page: Page, ref: string) {
+  await page.getByTitle('Board Einstellungen').first().click();
+  await page.getByText('Einstellungen', { exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Repo verknüpfen').fill(ref);
+  await dialog.getByRole('button', { name: 'Repo hinzufügen' }).click();
+}
+
+/** The issue Inbox lane of the open board. */
+export function inbox(page: Page): Locator {
+  return page.getByRole('region', { name: 'Inbox' });
+}
+
+/** Place the Inbox entry `subject` into column `columnName` via its menu. */
+export async function placeFromInbox(page: Page, subject: string, columnName: string) {
+  const entry = inbox(page).getByRole('listitem').filter({ hasText: subject });
+  await entry.getByRole('button', { name: 'In Spalte legen' }).click();
+  await page.getByRole('menuitem', { name: columnName, exact: true }).click();
 }

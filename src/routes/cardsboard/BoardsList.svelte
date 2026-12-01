@@ -13,6 +13,8 @@
     import { BoardRole } from '$lib/types/sharing';
     import { toast } from 'svelte-sonner';
     import { createBoardNaddrUrl } from '$lib/utils/nostrEvents.js';
+    import { parseRepoRef } from '$lib/nostr/gitIssues';
+    import { issueInbox } from '$lib/stores/issueInbox.svelte.js';
 
     import MenuItem from './MenuItem.svelte';
     import SubmenuItem from './SubmenuItem.svelte';
@@ -116,6 +118,30 @@
     let currentUserRole = $derived(boardStore.getCurrentUserRole());
     let canEditBoardMeta = $derived(currentUserRole === BoardRole.OWNER);
     
+    // Linked repos (owner-only, saved at once like the board event they live in)
+    let repoInput = $state('');
+    let repoError = $state('');
+    let linkedRepos = $derived(boardStore.data?.repos ?? []);
+
+    function addRepo() {
+        const link = parseRepoRef(repoInput);
+        if (!link) {
+            repoError = 'Kein gültiger Repo-Link';
+            return;
+        }
+        repoError = '';
+        repoInput = '';
+        if (linkedRepos.some((r) => r.coord === link.coord)) return;
+        boardStore.updateCurrentBoardMeta({ repos: [...linkedRepos, link] });
+    }
+
+    function removeRepo(coord: string) {
+        boardStore.updateCurrentBoardMeta({ repos: linkedRepos.filter((r) => r.coord !== coord) });
+    }
+
+    const repoName = (coord: string) =>
+        issueInbox.repos.find((r) => r.coord === coord)?.name ?? coord.split(':').slice(2).join(':');
+
     // CC License options
     const ccLicenses = [
         { value: 'cc0', label: 'CC0 1.0 (Public Domain)' },
@@ -930,6 +956,43 @@
                     {/each}
                 </select>
             </div>
+            {#if canEditBoardMeta}
+            <div class="space-y-2">
+                <Label for="board-repo">Repo verknüpfen</Label>
+                <div class="flex gap-2">
+                    <Input
+                        id="board-repo"
+                        bind:value={repoInput}
+                        placeholder="naddr1…, nostr://… oder gitworkshop.dev-Link"
+                        aria-invalid={repoError ? 'true' : undefined}
+                        aria-describedby={repoError ? 'board-repo-error' : undefined}
+                        onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addRepo(); } }}
+                    />
+                    <Button variant="outline" onclick={addRepo}>Repo hinzufügen</Button>
+                </div>
+                {#if repoError}
+                    <p id="board-repo-error" class="text-sm text-destructive">{repoError}</p>
+                {/if}
+                {#if linkedRepos.length}
+                    <ul class="space-y-1">
+                        {#each linkedRepos as repo (repo.coord)}
+                            <li class="flex items-center justify-between gap-2 rounded-md border px-3 py-1 text-sm">
+                                <span class="truncate">{repoName(repo.coord)}</span>
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    class="h-7 w-7"
+                                    aria-label={`Repo ${repoName(repo.coord)} entfernen`}
+                                    onclick={() => removeRepo(repo.coord)}
+                                >
+                                    <TrashIcon class="h-4 w-4" />
+                                </Button>
+                            </li>
+                        {/each}
+                    </ul>
+                {/if}
+            </div>
+            {/if}
         </div>
         
         <Dialog.Footer>

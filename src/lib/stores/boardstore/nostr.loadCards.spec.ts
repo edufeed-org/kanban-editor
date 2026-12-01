@@ -50,7 +50,7 @@ describe('visibleCardEvents', () => {
 		ev({ id, pubkey, created_at, tags: [['d', d], ...extra] });
 	const allowed = (pk: string) => pk === OWNER || pk === M1;
 
-	it('filters authors before the fold, splits archived winners off, drops trackers', () => {
+	it('filters authors before the fold, splits archived winners off, keeps only issue trackers', () => {
 		const { visible, archived } = visibleCardEvents(
 			[
 				card('e1', OWNER, 'c1', 10),
@@ -58,11 +58,12 @@ describe('visibleCardEvents', () => {
 				card('e3', STRANGER, 'c1', 30), // newest, but not allowed: must not shadow e2
 				card('e4', OWNER, 'c2', 10),
 				card('e5', M1, 'c2', 20, [['archived', '1']]),
-				card('e6', OWNER, 'c3', 10, [['k', '30023']])
+				card('e6', OWNER, 'c3', 10, [['k', '30023']]),
+				card('e7', OWNER, 'c4', 10, [['k', '1621'], ['e', 'f'.repeat(64)]])
 			],
 			allowed
 		);
-		expect(visible.map((e) => e.id)).toEqual(['e2']);
+		expect(visible.map((e) => e.id)).toEqual(['e2', 'e7']);
 		expect(archived.map((e) => e.id)).toEqual(['e5']);
 	});
 
