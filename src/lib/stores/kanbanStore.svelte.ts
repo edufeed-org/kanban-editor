@@ -1761,9 +1761,10 @@ export class BoardStore {
             const relay = card.tracked!.relay ?? '';
             idsByRelay.set(relay, [...(idsByRelay.get(relay) ?? []), card.tracked!.eventId]);
         }
+        const failed = new Set<string>(); // ids of groups whose query failed: their cards stay as they are
         const results = await Promise.all([...idsByRelay].map(([relay, ids]) =>
             loadIssuesById(ids, [...(relay ? [relay] : []), ...linked.flatMap(r => r.relays)], linked, repoCache)
-                .catch(() => new Map()) // unreachable below
+                .catch(() => { ids.forEach(i => failed.add(i)); return new Map(); })
         ));
         const found = new Map(results.flatMap(r => [...r]));
         if (this.board.id !== boardId) return;
@@ -1774,6 +1775,7 @@ export class BoardStore {
             const card = this.board.findCardAndColumn(id)?.card; // may have been replaced while loading
             const tracked = card?.tracked;
             if (!card || !tracked) continue;
+            if (failed.has(tracked.eventId)) continue;
             const hit = found.get(tracked.eventId);
             card.update(hit
                 ? {

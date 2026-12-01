@@ -328,9 +328,10 @@ export async function suggestAmbMetadata(board: Board): Promise<AmbMetadataSugge
     const boardSummary = {
         name: boardData.name,
         description: boardData.description,
-        columns: boardData.columns.map((col: { name: string; cards: Array<{ heading: string; content?: string }> }) => ({
+        columns: boardData.columns.map((col: { name: string; cards: Array<{ heading: string; content?: string; tracked?: unknown }> }) => ({
             name: col.name,
-            cards: col.cards.map((card: { heading: string; content?: string }) => ({
+            // tracker cards hold third-party issue text: never sent to the LLM
+            cards: col.cards.filter((card: { tracked?: unknown }) => !card.tracked).map((card: { heading: string; content?: string }) => ({
                 title: card.heading,
                 content: card.content?.substring(0, 200) // Begrenzen für Token-Effizienz
             }))

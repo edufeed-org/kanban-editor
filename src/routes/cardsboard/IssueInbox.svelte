@@ -23,6 +23,10 @@
 		)
 	);
 	let filter = $derived(activeRepoFilter(repoFilter, issueInbox.repos));
+	// reset a stale selection (board switch); guarded, so it writes only when the value changes
+	$effect(() => {
+		if (repoFilter !== filter) repoFilter = filter;
+	});
 	let entries = $derived(
 		unplaced(issueInbox.issues, placedIds).filter((i) => !filter || i.repo === filter)
 	);

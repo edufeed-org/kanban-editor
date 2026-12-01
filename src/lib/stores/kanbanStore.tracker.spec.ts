@@ -85,13 +85,18 @@ describe('BoardStore: tracker cards', () => {
 		expect(publishOrQueue).not.toHaveBeenCalled();
 	});
 
-	it('marks the card unreachable when the issue is missing or loading rejects', async () => {
+	it('marks the card unreachable when the query succeeds without the issue', async () => {
 		await store.refreshTrackedCards();
 		expect(card().heading).toBe('Old');
 		expect(card().tracked.unreachable).toBe(true);
+	});
+
+	it('leaves the card untouched when the issue query fails', async () => {
+		const before = card().tracked.unreachable;
 		vi.mocked(loadIssuesById).mockRejectedValueOnce(new Error('boom'));
 		await expect(store.refreshTrackedCards()).resolves.toBeUndefined();
-		expect(card().tracked.unreachable).toBe(true);
+		expect(card().tracked.unreachable).toBe(before);
+		expect(card().tracked.unreachable).not.toBe(true);
 	});
 
 	it('editCard ignores heading, content and labels of a tracked card but applies color', () => {

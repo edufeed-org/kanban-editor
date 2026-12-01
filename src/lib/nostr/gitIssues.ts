@@ -153,6 +153,7 @@ async function repoOf(coords: string[], linked: Repo[], relays: string[], cache:
 
 /**
  * Reads issues by id from one relay set: one issue query and one status query.
+ * Rejects when the issue query fails (a failed query is not "issue missing").
  * `statusKnown` is false when the status query failed (the status shown is then a guess).
  */
 export async function loadIssuesById(
@@ -161,7 +162,7 @@ export async function loadIssuesById(
 	linked: Repo[] = [],
 	repoCache = new Map<string, Promise<Repo | null>>()
 ): Promise<Map<string, { issue: Issue; repo: Repo | null; statusKnown: boolean }>> {
-	const events = await query({ kinds: [ISSUE], ids }, { relays: hintRelays(relays) });
+	const events = await query({ kinds: [ISSUE], ids }, { relays: hintRelays(relays), requireRelay: true });
 	const withRepo = await Promise.all(
 		events.map(async (e) => {
 			const coords = tagValues(e, 'a').filter((a) => splitCoord(a));
