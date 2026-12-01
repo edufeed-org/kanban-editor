@@ -220,6 +220,14 @@ describe('loadUserRepos', () => {
 		]);
 	});
 
+	it('ignores a relay that is not wss:// (not queried, not a repo tag hint)', async () => {
+		relayWith([ev({ kind: 10317, tags: [['g', 'ws://evil.internal'], ['g', 'wss://ok.example']] })], [repo(PK, 'kb', 'KB')]);
+		const { own } = await loadUserRepos(PK);
+		const ownCall = h.query.mock.calls.find((c) => c[0].kinds?.[0] === 30617)!;
+		expect(ownCall[1].relays.join()).not.toContain('evil.internal');
+		expect(own[0]).toEqual({ coord: `30617:${PK}:kb`, name: 'KB' });
+	});
+
 	it('rejects when a lookup fails', async () => {
 		h.query.mockRejectedValue(new Error('offline'));
 		await expect(loadUserRepos(PK)).rejects.toThrow('offline');

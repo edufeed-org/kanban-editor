@@ -33,8 +33,8 @@
     let generation = 0;
 
     $effect(() => {
-        open;
         generation++;
+        if (!open) return;
         name = 'Neues Board';
         kind = 'learning';
         own = followed = pasted = [];
@@ -55,7 +55,10 @@
             if (mine !== generation) return;
             ({ own, followed } = result);
         } catch {
-            if (mine === generation) loadError = true;
+            if (mine === generation) {
+                loadError = true;
+                loaded = false; // pick "Issue-Board" again to retry
+            }
         } finally {
             if (mine === generation) loading = false;
         }
@@ -84,7 +87,7 @@
     }
 
     function create() {
-        const repos = [...own, ...followed, ...pasted]
+        const repos = [...new Map([...own, ...followed, ...pasted].map((r) => [r.coord, r])).values()]
             .filter((r) => selected.includes(r.coord))
             .map(({ coord, relay }): RepoLink => ({ coord, ...(relay ? { relay } : {}) }));
         onCreate({ name: name.trim() || 'Neues Board', kind, repos: kind === 'issues' ? repos : [] });
@@ -142,18 +145,21 @@
 
             {#if kind === 'issues'}
                 <div class="space-y-3">
-                    {#if loading}
-                        <p class="flex items-center gap-2 text-sm text-muted-foreground" role="status">
-                            <LoaderIcon class="h-4 w-4 animate-spin" /> Repos werden geladen…
-                        </p>
-                    {:else if loadError}
-                        <p class="text-sm text-destructive" role="alert">Repos konnten nicht geladen werden</p>
-                    {:else if loaded && !own.length && !followed.length && !pasted.length}
+                    <div role="status">
+                        {#if loading}
+                            <p class="flex items-center gap-2 text-sm text-muted-foreground">
+                                <LoaderIcon class="h-4 w-4 animate-spin" /> Repos werden geladen…
+                            </p>
+                        {:else if loadError}
+                            <p class="text-sm text-destructive">Repos konnten nicht geladen werden</p>
+                        {/if}
+                    </div>
+                    {#if !loading && !loadError && loaded && !own.length && !followed.length && !pasted.length}
                         <p class="text-sm text-muted-foreground">Keine Repos gefunden</p>
                     {/if}
                     {@render group('Meine Repos', own, 'own')}
                     {@render group('Gefolgt', followed, 'followed')}
-                    {@render group('Verknüpft', pasted, 'pasted')}
+                    {@render group('Verknüpft', pasted.filter((p) => ![...own, ...followed].some((r) => r.coord === p.coord)), 'pasted')}
 
                     <div class="space-y-2">
                         <Label for="new-board-repo">Repo verknüpfen</Label>

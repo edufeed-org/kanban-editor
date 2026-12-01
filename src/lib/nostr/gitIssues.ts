@@ -62,7 +62,8 @@ export async function loadUserRepos(pubkey: string): Promise<{ own: RepoChoice[]
 	const grasp = newest(lists.filter((e) => e.kind === GRASP_LIST));
 	const follows = newest(lists.filter((e) => e.kind === GIT_REPOS_LIST));
 	const gitRelays = tagValues(grasp ?? ({ tags: [] } as unknown as NostrEvent), 'g');
-	const [relay] = gitRelays.length ? gitRelays : [GIT_FALLBACK_RELAY]; // a hint only: guarded by hintRelays wherever it is used
+	const hint = (gitRelays.length ? gitRelays : [GIT_FALLBACK_RELAY])[0];
+	const relay = hint.startsWith('wss://') ? hint : undefined; // ends up in the published board's repo tag
 	const relays = hintRelays(gitRelays.length ? gitRelays : [GIT_FALLBACK_RELAY]);
 	// newest announcement per coordinate
 	const latest = (events: NostrEvent[]) => {
@@ -75,7 +76,7 @@ export async function loadUserRepos(pubkey: string): Promise<{ own: RepoChoice[]
 	};
 	const choice = (coord: string, e?: NostrEvent): RepoChoice => ({
 		coord,
-		relay,
+		...(relay ? { relay } : {}),
 		name: (e && tagValue(e, 'name')) || (splitCoord(coord)?.identifier ?? coord)
 	});
 
