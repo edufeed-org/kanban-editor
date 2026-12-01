@@ -1,5 +1,7 @@
 // TypeScript-Typdefinitionen für das Kanban-Board
 
+import type { TrackedRef } from '$lib/classes/BoardModel';
+
 export type PublishState = 'private' | 'published';
 
 // ============================================================================
@@ -100,6 +102,7 @@ export interface CardItem {
 	authorName?: string; // Display name (readable), author = pubkey (Nostr)
 	image?: string;
 	link?: string;
+	tracked?: TrackedRef; // Git-Issue-Karte: Text/Status stammen vom Issue
 	// Metadaten für Nachverfolgung der Kartenhierarchie
 	columnId?: string; // ID der Spalte, zu der diese Karte gehört
 	boardId?: string; // ID des Boards, zu dem diese Karte gehört

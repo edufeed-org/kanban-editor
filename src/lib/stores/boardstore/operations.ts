@@ -1,12 +1,12 @@
 // src/lib/stores/boardstore/operations.ts
 // Board-Operationen (CRUD für Columns/Cards)
 
-import { Board, Column, Card, type CardProps, type ColumnProps } from '../../classes/BoardModel.js';
+import { Board, Column, Card, type CardProps, type ColumnProps, type RepoLink } from '../../classes/BoardModel.js';
 import { generateDTag, generateTimestamp } from '../../utils/idGenerator.js';
 import type { CardItem, UIColumn } from './types.js';
 import type { NostrIntegration } from './nostr.js';
 import { BoardStorage } from './storage.js';
-import { isCardTombstoned } from './deletedCards.js';
+import { cardTombstoneTime, clearCardTombstone } from './deletedCards.js';
 import { unknownTimestampToMs } from './nostr/time.js';
 import { nostrEventToCard, visibleCardEvents } from '../../utils/nostrEvents.js';
 import type { NostrEvent } from 'nostr-tools';
@@ -67,6 +67,13 @@ export class BoardOperations {
         if (!result) {
             console.error(`❌ Karte ${cardId} nicht gefunden`);
             return false;
+        }
+
+        if (result.card.tracked) {
+            // The text of a tracker card belongs to its issue (the issue refresh writes it via card.update)
+            const { heading, content, labels, ...rest } = updates;
+            updates = rest;
+            if (Object.keys(updates).length === 0) return false;
         }
 
         result.card.update(updates);
@@ -545,13 +552,15 @@ export class BoardOperations {
             tags?: string[];
             maintainers?: string[];
             ccLicense?: string;
+            repos?: RepoLink[];
         }
     ): void {
         const hasCoreMetaUpdate =
             updates.name !== undefined ||
             updates.description !== undefined ||
             updates.tags !== undefined ||
-            updates.ccLicense !== undefined;
+            updates.ccLicense !== undefined ||
+            updates.repos !== undefined;
 
         if (hasCoreMetaUpdate) {
             board.update({
@@ -559,6 +568,7 @@ export class BoardOperations {
                 description: updates.description,
                 tags: updates.tags,
                 ccLicense: updates.ccLicense,
+                repos: updates.repos,
             });
         }
         if (updates.maintainers !== undefined) {
@@ -590,11 +600,6 @@ export class BoardOperations {
     ): boolean {
         console.log(`📥 upsertCardFromNostr: ${cardProps.heading || cardProps.id}`);
 
-        if (cardProps?.id && isCardTombstoned(board.id, cardProps.id)) {
-            console.warn(`⛔ Skipping tombstoned card ${cardProps.id}`);
-            return false;
-        }
-
         const toTimestampMs = (value: unknown): number => {
             if (value === null || value === undefined) return 0;
             if (typeof value === 'number' && Number.isFinite(value)) {
@@ -607,6 +612,17 @@ export class BoardOperations {
             }
             return 0;
         };
+
+        // Deleted here: only a version newer than the delete brings the card back (same rule as a tombstone event)
+        const deletedAt = cardProps?.id ? cardTombstoneTime(board.id, cardProps.id) : undefined;
+        if (deletedAt !== undefined) {
+            const incomingMs = toTimestampMs((cardProps as any).updatedAtMs) || toTimestampMs(cardProps.updatedAt);
+            if (incomingMs <= deletedAt) {
+                console.warn(`⛔ Skipping tombstoned card ${cardProps.id}`);
+                return false;
+            }
+            clearCardTombstone(board.id, cardProps.id!);
+        }
         
         // 1. Find target column
         // cardProps sollte columnId haben (aus Event deserialisiert)
@@ -689,6 +705,12 @@ export class BoardOperations {
             // sollten beim Card-Update nicht verloren gehen
             const existingComments = existingCard.comments || [];
             
+            // A tracker card keeps its local issue copy: the event only carries a title snapshot
+            if (existingCard.tracked && cardProps.tracked) {
+                const { heading, content, labels, ...rest } = cardProps;
+                cardProps = { ...rest, tracked: { ...existingCard.tracked, ...cardProps.tracked } } as typeof cardProps;
+            }
+
             // Update existing card
             existingCard.update(cardProps);
             
@@ -829,6 +851,7 @@ export class BoardOperations {
             name: string; 
             description?: string; 
             tags?: string[];
+            repos?: RepoLink[];
             columns?: Array<{ id: string; name: string; color?: string }>;
             author?: string;
             maintainers?: string[]; // ⚡ CRITICAL FIX: Add maintainers (editors)
@@ -850,6 +873,7 @@ export class BoardOperations {
             currentBoard.name = boardProps.name;
             currentBoard.description = boardProps.description || '';
             currentBoard.tags = boardProps.tags || [];
+            currentBoard.repos = boardProps.repos || [];
             
             // ⚡ KRITISCH: Author MUSS synchronisiert werden, aber nicht ungeprüft überschrieben!
             // Kanonischer Owner wird aus erstem p-tag (nostrEventToBoard) geliefert.
@@ -957,6 +981,7 @@ export class BoardOperations {
                 followers: boardProps.followers || [], // ⚡ CRITICAL FIX: Include followers
                 publishState: (boardProps.publishState as any) || 'private',
                 tags: boardProps.tags || [],
+                repos: boardProps.repos || [],
                 columns: boardProps.columns || [],
                 // ⚡ v4.4 FIX: updatedAt vom Event übernehmen!
                 // VORHER: fehlte → Board constructor default = generateTimestamp() = NOW

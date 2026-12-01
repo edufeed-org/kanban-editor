@@ -11,6 +11,8 @@
 	import * as Avatar from '$lib/components/ui/avatar/index.js';
 	import MarkdownRenderer from '$lib/components/ui/markdown-renderer/MarkdownRenderer.svelte';
 	import MarkdownEditor from '$lib/components/ui/markdown-editor/MarkdownEditor.svelte';
+	import { issueUrl } from '$lib/nostr/gitIssues';
+	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import SendIcon from '@lucide/svelte/icons/send';
 	import LoaderIcon from '@lucide/svelte/icons/loader';
 	import TrashIcon from '@lucide/svelte/icons/trash';
@@ -166,6 +168,11 @@
 		author: '',
 		authorName: ''
 	});
+
+	const trackedUrl = $derived(card.tracked?.repo ? issueUrl({ id: card.tracked.eventId, repo: card.tracked.repo }) : '');
+
+	// The text of a tracker card belongs to its issue
+	const textLocked = $derived(readOnly || !!card.tracked);
 
 	// Beschreibung aufgeteilt nach Teaser-Marker (+++)
 	let descriptionParts = $derived.by(() => {
@@ -497,10 +504,10 @@
 					type="text"
 					bind:value={editName}
 					bind:this={titleInput}
-					onblur={readOnly ? undefined : handleRenameChange}
-					onkeydown={readOnly ? undefined : (e) => e.key === 'Enter' && handleRenameChange()}
-					disabled={readOnly}
-					class="text-xl font-semibold bg-transparent border-none outline-none flex-1 min-w-0 focus:ring-2 focus:ring-primary/20 rounded px-1 -ml-1 {readOnly ? '' : 'hover:bg-muted/50'} transition-colors {readOnly ? 'cursor-default' : ''}"
+					onblur={textLocked ? undefined : handleRenameChange}
+					onkeydown={textLocked ? undefined : (e) => e.key === 'Enter' && handleRenameChange()}
+					disabled={textLocked}
+					class="text-xl font-semibold bg-transparent border-none outline-none flex-1 min-w-0 focus:ring-2 focus:ring-primary/20 rounded px-1 -ml-1 {textLocked ? '' : 'hover:bg-muted/50'} transition-colors {textLocked ? 'cursor-default' : ''}"
 					placeholder="Kartentitel eingeben..."
 				/>
 				<div class="flex items-center gap-1 flex-shrink-0">
@@ -516,6 +523,7 @@
 					>
 						<BrainIcon class="h-4 w-4" />
 					</Button>
+					{#if !card.tracked}
 					<Button 
 						variant="ghost" 
 						size="sm"
@@ -535,6 +543,7 @@
 					>
 						<SquarePlusIcon class="h-4 w-4" />
 					</Button>
+					{/if}
 					<Button 
 						variant="ghost" 
 						size="sm"
@@ -562,6 +571,18 @@
 				</div>
 			</div>
 
+			{#if card.tracked}
+				<div class="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+					<span>{card.tracked.repoName ?? ''}</span>
+					{#if trackedUrl}
+						<Button variant="secondary" size="sm" href={trackedUrl} target="_blank" rel="noopener noreferrer">
+							<ExternalLinkIcon class="mr-2 h-4 w-4" />
+							Issue öffnen
+						</Button>
+					{/if}
+				</div>
+			{/if}
+
 			<!-- Zeile 2: Labels (links) | ColorPicker (rechts) -->
 			<div class="flex items-center justify-between gap-4">
 				<!-- Labels -->
@@ -572,7 +593,7 @@
 							class="text-xs px-2 py-1 bg-blue-100 text-blue-900 dark:bg-blue-900 dark:text-blue-100 flex items-center gap-1 group"
 						>
 							{label}
-							{#if !readOnly}
+							{#if !textLocked}
 							<button
 								onclick={() => handleRemoveLabel(label)}
 								class="opacity-0 group-hover:opacity-100 hover:bg-blue-200 dark:hover:bg-blue-800 rounded-full p-0.5 transition-opacity"
@@ -585,7 +606,7 @@
 					{/each}
 					
 					<!-- Inline Add Label (hidden in readOnly mode) -->
-					{#if !readOnly}
+					{#if !textLocked}
 					<div class="flex items-center gap-1">
 						<Input 
 							bind:value={newLabelInput} 
@@ -782,7 +803,7 @@
 			<div class="space-y-2">
 				<div class="flex items-center justify-between">
 					<h3 class="text-sm font-semibold text-muted-foreground">Beschreibung</h3>
-					{#if !readOnly && !isEditingDescription}
+					{#if !textLocked && !isEditingDescription}
 						<Button
 							variant="secondary"
 							size="sm"
@@ -795,7 +816,7 @@
 					{/if}
 				</div>
 				
-				{#if isEditingDescription && !readOnly}
+				{#if isEditingDescription && !textLocked}
 					<!-- Edit Mode: MarkdownEditor with toolbar -->
 					<div 
 						class="border rounded-md overflow-hidden"
@@ -835,12 +856,12 @@
 					<!-- View Mode: Clean MarkdownRenderer -->
 					{#if card.description}
 						<div 
-							class="min-h-[4rem] p-3 bg-muted/50 rounded-md text-sm border {readOnly ? '' : 'cursor-pointer hover:bg-muted transition-colors'}"
+							class="min-h-[4rem] p-3 bg-muted/50 rounded-md text-sm border {textLocked ? '' : 'cursor-pointer hover:bg-muted transition-colors'}"
 							in:fade={{ duration: 200, delay: 50 }}
 							out:fade={{ duration: 150 }}
-							onclick={() => !readOnly && (isEditingDescription = true)}
-							role={readOnly ? undefined : 'button'}
-							onkeydown={(e) => !readOnly && e.key === 'Enter' && (isEditingDescription = true)}
+							onclick={() => !textLocked && (isEditingDescription = true)}
+							role={textLocked ? undefined : 'button'}
+							onkeydown={(e) => !textLocked && e.key === 'Enter' && (isEditingDescription = true)}
 						>
 							{#each descriptionParts as part, i}
 								<MarkdownRenderer content={part} />
@@ -852,14 +873,14 @@
 						</div>
 					{:else}
 						<div 
-							class="p-3 min-h-[100px] bg-muted/30 rounded-md text-sm border border-dashed text-muted-foreground text-center {readOnly ? '' : ' cursor-pointer hover:bg-muted/80 transition-colors'}"
+							class="p-3 min-h-[100px] bg-muted/30 rounded-md text-sm border border-dashed text-muted-foreground text-center {textLocked ? '' : ' cursor-pointer hover:bg-muted/80 transition-colors'}"
 							in:fade={{ duration: 200, delay: 50 }}
 							out:fade={{ duration: 150 }}
-							onclick={() => !readOnly && (isEditingDescription = true)}
-							role={readOnly ? undefined : 'button'}
-							onkeydown={(e) => !readOnly && e.key === 'Enter' && (isEditingDescription = true)}
+							onclick={() => !textLocked && (isEditingDescription = true)}
+							role={textLocked ? undefined : 'button'}
+							onkeydown={(e) => !textLocked && e.key === 'Enter' && (isEditingDescription = true)}
 						>
-							{readOnly ? 'Keine Beschreibung vorhanden' : 'Klicken um Beschreibung hinzuzufügen...'}
+							{textLocked ? 'Keine Beschreibung vorhanden' : 'Klicken um Beschreibung hinzuzufügen...'}
 						</div>
 					{/if}
 				{/if}

@@ -14,7 +14,7 @@ import * as nip19 from 'nostr-tools/nip19';
 import type { EventTemplate, NostrEvent } from 'nostr-tools';
 import { sign } from '$lib/nostr/signer.svelte';
 import { makeDataUrl, sha256Hex } from '$lib/utils/ambEncoding';
-import { cardToNostrEvent, createBoardNaddrUrl } from '$lib/utils/nostrEvents';
+import { cardToNostrEvent, createBoardNaddrUrl, snapshotData } from '$lib/utils/nostrEvents';
 import { 
     loadVocabulary, 
     loadAllVocabularies, 
@@ -328,9 +328,10 @@ export async function suggestAmbMetadata(board: Board): Promise<AmbMetadataSugge
     const boardSummary = {
         name: boardData.name,
         description: boardData.description,
-        columns: boardData.columns.map((col: { name: string; cards: Array<{ heading: string; content?: string }> }) => ({
+        columns: boardData.columns.map((col: { name: string; cards: Array<{ heading: string; content?: string; tracked?: unknown }> }) => ({
             name: col.name,
-            cards: col.cards.map((card: { heading: string; content?: string }) => ({
+            // tracker cards hold third-party issue text: never sent to the LLM
+            cards: col.cards.filter((card: { tracked?: unknown }) => !card.tracked).map((card: { heading: string; content?: string }) => ({
                 title: card.heading,
                 content: card.content?.substring(0, 200) // Begrenzen für Token-Effizienz
             }))
@@ -782,7 +783,7 @@ export async function publishBoardToEdufeed(
         
         // Publish snapshot (30303) with full board JSON, attach snapshot id + checksum to AMB tags
         try {
-            const boardContext = board.getContextData(true);
+            const boardContext = snapshotData(board);
             // Include both 'd' tag (for replaceable events) and 'a' tag (for VersionHistory query)
             const boardAddressRef = `30301:${options.pubkey}:${board.id}`;
             const snapshotTemplate: EventTemplate = {

@@ -21,7 +21,7 @@ import * as nip19 from 'nostr-tools/nip19';
 import { queryProfile } from 'nostr-tools/nip05';
 import { query } from '$lib/nostr/pool';
 import type { Board, Column, Card, Comment } from '../classes/BoardModel.js';
-import type { BoardProps, CardProps, ColumnProps } from '../classes/BoardModel.js';
+import type { BoardProps, CardProps, ColumnProps, TrackedRef } from '../classes/BoardModel.js';
 
 // ============================================================================
 // CONSTANTS
@@ -184,6 +184,8 @@ export function boardToNostrEvent(board: Board): EventTemplate {
     tags.push(['license', board.ccLicense]);
   }
 
+  for (const r of board.repos ?? []) tags.push(r.relay ? ['repo', r.coord, r.relay] : ['repo', r.coord]);
+
   event.tags = tags;
 
   return event;
@@ -245,6 +247,8 @@ export function nostrEventToBoard(event: NostrEvent): BoardProps {
   const licenseTag = tags.find(t => t[0] === 'license');
   const ccLicense = licenseTag ? licenseTag[1] : 'cc-by-4.0';
 
+  const repos = tags.filter(t => t[0] === 'repo' && t[1]).map(t => (t[2] ? { coord: t[1], relay: t[2] } : { coord: t[1] }));
+
   // Timestamp (Last-Write-Wins)
   const eventTimestamp = event.created_at || Math.floor(Date.now() / 1000);
   const updatedAt = new Date(eventTimestamp * 1000).toISOString();
@@ -261,6 +265,7 @@ export function nostrEventToBoard(event: NostrEvent): BoardProps {
     followers: followers.length > 0 ? followers : undefined, // Populated from Kind 30000 Follow Set
     tags: boardTags,
     ccLicense,
+    repos,
     createdAt: eventTimestamp,
     updatedAt,
   };
@@ -293,22 +298,24 @@ export function cardToNostrEvent(
     ['d', card.id],
     ['a', boardRef],
     ['title', card.heading],
-    ['alt', `Kanban card: ${card.heading}`],
+    ['alt', `${card.tracked ? 'Git issue' : 'Kanban card'}: ${card.heading}`],
     ['s', columnName],
     ['rank', String(rank)],
     ['ts', String(updatedAtMs)], // Milliseconds timestamp for deterministic LWW (client-side)
   ];
 
-  if (card.content) tags.push(['description', card.content]);
+  // The issue text lives in the issue event, not in the tracker card
+  if (card.content && !card.tracked) tags.push(['description', card.content]);
   if (card.publishState) tags.push(['state', card.publishState]);
   if (card.color) tags.push(['color', card.color]);
   if (card.image) tags.push(['image', card.image]);
   if (card.author) tags.push(['author', card.author]);
   if (card.authorName) tags.push(['name', card.authorName]);
   for (const attendee of card.attendees ?? []) tags.push(['p', attendee]);
-  for (const label of card.labels ?? []) tags.push(['t', label]);
+  for (const label of card.tracked ? [] : card.labels ?? []) tags.push(['t', label]);
   for (const link of card.links ?? []) tags.push(['u', link.url, link.title || '']);
   if (opts?.archived) tags.push(['archived', '1'], ['binned']);
+  if (card.tracked) tags.push(['k', String(card.tracked.kind)], card.tracked.relay ? ['e', card.tracked.eventId, card.tracked.relay] : ['e', card.tracked.eventId]);
 
   return {
     kind: EVENT_KINDS.CARD,
@@ -317,6 +324,24 @@ export function cardToNostrEvent(
     tags,
     content: '',
   };
+}
+
+/** Board JSON for a snapshot (kind 30303): a tracker card keeps its title snapshot, never the issue's text or labels. */
+export function snapshotData(board: Board): ReturnType<Board['getContextData']> {
+  const data = board.getContextData(true);
+  for (const column of data.columns) {
+    column.cards = column.cards.map((card: any) => {
+      if (!card.tracked) return card;
+      const { labels: _labels, tracked: { kind, eventId, relay }, ...rest } = card;
+      return { ...rest, content: '', tracked: { kind, eventId, relay } };
+    });
+  }
+  return data;
+}
+
+/** Card id of a tracker card for an issue: stable per board and issue. */
+export function trackerCardId(boardId: string, issueId: string): string {
+  return `${boardId}-${issueId}`;
 }
 
 export type ParsedCard = CardProps & {
@@ -371,7 +396,7 @@ export function foldCardEvents(events: NostrEvent[]): NostrEvent[] {
   });
 }
 
-const INHERITED_TAGS = ['color', 'image', 'author', 'state'];
+const INHERITED_TAGS = ['color', 'image', 'author', 'state', 'k', 'e'];
 
 /**
  * A card version without `ts` was written by a foreign NIP-100 client, which drops our extra tags.
@@ -388,8 +413,12 @@ export function inheritOwnTags(event: NostrEvent, source: string[][]): NostrEven
 }
 
 /** Tags of a local card, as the `source` for inheritOwnTags. */
-export function localCardTags(card: { color?: string; image?: string; author?: string; publishState?: string }): string[][] {
-  return [['color', card.color ?? ''], ['image', card.image ?? ''], ['author', card.author ?? ''], ['state', card.publishState ?? '']];
+export function localCardTags(card: { color?: string; image?: string; author?: string; publishState?: string; tracked?: TrackedRef }): string[][] {
+  const t = card.tracked;
+  return [
+    ['color', card.color ?? ''], ['image', card.image ?? ''], ['author', card.author ?? ''], ['state', card.publishState ?? ''],
+    ...(t ? [['k', String(t.kind)], t.relay ? ['e', t.eventId, t.relay] : ['e', t.eventId]] : []),
+  ];
 }
 
 /**
@@ -402,7 +431,8 @@ export function visibleCardEvents(
 ): { visible: NostrEvent[]; archived: NostrEvent[] } {
   const winners = foldCardEvents(events.filter(e => isAllowedAuthor(e.pubkey)));
   return {
-    visible: winners.filter(e => !isArchivedCardEvent(e) && !e.tags.some(t => t[0] === 'k')),
+    // tracker cards: only kind-1621 ones with an issue id are shown
+    visible: winners.filter(e => !isArchivedCardEvent(e) && (!e.tags.some(t => t[0] === 'k') || !!nostrEventToCard(e).tracked)),
     archived: winners.filter(isArchivedCardEvent),
   };
 }
@@ -437,6 +467,10 @@ export function nostrEventToCard(event: NostrEvent): ParsedCard {
   // Tracker cards may carry a second `a` tag; the board ref is the 30301 one
   const boardRef = tags.find(t => t[0] === 'a' && t[1]?.startsWith('30301:'))?.[1];
 
+  const eTag = tags.find(t => t[0] === 'e' && t[1]);
+  const tracked: TrackedRef | undefined =
+    tag('k') === '1621' && eTag && /^[0-9a-f]{64}$/.test(eTag[1]) ? { kind: Number(tag('k')), eventId: eTag[1], ...(eTag[2] ? { relay: eTag[2] } : {}) } : undefined;
+
   const rankRaw = tag('rank');
   const rank = rankRaw !== undefined ? parseInt(rankRaw, 10) : undefined;
 
@@ -463,6 +497,7 @@ export function nostrEventToCard(event: NostrEvent): ParsedCard {
     rank,
     archived: isArchivedCardEvent(event),
     isTracker: tags.some(t => t[0] === 'k'),
+    tracked,
     createdAt: event.created_at,
     updatedAt: updatedAtMs
       ? new Date(updatedAtMs).toISOString()

@@ -390,6 +390,7 @@ Die Klassenstruktur wird auf Nostr Events gemäß **Kanban-NIP** (NIP-30301/3030
 | `Board` | 30301 | Parametrized Replaceable | Board-Definition mit Spalten |
 | `Column` | - | Tag in 30301 | `["col", "id", "name", "order", "color"]` (Karten referenzieren die Spalte per **Name** im `s`-Tag) |
 | `Card` | 30302 | Parametrized Replaceable | Einzelne Karte; Löschen = Tombstone `["archived","1"]` + `["binned"]` (kein Kind 5) |
+| Tracker-Karte (`Card.tracked`) | 30302 | Parametrized Replaceable | Karte für ein ngit-Issue (Kind 1621): `["k","1621"]` + `["e","<issue-id>"]`, `d` = `<board-d>-<issue-id>`; Text und Status kommen live vom Issue; Board verknüpft Repos per `["repo","30617:…"]` |
 | `Comment` | 1111 | Regular | NIP-22 Comment mit `A`/`a`-Referenz auf die Card (Legacy Kind 1 wird weiter gelesen) |
 | `publishState` | - | Custom Tag | `["state", "draft|published|archived"]` |
 

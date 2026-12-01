@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { broadcastCardDragState as broadcastDragState } from '$lib/utils/cardDragState.js';
 	import { flip } from 'svelte/animate';
 	import { dragHandleZone, dragHandle } from 'svelte-dnd-action';
  	import Card from "./Card.svelte";
@@ -188,18 +189,7 @@
 		items.length === 0 && (isGlobalCardDragActive || isDropTargetHighlighted)
 	);
 
-	function broadcastCardDragState(isActive: boolean) {
-		if (typeof window === 'undefined') return;
-
-		window.dispatchEvent(
-			new CustomEvent('kanbanCardDragState', {
-				detail: { isActive, sourceColumnId: columnId },
-				bubbles: true,
-				composed: true
-			})
-		);
-	}
-
+	const broadcastCardDragState = (isActive: boolean) => broadcastDragState(isActive, columnId);
 
 	$effect(() => {
 		const handleCardDragState = (event: Event) => {

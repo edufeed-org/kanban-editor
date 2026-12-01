@@ -1,0 +1,251 @@
+import { nip19, type NostrEvent } from 'nostr-tools';
+import type { IssueStatus, RepoLink } from '$lib/classes/BoardModel';
+import { hintRelays, query } from './pool';
+
+// Read-only kinds (NIP-34): named constants, because the app never signs them (see NIP46_PERMISSIONS spec).
+const REPO_ANNOUNCEMENT = 30617;
+const GRASP_LIST = 10317; // NIP-34 user grasp list
+const GIT_REPOS_LIST = 10018; // NIP-51 followed git repositories
+export const ISSUE = 1621;
+export const STATUS_BY_KIND: Record<number, IssueStatus> = {
+	1630: 'open',
+	1631: 'resolved',
+	1632: 'closed',
+	1633: 'draft'
+};
+
+export interface Repo {
+	coord: string;
+	name: string;
+	relays: string[];
+	trusted: string[];
+}
+export interface Issue {
+	id: string;
+	pubkey: string;
+	subject: string;
+	body: string;
+	labels: string[];
+	repo: string;
+	createdAt: number;
+	status: IssueStatus;
+}
+
+const tagValues = (e: NostrEvent, name: string): string[] =>
+	e.tags.filter((t) => t[0] === name).flatMap((t) => t.slice(1));
+const tagValue = (e: NostrEvent, name: string): string | undefined => tagValues(e, name)[0];
+
+const coordOf = (pubkey: string, identifier: string) => `${REPO_ANNOUNCEMENT}:${pubkey}:${identifier}`;
+
+function splitCoord(coord: string): { pubkey: string; identifier: string } | null {
+	const [kind, pubkey, ...rest] = coord.split(':');
+	return kind === String(REPO_ANNOUNCEMENT) && /^[0-9a-f]{64}$/.test(pubkey ?? '') && rest.join(':')
+		? { pubkey, identifier: rest.join(':') }
+		: null;
+}
+
+export const GIT_FALLBACK_RELAY = 'wss://relay.ngit.dev';
+
+export interface RepoChoice extends RepoLink {
+	name: string;
+}
+
+const newest = (events: NostrEvent[]) => events.sort((a, b) => b.created_at - a.created_at)[0];
+const byName = (a: RepoChoice, b: RepoChoice) => a.name.localeCompare(b.name);
+
+/** Own repos (announcements by `pubkey`) and followed repos (kind 10018) on the user's git relays. Rejects when a lookup fails. */
+export async function loadUserRepos(pubkey: string): Promise<{ own: RepoChoice[]; followed: RepoChoice[] }> {
+	const lists = await query(
+		{ kinds: [GRASP_LIST, GIT_REPOS_LIST], authors: [pubkey] },
+		{ relays: hintRelays([GIT_FALLBACK_RELAY]), requireRelay: true }
+	);
+	const grasp = newest(lists.filter((e) => e.kind === GRASP_LIST));
+	const follows = newest(lists.filter((e) => e.kind === GIT_REPOS_LIST));
+	const gitRelays = tagValues(grasp ?? ({ tags: [] } as unknown as NostrEvent), 'g');
+	const hint = (gitRelays.length ? gitRelays : [GIT_FALLBACK_RELAY])[0];
+	const relay = hint.startsWith('wss://') ? hint : undefined; // ends up in the published board's repo tag
+	const relays = hintRelays(gitRelays.length ? gitRelays : [GIT_FALLBACK_RELAY]);
+	// newest announcement per coordinate
+	const latest = (events: NostrEvent[]) => {
+		const map = new Map<string, NostrEvent>();
+		for (const e of events.sort((a, b) => a.created_at - b.created_at)) {
+			const d = tagValue(e, 'd');
+			if (d) map.set(coordOf(e.pubkey, d), e);
+		}
+		return map;
+	};
+	const choice = (coord: string, e?: NostrEvent): RepoChoice => ({
+		coord,
+		...(relay ? { relay } : {}),
+		name: (e && tagValue(e, 'name')) || (splitCoord(coord)?.identifier ?? coord)
+	});
+
+	const ownEvents = latest(await query({ kinds: [REPO_ANNOUNCEMENT], authors: [pubkey] }, { relays, requireRelay: true }));
+	const own = [...ownEvents].map(([coord, e]) => choice(coord, e)).sort(byName);
+
+	const followedCoords = [...new Set(follows ? tagValues(follows, 'a') : [])].filter((c) => {
+		const parts = splitCoord(c);
+		return parts && parts.pubkey !== pubkey;
+	});
+	if (!followedCoords.length) return { own, followed: [] };
+	const parts = followedCoords.map((c) => splitCoord(c)!);
+	const found = latest(
+		await query(
+			{ kinds: [REPO_ANNOUNCEMENT], authors: [...new Set(parts.map((p) => p.pubkey))], '#d': [...new Set(parts.map((p) => p.identifier))] },
+			{ relays, requireRelay: true }
+		)
+	);
+	return { own, followed: followedCoords.map((c) => choice(c, found.get(c))).sort(byName) };
+}
+
+/** Accepts an naddr, a nostr://<npub>/<relay>/<id> URL or a gitworkshop.dev/<npub>/<id> link. */
+export function parseRepoRef(input: string): RepoLink | null {
+	const text = input.trim();
+	try {
+		if (text.startsWith('naddr1') || text.startsWith('nostr:naddr1')) {
+			const d = nip19.decode(text.replace(/^nostr:/, ''));
+			if (d.type !== 'naddr' || d.data.kind !== REPO_ANNOUNCEMENT) return null;
+			const { pubkey, identifier, relays } = d.data;
+			return { coord: coordOf(pubkey, identifier), ...(relays?.[0] ? { relay: relays[0] } : {}) };
+		}
+		const url = new URL(text);
+		const parts = url.pathname.split('/').filter(Boolean);
+		// nostr://<npub>/<relay>/<id> parses with the npub as host
+		const [npub, ...rest] = url.protocol === 'nostr:' ? [url.hostname, ...parts] : parts;
+		const d = nip19.decode(npub ?? '');
+		if (d.type !== 'npub' || !rest.length) return null;
+		// only nostr:// carries a relay segment; an https link may continue after the id (/issues, ...)
+		const nostr = url.protocol === 'nostr:';
+		const identifier = nostr ? rest[rest.length - 1] : rest[0];
+		const relay = nostr && rest.length > 1 ? `wss://${rest[0]}` : undefined;
+		return { coord: coordOf(d.data, identifier), ...(relay ? { relay } : {}) };
+	} catch {
+		return null;
+	}
+}
+
+export function resolveStatus(
+	issue: { id: string; pubkey: string },
+	statusEvents: NostrEvent[],
+	trusted: string[]
+): IssueStatus {
+	const latest = statusEvents
+		.filter(
+			(e) =>
+				e.kind in STATUS_BY_KIND &&
+				tagValues(e, 'e').includes(issue.id) &&
+				(e.pubkey === issue.pubkey || trusted.includes(e.pubkey))
+		)
+		.sort((a, b) => b.created_at - a.created_at)[0];
+	return latest ? STATUS_BY_KIND[latest.kind] : 'open';
+}
+
+export async function loadRepo(link: RepoLink, extraRelays: string[] = []): Promise<Repo | null> {
+	const parsed = splitCoord(link.coord);
+	if (!parsed) return null;
+	const events = await query(
+		{ kinds: [REPO_ANNOUNCEMENT], authors: [parsed.pubkey], '#d': [parsed.identifier] },
+		{ relays: hintRelays([...(link.relay ? [link.relay] : []), ...extraRelays]) }
+	);
+	const announcement = events.sort((a, b) => b.created_at - a.created_at)[0];
+	if (!announcement) return null;
+	return {
+		coord: link.coord,
+		name: tagValue(announcement, 'name') ?? parsed.identifier,
+		// untrusted (may come from a pasted naddr): same guard as every other hint relay
+		relays: hintRelays(tagValues(announcement, 'relays')),
+		// one level only: maintainers of maintainers do not count
+		trusted: [...new Set([announcement.pubkey, ...tagValues(announcement, 'maintainers')])]
+	};
+}
+
+function toIssue(e: NostrEvent, repo: string, statusEvents: NostrEvent[], trusted: string[]): Issue {
+	return {
+		id: e.id,
+		pubkey: e.pubkey,
+		subject: tagValue(e, 'subject') ?? '',
+		body: e.content,
+		labels: tagValues(e, 't'),
+		repo,
+		createdAt: e.created_at,
+		status: resolveStatus(e, statusEvents, trusted)
+	};
+}
+
+// requireRelay: a failed query must not read as "no status events", which would make every issue open
+const loadStatusEvents = (ids: string[], relays: string[]) =>
+	ids.length
+		? query({ kinds: Object.keys(STATUS_BY_KIND).map(Number), '#e': ids }, { relays, requireRelay: true })
+		: Promise.resolve([]);
+
+/** The repo's own coordinate plus the same identifier under every trusted pubkey. */
+export function repoCoords(repo: Repo): string[] {
+	const { identifier } = splitCoord(repo.coord) ?? { identifier: '' };
+	return [...new Set([repo.coord, ...repo.trusted.map((pk) => coordOf(pk, identifier))])];
+}
+
+/** Rejects when the status events cannot be read. */
+export async function loadIssues(repo: Repo): Promise<Issue[]> {
+	const { relays } = repo;
+	const events = await query({ kinds: [ISSUE], '#a': repoCoords(repo) }, { relays });
+	const statusEvents = await loadStatusEvents(
+		events.map((e) => e.id),
+		relays
+	);
+	return events.map((e) => toIssue(e, repo.coord, statusEvents, repo.trusted));
+}
+
+/** A linked repo named by any of the coordinates, else the first coordinate whose announcement loads (once per cache). */
+async function repoOf(coords: string[], linked: Repo[], relays: string[], cache: Map<string, Promise<Repo | null>>) {
+	const match = linked.find((r) => repoCoords(r).some((c) => coords.includes(c)));
+	if (match) return match;
+	for (const coord of coords) {
+		if (!cache.has(coord)) cache.set(coord, loadRepo({ coord }, relays).catch(() => null));
+		const repo = await cache.get(coord);
+		if (repo) return repo;
+	}
+	return null;
+}
+
+/**
+ * Reads issues by id from one relay set: one issue query and one status query.
+ * Rejects when the issue query fails (a failed query is not "issue missing").
+ * `statusKnown` is false when the status query failed (the status shown is then a guess).
+ */
+export async function loadIssuesById(
+	ids: string[],
+	relays: string[],
+	linked: Repo[] = [],
+	repoCache = new Map<string, Promise<Repo | null>>()
+): Promise<Map<string, { issue: Issue; repo: Repo | null; statusKnown: boolean }>> {
+	// shortcut: requireRelay throws only if the query failed AND returned nothing, so after a partial failure ids that did not arrive count as missing; upgrade when per-relay results are needed.
+	const events = await query({ kinds: [ISSUE], ids }, { relays: hintRelays(relays), requireRelay: true });
+	const withRepo = await Promise.all(
+		events.map(async (e) => {
+			const coords = tagValues(e, 'a').filter((a) => splitCoord(a));
+			return { e, coords, repo: await repoOf(coords, linked, relays, repoCache) };
+		})
+	);
+	let statusEvents: NostrEvent[] = [];
+	let statusKnown = true;
+	try {
+		const repoRelays = withRepo.flatMap((r) => r.repo?.relays ?? []);
+		statusEvents = await loadStatusEvents(events.map((e) => e.id), hintRelays([...relays, ...repoRelays]));
+	} catch {
+		statusKnown = false;
+	}
+	return new Map(
+		withRepo.map(({ e, coords, repo }) => [
+			e.id,
+			{ issue: toIssue(e, repo?.coord ?? coords[0] ?? '', statusEvents, repo?.trusted ?? []), repo, statusKnown }
+		])
+	);
+}
+
+// shortcut: URL shape unverified (gitworkshop.dev is a client-rendered app), check against a live issue page.
+export function issueUrl(issue: Pick<Issue, 'id' | 'repo'> & Partial<Issue>): string {
+	const coord = splitCoord(issue.repo);
+	if (!coord || !/^[0-9a-f]{64}$/.test(issue.id)) return '';
+	const { pubkey, identifier } = coord;
+	return `https://gitworkshop.dev/${nip19.npubEncode(pubkey)}/${encodeURIComponent(identifier)}/issues/${nip19.neventEncode({ id: issue.id, author: issue.pubkey })}`;
+}

@@ -13,7 +13,11 @@
     import { BoardRole } from '$lib/types/sharing';
     import { toast } from 'svelte-sonner';
     import { createBoardNaddrUrl } from '$lib/utils/nostrEvents.js';
+    import { parseRepoRef } from '$lib/nostr/gitIssues';
+    import { issueInbox } from '$lib/stores/issueInbox.svelte.js';
 
+    import { ISSUE_BOARD_COLUMNS, type RepoLink } from '$lib/classes/BoardModel';
+    import NewBoardDialog from './NewBoardDialog.svelte';
     import MenuItem from './MenuItem.svelte';
     import SubmenuItem from './SubmenuItem.svelte';
 
@@ -96,6 +100,7 @@
     let wissenswertesPopoverOpen = $state(false);
     let faqDialogOpen = $state(false);
     let publicBoardsDialogOpen = $state(false);
+    let newBoardDialogOpen = $state(false);
     let importFile = $state<File | null>(null);
     let importMode = $state<'merge' | 'new' | 'overwrite'>('merge');
     
@@ -116,6 +121,30 @@
     let currentUserRole = $derived(boardStore.getCurrentUserRole());
     let canEditBoardMeta = $derived(currentUserRole === BoardRole.OWNER);
     
+    // Linked repos (owner-only, saved at once like the board event they live in)
+    let repoInput = $state('');
+    let repoError = $state('');
+    let linkedRepos = $derived(boardStore.data?.repos ?? []);
+
+    function addRepo() {
+        const link = parseRepoRef(repoInput);
+        if (!link) {
+            repoError = 'Kein gültiger Repo-Link';
+            return;
+        }
+        repoError = '';
+        repoInput = '';
+        if (linkedRepos.some((r) => r.coord === link.coord)) return;
+        boardStore.updateCurrentBoardMeta({ repos: [...linkedRepos, link] });
+    }
+
+    function removeRepo(coord: string) {
+        boardStore.updateCurrentBoardMeta({ repos: linkedRepos.filter((r) => r.coord !== coord) });
+    }
+
+    const repoName = (coord: string) =>
+        issueInbox.repos.find((r) => r.coord === coord)?.name ?? coord.split(':').slice(2).join(':');
+
     // CC License options
     const ccLicenses = [
         { value: 'cc0', label: 'CC0 1.0 (Public Domain)' },
@@ -267,10 +296,14 @@
     }
 
     // Event: Neues Board erstellen
-    async function handleCreateBoard() {
+    async function handleCreateBoard(result: { name: string; kind: 'learning' | 'issues'; repos: RepoLink[] }) {
         isCreating = true;
         try {
-            const newBoardId = boardStore.createBoard('Neues Board');
+            const newBoardId = boardStore.createBoard(
+                result.name,
+                undefined,
+                result.kind === 'issues' ? { columns: ISSUE_BOARD_COLUMNS, repos: result.repos } : undefined
+            );
             boardStore.loadBoard(newBoardId);
             currentBoardId = newBoardId;
             navigateToBoardUrl();
@@ -844,7 +877,7 @@
     </div>
 
     <Button
-        onclick={authStore.isAuthenticated ? handleCreateBoard : null}
+        onclick={authStore.isAuthenticated ? () => { newBoardDialogOpen = true; } : null}
         disabled={authStore.isAuthenticated ? false : true}
         class="w-full gap-2 h-auto py-2 whitespace-normal"
         variant="default"
@@ -858,6 +891,8 @@
         <span class="break-words text-left">Neues Board</span>
     </Button>
 </div>
+
+<NewBoardDialog bind:open={newBoardDialogOpen} onCreate={handleCreateBoard} />
 
 <!-- Board Settings Dialog -->
 <Dialog.Root bind:open={settingsDialogOpen}>
@@ -930,6 +965,43 @@
                     {/each}
                 </select>
             </div>
+            {#if canEditBoardMeta}
+            <div class="space-y-2">
+                <Label for="board-repo">Repo verknüpfen</Label>
+                <div class="flex gap-2">
+                    <Input
+                        id="board-repo"
+                        bind:value={repoInput}
+                        placeholder="naddr1…, nostr://… oder gitworkshop.dev-Link"
+                        aria-invalid={repoError ? 'true' : undefined}
+                        aria-describedby={repoError ? 'board-repo-error' : undefined}
+                        onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addRepo(); } }}
+                    />
+                    <Button variant="outline" onclick={addRepo}>Repo hinzufügen</Button>
+                </div>
+                {#if repoError}
+                    <p id="board-repo-error" class="text-sm text-destructive">{repoError}</p>
+                {/if}
+                {#if linkedRepos.length}
+                    <ul class="space-y-1">
+                        {#each linkedRepos as repo (repo.coord)}
+                            <li class="flex items-center justify-between gap-2 rounded-md border px-3 py-1 text-sm">
+                                <span class="truncate">{repoName(repo.coord)}</span>
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    class="h-7 w-7"
+                                    aria-label={`Repo ${repoName(repo.coord)} entfernen`}
+                                    onclick={() => removeRepo(repo.coord)}
+                                >
+                                    <TrashIcon class="h-4 w-4" />
+                                </Button>
+                            </li>
+                        {/each}
+                    </ul>
+                {/if}
+            </div>
+            {/if}
         </div>
         
         <Dialog.Footer>

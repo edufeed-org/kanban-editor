@@ -1,4 +1,7 @@
-import { Board, type Column, type CardProps, type ColumnProps, type BoardProps } from '../classes/BoardModel.js';
+import { ISSUE, loadIssuesById, type Issue, type Repo } from '$lib/nostr/gitIssues';
+import { issueInbox } from './issueInbox.svelte';
+import { trackerCardId } from '$lib/utils/nostrEvents';
+import { Board, type RepoLink, type Column, type CardProps, type ColumnProps, type BoardProps } from '../classes/BoardModel.js';
 import { BoardRole, type BoardShare } from '../types/sharing.js';
 import { authStore } from './authStore.svelte.js';
 import { settingsStore } from './settingsStore.svelte.js';
@@ -23,7 +26,7 @@ import { PermissionChecks } from '$lib/utils/permissionCheck.js';
 import { showEditorPermissionToast } from '$lib/utils/permissionToast.js';
 import { toast } from 'svelte-sonner';
 import { clearAllBoardTombstones, clearBoardTombstone, isBoardTombstoned } from './boardstore/deletedBoards.js';
-import { tombstoneCard } from './boardstore/deletedCards.js';
+import { clearCardTombstone, tombstoneCard } from './boardstore/deletedCards.js';
 import { getTargetRelays } from '../utils/relaySelection.js';
 
 export type { CardItem, UIColumn };
@@ -226,6 +229,7 @@ export class BoardStore {
                 authorName: card.authorName,
                 image: card.image,
                 link: card.links?.[0]?.url,
+                tracked: card.tracked,
                 columnId: col.id,
                 boardId: this.board.id
             }))
@@ -470,7 +474,7 @@ export class BoardStore {
         });
     }
 
-    public createBoard(name: string, description?: string): string {
+    public createBoard(name: string, description?: string, options?: { columns?: string[]; repos?: RepoLink[] }): string {
         const { author, authorName } = this.getAuthorFields();
         const board = new Board({
             name,
@@ -479,10 +483,11 @@ export class BoardStore {
             authorName: authorName || undefined,
             maintainers: [],
             publishState: settingsStore.settings.defaultBoardPublishState,
+            repos: options?.repos,
             columns: []
         });
 
-        settingsStore.settings.defaultColumns.forEach((colName: string) => {
+        (options?.columns ?? settingsStore.settings.defaultColumns).forEach((colName: string) => {
             board.addColumn({
                 name: colName,
                 color: this.getDefaultColorForColumn(colName)
@@ -1012,8 +1017,8 @@ export class BoardStore {
         const targetBoardId = board.id;
 
         const cardLoad = await this.nostrIntegration.loadCardsForBoard(board, (cardProps: any) => {
-            // Tracker cards (any `k` tag) are skipped until the tracker spec ships
-            if (cardProps.isTracker) return false;
+            // Tracker cards of other kinds than a git issue stay skipped
+            if (cardProps.isTracker && !cardProps.tracked) return false;
 
             try {
                 // ⚠️ Wichtig: Card-Loads können asynchron eintreffen.
@@ -1058,6 +1063,7 @@ export class BoardStore {
         if (this.board.id === targetBoardId) {
             this.triggerUpdate({ publish: false });
             console.log('✅ Alle Cards vom Relay geladen und synchronisiert');
+            void this.refreshTrackedCards();
             // The board flag is consumed here, so only the load that fetched the board event sees it
             const legacyBoard = this.nostrIntegration.legacyBoardIds.delete(targetBoardId);
             if (legacyBoard || cardLoad.legacyCardIds.length > 0) this.migrateLegacyBoard(legacyBoard, cardLoad.legacyCardIds);
@@ -1494,7 +1500,7 @@ export class BoardStore {
         this.triggerUpdate({ publish: false });
     }
 
-    public updateCurrentBoardMeta(updates: { name?: string; description?: string; publishState?: 'private' | 'published'; tags?: string[]; ccLicense?: string }): void {
+    public updateCurrentBoardMeta(updates: { name?: string; description?: string; publishState?: 'private' | 'published'; tags?: string[]; ccLicense?: string; repos?: RepoLink[] }): void {
         // Permission Check: Kann Benutzer Board-Einstellungen ändern?
         const userRole = this.getCurrentUserRole();
         const boardId = this.board.id;
@@ -1695,6 +1701,30 @@ export class BoardStore {
         return cardId || '';
     }
 
+    /** Places an issue on the board as a tracker card (same permission as creating a card); returns its id. */
+    public placeIssue(issue: Issue, columnId: string, repo?: Repo): string {
+        if (!PermissionChecks.canCreateCard(this.getCurrentUserRole(), this.board.id)) {
+            this.showPermissionDeniedToast('Du hast keine Berechtigung, Karten zu erstellen.', this.getCurrentUserRole());
+            return '';
+        }
+        const id = trackerCardId(this.board.id, issue.id);
+        if (this.board.columns.some(c => c.cards.some(k => k.tracked?.eventId === issue.id))) return id;
+        const column = this.board.findColumn(columnId);
+        if (!column) return '';
+        // a card deleted earlier carries the same id: lift the local tombstone, the new publish is newer than the relay one
+        clearCardTombstone(this.board.id, id);
+        const { author, authorName } = this.getAuthorFields();
+        const relay = repo?.relays.find(r => !defaultRelays().includes(r));
+        column.addCard({
+            id, heading: issue.subject, content: issue.body, labels: issue.labels, author, authorName: authorName || undefined,
+            tracked: { kind: ISSUE, eventId: issue.id, relay, repo: issue.repo, repoName: repo?.name, status: issue.status }
+        });
+        this.board.updateLastAccessed();
+        this.triggerUpdate();
+        this.publishCardAsync(id);
+        return id;
+    }
+
     public editCard(cardId: string, updates: Partial<CardProps>): void {
         // Permission Check: Kann Benutzer Karten bearbeiten?
         const userRole = this.getCurrentUserRole();
@@ -1713,6 +1743,61 @@ export class BoardStore {
         }
     }
 
+    private refreshRun = 0;
+    private refreshRunOfCard = new Map<string, number>();
+
+    /**
+     * Re-reads the issue of every tracker card into its local copy. Local only: no publish, `updatedAt` stays.
+     * One issue and one status query per relay hint; a later-started refresh of a card wins.
+     */
+    public async refreshTrackedCards(cardId?: string): Promise<void> {
+        const boardId = this.board.id;
+        const run = ++this.refreshRun;
+        const cards = this.board.columns.flatMap(c => c.cards).filter(c => c.tracked && (!cardId || c.id === cardId));
+        const linked = issueInbox.repos;
+        const repoCache = new Map<string, Promise<Repo | null>>();
+        const idsByRelay = new Map<string, string[]>();
+        for (const card of cards) {
+            this.refreshRunOfCard.set(card.id, run);
+            const relay = card.tracked!.relay ?? '';
+            idsByRelay.set(relay, [...(idsByRelay.get(relay) ?? []), card.tracked!.eventId]);
+        }
+        const failed = new Set<string>(); // ids of groups whose query failed: their cards stay as they are
+        const results = await Promise.all([...idsByRelay].map(([relay, ids]) =>
+            loadIssuesById(ids, [...(relay ? [relay] : []), ...linked.flatMap(r => r.relays)], linked, repoCache)
+                .catch(() => { ids.forEach(i => failed.add(i)); return new Map(); })
+        ));
+        const found = new Map(results.flatMap(r => [...r]));
+        if (this.board.id !== boardId) return;
+        let applied = false;
+        for (const { id } of cards) {
+            if (this.refreshRunOfCard.get(id) !== run) continue; // a later refresh of this card is under way or done
+            this.refreshRunOfCard.delete(id);
+            const card = this.board.findCardAndColumn(id)?.card; // may have been replaced while loading
+            const tracked = card?.tracked;
+            if (!card || !tracked) continue;
+            if (failed.has(tracked.eventId)) continue;
+            const hit = found.get(tracked.eventId);
+            card.update(hit
+                ? {
+                    heading: hit.issue.subject,
+                    content: hit.issue.body,
+                    labels: hit.issue.labels,
+                    tracked: {
+                        ...tracked,
+                        repo: hit.issue.repo || undefined,
+                        repoName: hit.repo?.name,
+                        status: hit.statusKnown ? hit.issue.status : tracked.status,
+                        unreachable: false,
+                    },
+                    updatedAt: card.updatedAt
+                }
+                : { tracked: { ...tracked, unreachable: true }, updatedAt: card.updatedAt });
+            applied = true;
+        }
+        if (applied) this.triggerUpdate({ publish: false });
+    }
+
     /**
      * 🔄 Dupliziert eine Karte innerhalb derselben Spalte
      * @param cardId Card ID to duplicate
@@ -1727,6 +1812,7 @@ export class BoardStore {
         }
         
         const { card, column } = result;
+        if (card.tracked) return ''; // its text belongs to a third-party issue
         const { author, authorName } = this.getAuthorFields();
         
         // Create duplicate with "Kopie" prefix
@@ -3543,6 +3629,7 @@ export class BoardStore {
             name: boardProps.name,
             description: boardProps.description,
             tags: boardProps.tags,
+            repos: boardProps.repos,
             columns, // ⚡ NEU: Spalten-Sync
             author: boardProps.author,
             maintainers: boardProps.maintainers, // ⚡ CRITICAL FIX: Sync maintainers from Nostr!

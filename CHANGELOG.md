@@ -8,6 +8,12 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
+- Neues Board: Ein Dialog fragt Name und Art (Lern-Board oder Issue-Board). Ein Issue-Board bekommt die Spalten To Do, In Progress, Review, Done und die gewaehlten Repos (eigene und gefolgte aus den ngit-Listen des Nutzers, oder per Link). Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-30---issue-tracker-karten).
+
+- Drag & Drop: Ein Kartendrop verschiebt keine anderen Karten mehr zurueck in eine alte Spalte (betraf Karten, die zuvor per Menue, Tastatur oder von einem anderen Editor verschoben wurden); dasselbe gilt fuer das Umsortieren von Spalten. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-30---issue-tracker-karten).
+
+- Issue-Boards: Der Board-Owner kann in den Board-Einstellungen ngit-Repos verknuepfen. Owner und Maintainer sehen links eine Inbox mit den offenen Issues dieser Repos und legen sie per Menue oder Drag als Karte in eine Spalte; Titel, Text und Status kommen live vom Issue (nur lokal, nie in Events oder Snapshots). Alle, die das Board sehen, sehen diese Karten. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-30---issue-tracker-karten).
+
 - Praesenz: Bearbeiten eines Boards oder eingehende Ereignisse starten die Praesenz-Verfolgung nicht mehr neu; der Heartbeat kommt wieder alle 30 s statt mehrfach in kurzer Folge. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-28---praesenz-heartbeat-ohne-neustart).
 
 - Demo-Board-Arbeit geht beim Login nicht mehr verloren: Hat das Konto schon Boards, wird ein veraendertes Demo-Board als zusaetzliches lokales Board "Meine Demo-Arbeit" uebernommen (nicht publiziert); ein unveraendertes wird wie bisher verworfen. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-11-27---demo-board-arbeit-bei-bestehenden-boards).

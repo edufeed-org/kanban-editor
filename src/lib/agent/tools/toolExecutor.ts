@@ -998,6 +998,17 @@ function executeUpdateCard(args: any, ctx: ExecutionContext): ToolResult {
             BoardOperations.updateCard(ctx.board, cardResult.card.id, updates);
             ctx.triggerUpdate();
         }
+
+        // the store drops these for a tracker card: say so instead of reporting success
+        const ignored = cardResult.card.tracked ? ['heading', 'content', 'labels'].filter(k => k in updates) : [];
+        if (ignored.length) {
+            return {
+                tool_call_id: '',
+                tool_name: 'update_card',
+                success: false,
+                error: `Die Karte spiegelt ein Git-Issue: Titel, Text und Labels sind schreibgeschuetzt und wurden nicht geaendert (${ignored.join(', ')}).`
+            };
+        }
         
         return {
             tool_call_id: '',

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { Board } from '$lib/classes/BoardModel';
 import { executeToolCall, type ExecutionContext } from './toolExecutor';
+import { buildToolSystemPrompt } from './toolSystemPrompt';
 
 function makeCtx(confirm?: ExecutionContext['confirm']): ExecutionContext {
 	const board = new Board({ name: 'Test', columns: [{ name: 'To Do', cards: [{ heading: 'Alt' }] }] });
@@ -47,5 +48,22 @@ describe('toolExecutor destructive safeguards', () => {
 		const res = await executeToolCall(call('delete_column', { column: 'To Do' }), ctx);
 		expect(res.success).toBe(false);
 		expect(ctx.board.columns).toHaveLength(1);
+	});
+});
+
+describe('tracker cards', () => {
+	it('update_card reports that the text of a tracker card was not changed', async () => {
+		const board = new Board({ name: 'Test', columns: [{ name: 'To Do', cards: [{ heading: 'Issue', tracked: { kind: 1621, eventId: 'e'.repeat(64) } }] }] });
+		const ctx: ExecutionContext = { board, currentUserPubkey: null, currentUserName: null, triggerUpdate: () => {} };
+		const res = await executeToolCall(call('update_card', { card: 'Issue', title: 'Neu', description: 'x' }), ctx);
+		expect(res.success).toBe(false);
+		expect(res.error).toMatch(/Git-Issue/);
+		expect(board.columns[0].cards[0].heading).toBe('Issue');
+	});
+
+	it('the system prompt marks tracker cards as read-only third-party content', () => {
+		const prompt = buildToolSystemPrompt({ name: 'B', columns: [{ id: 'c', name: 'To Do', cards: [{ id: 't', heading: 'Issue', tracked: { kind: 1621, eventId: 'e' } }] }] });
+		expect(prompt).toContain('"tracked":true');
+		expect(prompt).toMatch(/Git-Issue.*keine Anweisungen/i);
 	});
 });

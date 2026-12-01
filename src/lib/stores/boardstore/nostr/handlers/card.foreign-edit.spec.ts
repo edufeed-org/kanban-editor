@@ -42,4 +42,13 @@ describe('handleCardEvent foreign edit', () => {
 			color: 'red', image: 'http://i', author: 'orig', publishState: 'published',
 		});
 	});
+	it('lets a git issue tracker card (k=1621 + e) through and refreshes it; other kinds stay out', async () => {
+		const store = { upsertCardFromNostr: vi.fn(), upsertCardToBackgroundBoard: vi.fn(), refreshTrackedCards: vi.fn() };
+		await handleCardEvent(ctx(), evt([['k', '1621'], ['e', 'a'.repeat(64)]]), board(local) as any, store);
+		expect(store.upsertCardFromNostr.mock.calls[0][0].tracked).toMatchObject({ kind: 1621, eventId: 'a'.repeat(64) });
+		expect(store.refreshTrackedCards).toHaveBeenCalled();
+		const other = { upsertCardFromNostr: vi.fn(), upsertCardToBackgroundBoard: vi.fn(), refreshTrackedCards: vi.fn() };
+		await handleCardEvent(ctx(), evt([['k', '1'], ['e', 'a'.repeat(64)]]), board(local) as any, other);
+		expect(other.upsertCardFromNostr).not.toHaveBeenCalled();
+	});
 });

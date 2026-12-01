@@ -3,6 +3,9 @@
     import { onMount } from 'svelte';
 	import { dragHandleZone } from 'svelte-dnd-action';
  	import Column from "./Column.svelte";
+	import IssueInbox from "./IssueInbox.svelte";
+	import { buildDropPayload } from "./dropPayload";
+	import type { Issue, Repo } from '$lib/nostr/gitIssues';
  	import { settingsStore } from '$lib/stores/settingsStore.svelte.js';
  	import { boardStore } from '$lib/stores/kanbanStore.svelte.js';
 	import { BoardRole } from '$lib/types/sharing';
@@ -206,6 +209,9 @@
 		readOnly || !(boardStore.getCurrentUserRole() === BoardRole.OWNER || boardStore.data?.id === 'demo-board')
 	);
 
+	// The Inbox is not a column: a lane for those who may add cards, on boards with linked repos
+	let showInbox = $derived(!readOnly && (boardStore.data?.repos?.length ?? 0) > 0);
+
 	previousColumnCount = columns_inner.length;
 
    // Lokaler State für dndzone: Wird von dndzone mutiert
@@ -305,8 +311,8 @@
 
 			const result: ColumnType[] = [];
 			for (const id of uniqueIds) {
-				// Prefer local state (während DnD aktualisiert), fallback to parent snapshot.
-				const source = columns.find((c) => String(c.id) === id) || columns_inner.find((c) => String(c.id) === id);
+				// Items aus dem Store (lokale Kopie kann veraltet sein, sonst wandert eine remote verschobene Karte zurueck).
+				const source = columns_inner.find((c) => String(c.id) === id) || columns.find((c) => String(c.id) === id);
 				if (source) result.push(source);
 			}
 			return result;
@@ -354,12 +360,15 @@
    }
 	
    function handleItemFinalize(columnIdx: number, newItems: CardItem[]) {
-		// Immutable update: Erstelle neues columns Array
-		const updatedColumns = columns.map((col, idx) => 
-			idx === columnIdx 
-				? { ...col, items: newItems }
-				: col
-		);
+		const columnId = columns[columnIdx].id;
+		// an issue dragged in from the Inbox becomes a card first, so the sync only sets its position
+		for (const item of newItems as (CardItem & { issue?: Issue; repo?: Repo })[]) {
+			if (item.issue && !boardStore.data?.findCardAndColumn(String(item.id))) {
+				boardStore.placeIssue(item.issue, columnId, item.repo);
+			}
+		}
+		// other columns from the store, not the local copy: it misses moves made without a local drag
+		const updatedColumns = buildDropPayload(columns_inner, columnId, newItems);
 		columns = updatedColumns;
 		onFinalUpdate(updatedColumns);
 	}
@@ -534,6 +543,10 @@
 	
 </style>
 
+<div class="flex h-full w-full overflow-hidden">
+{#if showInbox}
+	<IssueInbox />
+{/if}
 <section 
 	class="board" 
 	aria-label="Kanban Board mit Spalten"
@@ -591,3 +604,4 @@
 		</div>
 	{/if}
 </section>
+</div>
