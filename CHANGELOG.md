@@ -8,6 +8,8 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
+- Spalten: Im Spaltenmenue legt der Board-Owner mit "Spalte links" / "Spalte rechts" eine neue Spalte direkt neben der aktuellen an.
+
 - Board-Einstellungen: Die Option "Privat (nur lokal)" heisst jetzt "Privat (nur private Relays)", weil private Boards signiert und an die privaten Relays gesendet werden.
 
 - Sicherheit: Issue-Text (Inhalt, Labels) von Tracker-Karten gelangt nicht mehr in den System-Prompt der KI und nicht in die Board-Zusammenfassung, die OER-Suche aus einer Tracker-Karte ist gesperrt; Titel werden auf 120 Zeichen gekuerzt. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-01---tracker-karten-text-nicht-im-ki-prompt).
