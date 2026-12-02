@@ -109,6 +109,25 @@
 	// ============================================================================
 	// COLUMN MOVEMENT: Reorder columns in the board
 	// ============================================================================
+	function addColumnBeside(offset: 0 | 1) {
+		const order = boardStore.uiData.map((col) => col.id);
+		const index = order.indexOf(columnId ?? "") + offset;
+		// Column names must be unique: "Neue Spalte", "Neue Spalte 2", …
+		const taken = new Set(boardStore.uiData.map((c) => c.name.trim().toLowerCase()));
+		let name = 'Neue Spalte';
+		for (let i = 2; taken.has(name.toLowerCase()); i++) name = `Neue Spalte ${i}`;
+		popoverOpen = false;
+		// At the end the order does not change, so reorderColumns would skip the publish
+		if (index === order.length) {
+			boardStore.createColumn(name);
+			return;
+		}
+		const newId = boardStore.createColumn(name, undefined, { publish: false });
+		if (!newId) return;
+		order.splice(index, 0, newId);
+		boardStore.reorderColumns(order);
+	}
+
 	function moveColumnTo(targetIndex: number) {
 		// Get current columns
 		const currentColumns = boardStore.uiData;
@@ -660,6 +679,18 @@
 						{#if !columnsReadOnly}
 						<Separator />
 						
+						<!-- Spalte daneben einfügen -->
+						<div class="flex gap-1">
+							<Button variant="ghost" size="sm" class="flex-1 justify-start" onclick={() => addColumnBeside(0)}>
+								<SquarePlusIcon class="h-4 w-4" />
+								Spalte links
+							</Button>
+							<Button variant="ghost" size="sm" class="flex-1 justify-start" onclick={() => addColumnBeside(1)}>
+								<SquarePlusIcon class="h-4 w-4" />
+								Spalte rechts
+							</Button>
+						</div>
+
 						<!-- Spalte verschieben (Collapsible) -->
 						<div class="space-y-2">
 							<button

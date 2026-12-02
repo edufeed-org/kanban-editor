@@ -94,6 +94,15 @@ Sagen Sie der KI:
 
 ---
 
+## ➕ Spalte daneben einfügen
+
+1. Klicken Sie auf **⚙️** am Spaltenkopf
+2. Wählen Sie **Spalte links** oder **Spalte rechts**
+
+Die neue Spalte ("Neue Spalte") erscheint direkt neben der aktuellen. Nur für den Board-Owner sichtbar.
+
+---
+
 ## 🗑️ Spalte löschen
 
 **⚠️ Achtung:** Alle Karten in der Spalte werden mitgelöscht!
