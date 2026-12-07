@@ -355,6 +355,8 @@ export class BoardStore {
 
 ### 2. removeEditor() - Editor entfernen
 
+Danach publiziert der Owner die Kartenversionen, die der Entfernte zuletzt geschrieben hat, unter seinem Schluessel neu (`NostrIntegration.adoptCardVersions`), sonst fielen diese Karten auf aeltere Versionen zurueck. Muster: [`NOSTR/COLLABORATION-PATTERN.md`](./NOSTR/COLLABORATION-PATTERN.md).
+
 ```typescript
 /**
  * Entfernt einen Editor vom Board

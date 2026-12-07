@@ -292,6 +292,36 @@ test.describe('Board Sharing - Multi-User Collaboration', () => {
         }
     });
 
+    test('Owner entfernt Editor: dessen letzte Kartenversionen bleiben (auch in frischer Session)', async ({ browser }) => {
+        const name = uniqueName('Remove');
+        const { owner, editors: [editor], ownerId } = await sharedBoard(browser, name);
+        await addCard(owner, 'Material', 'Vom Owner');
+        await expect(card(editor, 'Vom Owner')).toBeVisible(SYNC);
+
+        // the editor renames the owner's card and adds one of their own
+        await openCard(editor, 'Vom Owner');
+        const title = editor.getByRole('dialog').getByPlaceholder('Kartentitel eingeben...');
+        await title.fill('Vom Editor umbenannt');
+        await title.press('Enter');
+        await closeCardDialog(editor);
+        await addCard(editor, 'Einstieg', 'Vom Editor');
+        await expect(card(owner, 'Vom Editor umbenannt')).toBeVisible(SYNC);
+        await expect(card(owner, 'Vom Editor')).toBeVisible(SYNC);
+
+        const dialog = await openEditorsDialog(owner);
+        owner.once('dialog', (d) => d.accept());
+        await dialog.getByRole('button', { name: 'Zugriff entfernen' }).click();
+        await expect(owner.getByText('Editor entfernt').first()).toBeVisible();
+        await dialog.getByRole('button', { name: 'Schließen' }).click();
+
+        // A fresh session no longer counts the editor's copies: it sees the owner's adopted versions
+        // (removeEditor awaits the republish before the toast above)
+        const fresh = await openInNewSession(browser, ownerId, name);
+        await expect(card(fresh, 'Vom Editor umbenannt')).toBeVisible(SYNC);
+        await expect(card(fresh, 'Vom Editor')).toBeVisible(SYNC);
+        await expect(card(fresh, 'Vom Owner')).toHaveCount(0);
+    });
+
     test('Kommentar ist für den anderen Nutzer sichtbar und übersteht einen Reload', async ({ browser }) => {
         const name = uniqueName('Comment');
         const { owner, editors: [editor], ownerId } = await sharedBoard(browser, name);

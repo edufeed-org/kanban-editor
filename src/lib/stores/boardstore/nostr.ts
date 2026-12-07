@@ -16,7 +16,7 @@ import { getCurrentPubkeyOrNull, hasCurrentPubkey } from './nostr/auth.js';
 import { loadProcessedDeletions } from './nostr/deletionEventsCache.js';
 import { capDeletionMs, unixSecondsToMs, unknownTimestampToMs } from './nostr/time.js';
 import { cancelPending, dropPendingPublish, pendingPublishes, publishOncePerSecond, seenCreatedAt } from './nostr/publishClock.js';
-import { boardToNostrEvent } from '../../utils/nostrEvents.js';
+import { boardToNostrEvent, cardEventTimeMs, foldCardEvents } from '../../utils/nostrEvents.js';
 import {
     loadComments as loadCommentsImpl,
     buildCardRef,
@@ -657,6 +657,39 @@ export class NostrIntegration {
                 failed(error);
             }
         }
+    }
+
+    /**
+     * After the owner removed a maintainer their copies stop counting, and every card whose newest version they wrote
+     * would fall back to an older one (a card they deleted would come back). The owner republishes those versions
+     * under their own key: same tags, so `author` still names the creator and `ts` stays the edit time.
+     * Returns how many versions were republished. Throws when no relay is reached.
+     */
+    public async adoptCardVersions(board: Board, removed: string): Promise<number> {
+        const me = signerPubkey();
+        if (!this.ready || !me || me !== board.author || removed === me) return 0;
+        const boardRef = `30301:${board.author}:${board.id}`;
+        const dTag = (e: NostrEvent) => e.tags.find((t) => t[0] === 'd')?.[1];
+        const theirs = await query({ kinds: [EVENT_KINDS.CARD], authors: [removed], '#a': [boardRef] }, { requireRelay: true });
+        const ids = [...new Set(theirs.map(dTag).filter((d): d is string => !!d))];
+        if (ids.length === 0) return 0;
+
+        // shortcut: one query, assumes the relay returns every copy of these cards; page it like loadCardsForBoard if boards grow past that
+        const copies = await query({ kinds: [EVENT_KINDS.CARD], '#d': ids, '#a': [boardRef] }, { requireRelay: true });
+        const allowed = new Set([board.author, ...(board.maintainers ?? []), removed]);
+        const winners = foldCardEvents(copies.filter((e) => allowed.has(e.pubkey))).filter((e) => e.pubkey === removed);
+
+        for (const winner of winners) {
+            const id = dTag(winner)!;
+            const tags = [...winner.tags.filter((t) => t[0] !== 'ts').map((t) => [...t]), ['ts', String(cardEventTimeMs(winner))]];
+            const stub: Pick<Card, 'id' | 'publishState' | 'eventId'> = { id, publishState: 'private' };
+            await publishOncePerSecond(
+                `30302:${me}:${id}`,
+                () => ({ kind: EVENT_KINDS.CARD, content: winner.content, tags, created_at: Math.floor(Date.now() / 1000) }),
+                (event) => this.sendCard(board, stub, event, true)
+            );
+        }
+        return winners.length;
     }
 
     /** `recovered`: started by recovery, may return after the relay load replaced `board`: nothing is saved then. */

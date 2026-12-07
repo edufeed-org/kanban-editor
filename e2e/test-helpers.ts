@@ -325,7 +325,6 @@ export async function addEditor(page: Page, editor: Identity) {
   await expect(dialog).toBeHidden();
 }
 
-/** Log in as `id` in a new browser context (empty localStorage) and open board `name` from the sidebar. */
 /** Wait for the invitation to board `name` in the sidebar and accept it. */
 export async function acceptInvitation(page: Page, name: string) {
   const invite = page.getByTestId('board-invitation').filter({ hasText: name });

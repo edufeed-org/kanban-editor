@@ -28,6 +28,7 @@ same approach can be reused for other NIPs and content types. Kanban wire detail
 | Ties | Larger event id wins, so every client picks the same copy. |
 | Delete | Republish the item with a tombstone tag. A NIP-09 delete only removes the signer's copy and lets older copies resurface. |
 | Restore | A newer copy without the tombstone brings the item back. |
+| Removing a collaborator | The owner republishes the item versions that person wrote last, tombstones included. Otherwise their edits vanish and deleted items return. |
 | Comments | Regular events (NIP-22) pointing at the item. Query every address the item can have. |
 | Foreign clients | They drop tags they do not know. Take those from the newest earlier own copy. |
 | No owner known | Accept only the current user's events, never everyone's. |
@@ -42,7 +43,9 @@ same approach can be reused for other NIPs and content types. Kanban wire detail
 - **Clocks matter.** The cap limits the damage but does not remove it.
 - **Deleted items stay on relays** as tombstones and are loaded every time.
 - **A reader must know the root event** before it can judge any item.
-- **Removing a collaborator hides their past edits** on a fresh device, unless someone edited the item since.
+- **Removing a collaborator moves their last edits to the owner's key.** Their copies stop counting, so the owner
+  republishes every item version they wrote last (tags unchanged: creator and edit time stay). The signature then
+  says owner, not them. If no relay is reached at that moment, those edits fall back to older versions.
 
 ## Adapting it to another content type
 
@@ -66,5 +69,6 @@ same approach can be reused for other NIPs and content types. Kanban wire detail
 | Loader | `loadCardsForBoard` in `src/lib/stores/boardstore/nostr.ts` |
 | Live handler | `src/lib/stores/boardstore/nostr/handlers/card.ts` |
 | Root event updates, owner-only | `src/lib/stores/boardstore/nostr/handlers/board.ts` |
+| Removing a collaborator | `adoptCardVersions` in `src/lib/stores/boardstore/nostr.ts`, called from `removeEditor` in `src/lib/stores/kanbanStore.svelte.ts` |
 | Invitations | `isBoardAccepted`, `acceptBoard`, `declineBoard`, `syncAcceptedBoardsFromNostr` in `src/lib/stores/boardstore/sharing.ts`; UI in `src/routes/cardsboard/BoardsList.svelte` |
 | Comments | `buildCardRefs`, `loadComments`, `subscribeToComments` in `src/lib/stores/boardstore/nostr/comments.ts` |

@@ -2666,6 +2666,13 @@ export class BoardStore {
             pubkey
         );
         this.triggerUpdate({publish: true});
+        // their latest card versions stop counting now: keep them under the owner's key
+        try {
+            const adopted = await this.nostrIntegration.adoptCardVersions(this.board, pubkey);
+            if (adopted > 0) console.log(`✅ ${adopted} Kartenversionen des entfernten Editors übernommen`);
+        } catch (error) {
+            console.warn('⚠️ removeEditor: Kartenversionen nicht übernommen (kein Relay erreicht):', error);
+        }
     }
 
     /**
