@@ -677,7 +677,14 @@ export class NostrIntegration {
         // shortcut: one query, assumes the relay returns every copy of these cards; page it like loadCardsForBoard if boards grow past that
         const copies = await query({ kinds: [EVENT_KINDS.CARD], '#d': ids, '#a': [boardRef] }, { requireRelay: true });
         const allowed = new Set([board.author, ...(board.maintainers ?? []), removed]);
-        const winners = foldCardEvents(copies.filter((e) => allowed.has(e.pubkey))).filter((e) => e.pubkey === removed);
+        // Republishing signs their tags at the owner's address 30302:<owner>:<d>, which has no board in it: a `d` the owner
+        // already uses on another board, or a second `a` tag, would let the removed person overwrite or move that card.
+        const mine = await query({ kinds: [EVENT_KINDS.CARD], authors: [me], '#d': ids }, { requireRelay: true });
+        const usedElsewhere = new Set(mine.filter((e) => e.tags.some((t) => t[0] === 'a' && t[1] !== boardRef)).map(dTag));
+        const winners = foldCardEvents(copies.filter((e) => allowed.has(e.pubkey))).filter((e) =>
+            e.pubkey === removed &&
+            !usedElsewhere.has(dTag(e)) &&
+            e.tags.filter((t) => t[0] === 'a').every((t) => t[1] === boardRef));
 
         for (const winner of winners) {
             const id = dTag(winner)!;

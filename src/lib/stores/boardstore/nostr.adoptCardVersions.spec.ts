@@ -23,7 +23,8 @@ const card = (id: string, pubkey: string, d: string, ts: number, extra: string[]
 
 function setup(events: NostrEvent[]) {
 	vi.mocked(query).mockImplementation(async (f: any) =>
-		events.filter((e) => (!f.authors || f.authors.includes(e.pubkey)) && (!f['#d'] || f['#d'].includes(e.tags[0][1]))));
+		events.filter((e) => (!f.authors || f.authors.includes(e.pubkey)) && (!f['#d'] || f['#d'].includes(e.tags[0][1]))
+			&& (!f['#a'] || e.tags.some((t) => t[0] === 'a' && f['#a'].includes(t[1])))));
 	const n = new NostrIntegration();
 	(n as any).ready = true;
 	const board = new Board({ id: 'b1', name: 'B', author: OWNER, maintainers: [STAYS] }); // GONE already removed
@@ -53,6 +54,21 @@ describe('adoptCardVersions', () => {
 		expect(c1.tags.filter((t: string[]) => t[0] === 'ts')).toEqual([['ts', '2000000']]); // edit time kept
 		expect(c1.created_at).toBeGreaterThan(2_000);
 		expect(sent.find((e: any) => e.tags[0][1] === 'c3').tags).toContainEqual(['archived', '1']);
+	});
+
+	it('never re-signs a copy that could overwrite or move a card of the owner on another board', async () => {
+		const OTHER_REF = `30301:${OWNER}:other-board`;
+		const { n, board } = setup([
+			// d of an owner card on another board
+			{ ...card('o9', OWNER, 'x1', 1_000_000), tags: [['d', 'x1'], ['a', OTHER_REF], ['title', 'other board card']] },
+			card('g9', GONE, 'x1', 2_000_000),
+			// a second `a` tag pointing elsewhere
+			card('g8', GONE, 'x2', 2_000_000, [['a', OTHER_REF]]),
+			card('g7', GONE, 'ok', 2_000_000),
+		]);
+
+		expect(await n.adoptCardVersions(board, GONE)).toBe(1);
+		expect(publishOrQueue.mock.calls.map((c: any) => c[0].tags[0][1])).toEqual(['ok']);
 	});
 
 	it('does nothing for a non-owner', async () => {
