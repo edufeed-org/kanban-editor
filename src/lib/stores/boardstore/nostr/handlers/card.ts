@@ -1,6 +1,7 @@
 import type { Board } from '../../../../classes/BoardModel.js';
 import { BoardStorage } from '../../storage.js';
 import { capDeletionMs, unixSecondsToMs, unknownTimestampToMs } from '../time.js';
+import { getCurrentPubkeyOrNull } from '../auth.js';
 
 export type CardEventHandlerContext = {
 	processedEvents: Set<string>;
@@ -46,7 +47,7 @@ export async function handleCardEvent(
 
 	try {
 		// Deserialisiere Card-Event
-		const { nostrEventToCard, inheritOwnTags, localCardTags } = await import('../../../../utils/nostrEvents.js');
+		const { nostrEventToCard, inheritOwnTags, localCardTags, versionWins } = await import('../../../../utils/nostrEvents.js');
 		// A foreign client's version (no `ts`) keeps the values it dropped from our local copy
 		const dTag = cardEvent.tags?.find((t: string[]) => t[0] === 'd')?.[1];
 		const parse = (local?: any) => nostrEventToCard(local ? inheritOwnTags(cardEvent, localCardTags(local)) : cardEvent);
@@ -100,22 +101,8 @@ export async function handleCardEvent(
 		if (result && result.card.updatedAt) {
 			const localTime = unknownTimestampToMs(result.card.updatedAt);
 
-			if (eventTimeMs < localTime) {
-				// Silent skip - lokale Daten sind neuer
-				return;
-			}
-
-			if (eventTimeMs === localTime) {
-				// Deterministic tie-breaker: prefer lexicographically larger event id.
-				// This avoids random drops when created_at has second-level resolution.
-				const localEventId = result.card.eventId;
-				if (typeof localEventId === 'string' && localEventId.length > 0) {
-					const incomingId = typeof cardEvent.id === 'string' ? cardEvent.id : '';
-					if (incomingId && incomingId <= localEventId) {
-						return;
-					}
-				}
-			}
+			// Silent skip: local version is newer (tie: larger event id wins)
+			if (!versionWins(eventTimeMs, cardEvent.id, localTime, result.card.eventId)) return;
 
 			// Nur bei tatsächlichem Update loggen
 			console.log(
@@ -123,25 +110,29 @@ export async function handleCardEvent(
 			);
 		}
 
-		// 🔒 Authorization Guard: Nur Owner + Maintainers dürfen Card-Events anwenden
+		// 🔒 Authorization Guard: Nur Owner + Maintainers dürfen Card-Events anwenden;
+		// a board without an owner only takes the current user's cards
 		const eventPubkey = typeof cardEvent.pubkey === 'string' ? cardEvent.pubkey : '';
+		const mayEdit = (board: Board): boolean => {
+			if (board.author) return typeof board.isMaintainer === 'function' ? board.isMaintainer(eventPubkey) : eventPubkey === board.author;
+			try {
+				return !!eventPubkey && eventPubkey === getCurrentPubkeyOrNull();
+			} catch {
+				return false; // not logged in
+			}
+		};
 
 		// ⚡ v3.0: CRITICAL - Support Background Board Sync
 		// Wenn Card für aktuelles Board → normale Verarbeitung
 		// Wenn Card für Background Board → speichere direkt in localStorage
 		if (targetBoardId === currentBoard.id) {
 			// 🔒 Guard für aktuelles Board
-			if (currentBoard.author && eventPubkey) {
-				const authorized = typeof currentBoard.isMaintainer === 'function'
-					? currentBoard.isMaintainer(eventPubkey)
-					: eventPubkey === currentBoard.author;
-				if (!authorized) {
-					console.debug('[CardEvent] rejected (unauthorized pubkey)', {
-						pubkey: eventPubkey.slice(0, 12) + '...',
-						boardId: currentBoard.id,
-					});
-					return;
-				}
+			if (!mayEdit(currentBoard)) {
+				console.debug('[CardEvent] rejected (unauthorized pubkey)', {
+					pubkey: eventPubkey.slice(0, 12) + '...',
+					boardId: currentBoard.id,
+				});
+				return;
 			}
 
 			// Archive tombstone: a newer archived version deletes the card; it never creates one
@@ -167,17 +158,12 @@ export async function handleCardEvent(
 			const stored = backgroundBoard?.findCardAndColumn?.(dTag)?.card;
 			if (stored) cardProps = parse(stored);
 			if (backgroundBoard) {
-				if (backgroundBoard.author && eventPubkey) {
-					const authorized = typeof backgroundBoard.isMaintainer === 'function'
-						? backgroundBoard.isMaintainer(eventPubkey)
-						: eventPubkey === backgroundBoard.author;
-					if (!authorized) {
-						console.debug('[CardEvent] rejected for background board (unauthorized pubkey)', {
-							pubkey: eventPubkey.slice(0, 12) + '...',
-							boardId: targetBoardId,
-						});
-						return;
-					}
+				if (!mayEdit(backgroundBoard)) {
+					console.debug('[CardEvent] rejected for background board (unauthorized pubkey)', {
+						pubkey: eventPubkey.slice(0, 12) + '...',
+						boardId: targetBoardId,
+					});
+					return;
 				}
 
 				boardStore.upsertCardToBackgroundBoard(targetBoardId, cardProps);

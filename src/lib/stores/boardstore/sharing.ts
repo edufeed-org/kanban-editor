@@ -8,6 +8,7 @@ import type { EventTemplate, Filter, NostrEvent } from 'nostr-tools';
 import * as nip19 from 'nostr-tools/nip19';
 import { publish, query } from '$lib/nostr/pool';
 import { currentSigner } from '$lib/nostr/signer.svelte';
+import { BoardStorage } from './storage.js';
 
 /** Newest event matching the filter, or null (stands in for NDK's fetchEvent). */
 const fetchLatest = async (filter: Filter): Promise<NostrEvent | null> =>
@@ -41,6 +42,8 @@ type HiddenBoardsRegistryV1 = {
 };
 
 const HIDDEN_BOARDS_KEY = 'nostr-kanban-hidden-boards-v1';
+// Addresses (30301:<owner>:<d>) of foreign boards the user took on: accepted, followed or opened by link
+const ACCEPTED_BOARDS_KEY = 'kanban-accepted-boards-v1';
 
 const FOLLOW_SET_D_TAG = 'kanban-boards';
 const LEFT_BOARDS_D_TAG = 'kanban-left-boards';
@@ -98,6 +101,55 @@ export class BoardSharingOperations {
 
     public static makeBoardAddress(boardId: string, boardAuthor: string): string {
         return `30301:${boardAuthor}:${boardId}`;
+    }
+
+    /** First use: every foreign board already stored in this browser counts as accepted. */
+    private static acceptedBoards(): string[] {
+        if (typeof window === 'undefined') return [];
+        try {
+            const raw = localStorage.getItem(ACCEPTED_BOARDS_KEY);
+            if (raw !== null) {
+                const list: unknown = JSON.parse(raw);
+                return Array.isArray(list) ? list.filter((a): a is string => typeof a === 'string') : [];
+            }
+            const me = authStore.getPubkey();
+            if (!me) return [];
+            const seeded = BoardStorage.getAllBoardsMetadata(BoardStorage.loadBoardIds())
+                .filter((b) => b.author && /^[0-9a-f]{64}$/.test(b.author) && b.author !== me)
+                .map((b) => this.makeBoardAddress(b.id, b.author!));
+            localStorage.setItem(ACCEPTED_BOARDS_KEY, JSON.stringify(seeded));
+            return seeded;
+        } catch {
+            return [];
+        }
+    }
+
+    /**
+     * A board someone shared with the user is shown as an invitation until it is accepted. Boards of an owner
+     * the user already took a board from need no step.
+     * shortcut: stored per browser, publish it like the left-boards list if a second device should know it
+     */
+    public static isBoardAccepted(boardId: string, boardAuthor?: string): boolean {
+        if (!boardAuthor) return true; // legacy entry without owner: nothing to decide on
+        return this.acceptedBoards().some((a) => a.split(':')[1] === boardAuthor);
+    }
+
+    public static acceptBoard(boardId: string, boardAuthor?: string): void {
+        if (!boardAuthor || typeof window === 'undefined') return;
+        const address = this.makeBoardAddress(boardId, boardAuthor);
+        const list = this.acceptedBoards();
+        if (!list.includes(address)) localStorage.setItem(ACCEPTED_BOARDS_KEY, JSON.stringify([...list, address]));
+    }
+
+    /** Declines an invitation: hidden here and, through the left-boards list, on the user's other devices. */
+    public static async declineBoard(boardId: string, boardAuthor?: string): Promise<void> {
+        this.hideBoard(boardId, boardAuthor, 'left');
+        if (!boardAuthor) return;
+        try {
+            await this.upsertLeftBoardsList(this.makeBoardAddress(boardId, boardAuthor), 'add');
+        } catch (error) {
+            console.warn('⚠️ declineBoard: Left-List Update fehlgeschlagen (best-effort):', error);
+        }
     }
 
     public static isBoardHidden(boardId: string, boardAuthor?: string): boolean {
@@ -841,8 +893,7 @@ export class BoardSharingOperations {
             // Suche nach Board Events (Kind 30301) wo currentUserPubkey als p-tag gelistet ist (Viewer/Editor)
             const boardEvents = await query({
                 kinds: [30301], // Board Events
-                '#p': [currentUserPubkey], // Nutzer muss als p-tag gelistet sein
-                limit: 50 // Limit für Performance
+                '#p': [currentUserPubkey] // Nutzer muss als p-tag gelistet sein
             });
             
             const sharedBoards: Array<{id: string; name: string; description?: string; createdAt: number; updatedAt?: number; lastAccessed?: number; hasUnseenChanges?: boolean; isShared: boolean; userRole: string; author?: string}> = [];
@@ -970,6 +1021,7 @@ export class BoardSharingOperations {
 
         // Wenn User explizit folgt, soll ein zuvor "verlassen"/"versteckt"es Board wieder sichtbar sein
         this.unhideBoard(boardId, boardAuthor);
+        this.acceptBoard(boardId, boardAuthor);
         
         try {
             // 1. Aktuelles Follow-Set des Users laden (NIP-51 Kind 30000)

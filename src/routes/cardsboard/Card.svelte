@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { safeColor } from "$lib/utils/nostrEvents.js";
 	import { boardStore, type CardItem } from "$lib/stores/kanbanStore.svelte.js";
 	import * as Card from "../../lib/components/ui/card/index.js";
 	import { Button } from "$lib/components/ui/button/index.js";
@@ -522,7 +523,7 @@
 	}
 	
 	function getCardColor(colorName: string | undefined): string {
-		return colorName ? `var(--color-${colorName})` : 'var(--muted)';
+		return safeColor(colorName) ? `var(--color-${colorName})` : 'var(--muted)';
 	}
 
 </script>

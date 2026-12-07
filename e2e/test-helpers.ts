@@ -326,9 +326,22 @@ export async function addEditor(page: Page, editor: Identity) {
 }
 
 /** Log in as `id` in a new browser context (empty localStorage) and open board `name` from the sidebar. */
-export async function openInNewSession(browser: Browser, id: Identity, name: string): Promise<Page> {
+/** Wait for the invitation to board `name` in the sidebar and accept it. */
+export async function acceptInvitation(page: Page, name: string) {
+  const invite = page.getByTestId('board-invitation').filter({ hasText: name });
+  await expect(invite).toBeVisible({ timeout: 20_000 });
+  await invite.getByRole('button', { name: `Einladung zu ${name} annehmen` }).click();
+  await expect(page.getByRole('complementary').getByRole('button', { name: new RegExp(`^${escapeRegex(name)}`) })).toBeVisible();
+}
+
+/**
+ * Log in as `id` in a fresh session (empty localStorage) and open board `name`.
+ * A shared board shows up as an invitation again there, because accepted boards are stored per browser.
+ */
+export async function openInNewSession(browser: Browser, id: Identity, name: string, shared = false): Promise<Page> {
   const page = await (await browser.newContext()).newPage();
   await loginAs(page, id);
+  if (shared) await acceptInvitation(page, name);
   await expect(page.getByRole('complementary').getByRole('button', { name: new RegExp(`^${escapeRegex(name)}`) })).toBeVisible({ timeout: 20_000 });
   await openBoardFromSidebar(page, name);
   return page;

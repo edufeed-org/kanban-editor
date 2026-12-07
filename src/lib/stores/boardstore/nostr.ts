@@ -125,13 +125,8 @@ export class NostrIntegration {
             const startTime = Date.now();
             console.log('[NostrIntegration] 🛰️ Fetching boards from Nostr for pubkey:', pubkey);
 
-            const ninetyDaysAgo = Math.floor((Date.now() - 90 * 24 * 60 * 60 * 1000) / 1000);
-            
-            const boardFilter = {
-                kinds: [30301],
-                authors: [pubkey],
-                since: ninetyDaysAgo // Nur Boards der letzten 90 Tage
-            };
+            // no `since`: the relay keeps one event per board, and an old board must still load on a new device
+            const boardFilter = { kinds: [30301], authors: [pubkey] };
 
             const boardEvents = await query(boardFilter, { requireRelay: true });
             
@@ -377,7 +372,17 @@ export class NostrIntegration {
 				'#a': boardRefs
             };
 
-            const cardEvents = await query(cardFilter);
+            // Relays cap a reply (newest first): page back with `until` until a page brings nothing new.
+            // shortcut: a first page under 100 events counts as complete, drop the check if a relay caps lower
+            const byId = new Map<string, NostrEvent>();
+            for (let until: number | undefined; ; ) {
+                const page = await query(until === undefined ? cardFilter : { ...cardFilter, until });
+                const fresh = page.filter((e) => !byId.has(e.id));
+                for (const e of fresh) byId.set(e.id, e);
+                if (fresh.length === 0 || (until === undefined && page.length < 100)) break;
+                until = Math.min(...[...byId.values()].map((e) => e.created_at));
+            }
+            const cardEvents = [...byId.values()];
 
             if (cardEvents.length === 0) {
                 console.log('[NostrIntegration] ℹ️ No cards found on Nostr for board:', board.id);
@@ -395,7 +400,8 @@ export class NostrIntegration {
             // 🔒 Same rule as the live card handler: only owner + maintainers (applied before the fold)
             const { visible, archived } = visibleCardEvents(
                 cardEvents,
-                (pk) => !board.author || !pk || board.isMaintainer(pk)
+                // a board without an owner only takes the current user's cards
+                (pk) => (board.author ? board.isMaintainer(pk) : pk === pubkey)
             );
 
             // Only winners the store accepted count: a stale legacy version that lost the fold, a hidden

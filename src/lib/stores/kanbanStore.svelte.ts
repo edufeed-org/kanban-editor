@@ -1289,10 +1289,8 @@ export class BoardStore {
         // - Tombstones (Owner-Delete) dürfen nie wieder sichtbar werden
         // - Hidden Boards (Leave/Unfollow) dürfen nicht zurückkommen
         // - Self-owned Boards dürfen nicht als "shared" in der Liste auftauchen
-        const sharedBoards = this.cachedSharedBoards
-            .filter(b => !isBoardTombstoned(b.id))
-            .filter(b => !BoardSharingOperations.isBoardHidden(b.id, b.author))
-            .filter(b => b.author !== currentUserPubkey);
+        const sharedBoards = this.visibleSharedBoards(currentUserPubkey)
+            .filter(b => BoardSharingOperations.isBoardAccepted(b.id, b.author));
         
         // ⚠️ FIXED: Do NOT trigger async loading here!
         // This causes state_unsafe_mutation when called from $derived
@@ -1308,6 +1306,38 @@ export class BoardStore {
             : sharedBoards;
         
         return filtered;
+    }
+
+    private visibleSharedBoards(currentUserPubkey: string) {
+        return this.cachedSharedBoards
+            .filter(b => !isBoardTombstoned(b.id))
+            .filter(b => !BoardSharingOperations.isBoardHidden(b.id, b.author))
+            .filter(b => b.author !== currentUserPubkey);
+    }
+
+    /** Invitations: boards shared with the user by an owner they have not accepted a board from yet. Newest first. */
+    public pendingSharedBoards() {
+        this.updateTrigger;
+        const currentUserPubkey = this.getCurrentUserPubkey();
+        if (!currentUserPubkey) return [];
+        return this.visibleSharedBoards(currentUserPubkey)
+            .filter(b => !BoardSharingOperations.isBoardAccepted(b.id, b.author))
+            .sort((a, b) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt));
+    }
+
+    public acceptSharedBoard(boardId: string): void {
+        const board = this.cachedSharedBoards.find(b => b.id === boardId);
+        if (!board) return;
+        BoardSharingOperations.acceptBoard(board.id, board.author);
+        this.triggerUpdate({ publish: false });
+    }
+
+    public async declineSharedBoard(boardId: string): Promise<void> {
+        const board = this.cachedSharedBoards.find(b => b.id === boardId);
+        if (!board) return;
+        this.cachedSharedBoards = this.cachedSharedBoards.filter(b => b.id !== boardId);
+        this.triggerUpdate({ publish: false });
+        await BoardSharingOperations.declineBoard(board.id, board.author);
     }
 
     /**
@@ -1329,7 +1359,7 @@ export class BoardStore {
      * mit p-tag des aktuellen Nutzers eintrifft, dessen Author != aktueller Nutzer ist.
      * Fügt das Board, falls noch nicht vorhanden, zu cachedSharedBoards hinzu und triggert ein UI-Update.
      */
-    public handleSharedBoardEvent(eventData: { id: string; name: string; description?: string; createdAt: number; updatedAt?: number; isShared: boolean; userRole: string; author?: string }): void {
+    public handleSharedBoardEvent(eventData: { id: string; name: string; description?: string; createdAt: number; updatedAt?: number; isShared: boolean; userRole: string; author?: string; accepted?: boolean }): void {
         // 🔒 Hard guards: niemals Boards re-injecten, die der User gelöscht/verlassen hat
         if (isBoardTombstoned(eventData.id)) {
             return;
@@ -1344,6 +1374,9 @@ export class BoardStore {
             // Eigene Boards dürfen nicht in den Shared-Cache gelangen (sonst Duplikate)
             return;
         }
+
+        // the user opened this board themselves (share link): no invitation step
+        if (eventData.accepted) BoardSharingOperations.acceptBoard(eventData.id, eventData.author);
 
         const exists = this.cachedSharedBoards.some(b => b.id === eventData.id);
         if (!exists) {
@@ -1404,6 +1437,8 @@ export class BoardStore {
             // 2️⃣ Lade Boards aus User's eigenem Follow-Set (VIEWER)
             const followedBoards = await BoardSharingOperations.loadFollowedBoardsFromNostr(currentUserPubkey);
             console.log(`✅ Follow-Set Boards: ${followedBoards.length}`);
+            // the user's own follow list: followed means accepted
+            for (const board of followedBoards) BoardSharingOperations.acceptBoard(board.id, board.author);
 
             // ⚠️ KRITISCH: Merge mit existierendem Cache, nicht ersetzen!
             // Sonst verlieren wir Boards, die via followerSub Events real-time hinzugefügt wurden

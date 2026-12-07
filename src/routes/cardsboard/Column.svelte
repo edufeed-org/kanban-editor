@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { safeColor } from '$lib/utils/nostrEvents.js';
 	import { broadcastCardDragState as broadcastDragState } from '$lib/utils/cardDragState.js';
 	import { flip } from 'svelte/animate';
 	import { dragHandleZone, dragHandle } from 'svelte-dnd-action';
@@ -337,7 +338,7 @@
    }
 
    function getCardColor(colorName: string | undefined): string {
-   		return colorName ? `var(--color-${colorName})` : 'var(--muted)';
+   		return safeColor(colorName) ? `var(--color-${colorName})` : 'var(--muted)';
    }
 
 	function handleRenameChange() {

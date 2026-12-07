@@ -1,6 +1,6 @@
 # 📊 Test Suite Status Report
 
-**Letzte Aktualisierung:** 01.12.2026 (Issue-Tracker-Karten, Review-Fixes und Drop-Payload `dropPayload.spec.ts`: neue Unit-Tests in `gitIssues.spec.ts`, `issueInbox.svelte.spec.ts`, `kanbanStore.tracker.spec.ts`, `snapshot.spec.ts`, `toolExecutor.spec.ts`; 40 Playwright-Tests, alle bestanden; Board-Art-Dialog: `loadUserRepos` in `gitIssues.spec.ts`, `createBoard`-Optionen in `kanbanStore.tracker.spec.ts`; Vitest 72 Dateien, 848 bestanden, 1 uebersprungen; neu `toolSystemPrompt.spec.ts` (Tracker-Text nicht im KI-Prompt), `oerContextTool.spec.ts`; Review-Fixes Board-Dialog: `gitIssues.spec.ts` (unsicheres Grasp-Relay), neu `kanbanStore.createBoard.svelte.spec.ts`)
+**Letzte Aktualisierung:** 07.12.2026 (Einladungen fuer geteilte Boards: `board-sharing.spec.ts` nimmt die Einladung an, neu Annehmen uebersteht Reload und Ablehnen bleibt nach Reload weg; 42 Playwright-Tests, alle bestanden; Vitest 72 Dateien, 856 bestanden, 1 uebersprungen. Davor 01.12.2026: Issue-Tracker-Karten, Review-Fixes und Drop-Payload `dropPayload.spec.ts`: neue Unit-Tests in `gitIssues.spec.ts`, `issueInbox.svelte.spec.ts`, `kanbanStore.tracker.spec.ts`, `snapshot.spec.ts`, `toolExecutor.spec.ts`; 40 Playwright-Tests, alle bestanden; Board-Art-Dialog: `loadUserRepos` in `gitIssues.spec.ts`, `createBoard`-Optionen in `kanbanStore.tracker.spec.ts`; Vitest 72 Dateien, 848 bestanden, 1 uebersprungen; neu `toolSystemPrompt.spec.ts` (Tracker-Text nicht im KI-Prompt), `oerContextTool.spec.ts`; Review-Fixes Board-Dialog: `gitIssues.spec.ts` (unsicheres Grasp-Relay), neu `kanbanStore.createBoard.svelte.spec.ts`)
 **Status:** Vollstaendig funktional (voller Playwright-Lauf einmal gruen am 01.12.2026 + svelte-check gruen)
 
 ## 🎯 Test-Übersicht
@@ -8,11 +8,11 @@
 | Kategorie | Status | Tests | Tool |
 |-----------|--------|--------|------|
 | **Vitest (Unit+Integration)** | ✅ Aktiv | 849 (848 passed, 1 skipped) | Vitest |
-| **E2E Tests** | ✅ Aktiv | 40 (40 passed) | Playwright |
+| **E2E Tests** | ✅ Aktiv | 42 (42 passed) | Playwright |
 | **Coverage** | ✅ 95% | - | Phase 1.5 Complete |
 
 **Letzter Vitest-Lauf:** `pnpm vitest run` → `Test Files 72 passed (72)`, `Tests 848 passed | 1 skipped (849)`
-**Letzter E2E-Lauf:** `pnpm run test:e2e` → `40 passed` (1 voller Lauf am 01.12.2026)
+**Letzter E2E-Lauf:** `pnpm run test:e2e` → `42 passed` (1 voller Lauf am 07.12.2026)
 
 > Voller Projektlauf ist historisch weiter in diesem Dokument referenziert; fuer den aktuellen Fix wurde zusaetzlich ein gezielter Regressionstest fuer Markdown/TipTap-Zeilenumbrueche aufgenommen.
 
@@ -299,7 +299,7 @@ jeder Test nutzt einen eigenen Browser-Context und eine frische Identitaet (`new
 |-------|-------|-----------|
 | `e2e/auth-flows.spec.ts` | 10 | NIP-07/nsec-Login, nsec nur in sessionStorage, Logout, Session-Ablauf, manipulierte Session wird verworfen |
 | `e2e/board-with-auth.spec.ts` | 15 | Board-Zugriff, Karten (anlegen, kommentieren, bearbeiten, per Tastatur verschieben, Reload), Spalten (Zaehlung, anlegen, zwei schnelle Adds in neuer Session), Persistenz ueber Sessions (vom Relay), Aenderung kurz vor Reload (auch bei ganz neuem Board) erreicht andere Sessions und bleibt auf der neu geladenen Seite, zweite Session legt kein zweites "Mein erstes Board" an |
-| `e2e/board-sharing.spec.ts` | 12 | Owner laedt Editor ein, Spalten-Steuerung nur fuer Owner, Viewer nur lesend, Demo-Board anonym, zwei Editoren gleichzeitig, Bearbeiten/Verschieben hin und zurueck, Spalte umbenennen (Karten folgen), Karten-Tombstone, Kommentare (NIP-22) zwischen Nutzern, Einladungsfehler, offener Dialog behaelt Eingabe bei Fremd-Update (unberuehrte Felder folgen), Board-Steuerung nicht als disabled gemeldet, Listen-Zonen enthalten nur Listeneintraege |
+| `e2e/board-sharing.spec.ts` | 14 | Geteiltes Board kommt als Einladung (Annehmen uebersteht Reload, Ablehnen bleibt nach Reload weg), Owner laedt Editor ein, Spalten-Steuerung nur fuer Owner, Viewer nur lesend, Demo-Board anonym, zwei Editoren gleichzeitig, Bearbeiten/Verschieben hin und zurueck, Spalte umbenennen (Karten folgen), Karten-Tombstone, Kommentare (NIP-22) zwischen Nutzern, Einladungsfehler, offener Dialog behaelt Eingabe bei Fremd-Update (unberuehrte Felder folgen), Board-Steuerung nicht als disabled gemeldet, Listen-Zonen enthalten nur Listeneintraege |
 | `e2e/issue-tracker.spec.ts` | 2 | Owner verknuepft ein Repo (ungueltiger Link zeigt Fehler), Inbox zeigt nur offene Issues, Legen per Menue (Karte mit Badge "offen", Inbox zaehlt runter), Reload, Besucher ohne Login sieht die Karte, aber keine Inbox; geloeschtes und neu gelegtes Issue gewinnt nach Reload und in frischer Session gegen den Tombstone. Ziehen aus der Inbox nicht abgedeckt (Playwright-Mausdrag startet in svelte-dnd-action hier nicht) |
 
 **Ehemals fixme (behoben 26.11.2026, Tests laufen normal):** manipulierte Session, verzoegerter Publish vor

@@ -8,6 +8,7 @@ import {
     openEditorsDialog,
     openBoardFromSidebar,
     openInNewSession,
+    acceptInvitation,
     addCard,
     openCard,
     closeCardDialog,
@@ -40,7 +41,7 @@ async function sharedBoard(browser: Browser, name: string, editorCount = 1) {
     const editors: Page[] = [];
     for (const e of editorIds) {
         const page = await userPage(browser, e);
-        await expect(page.getByRole('complementary').getByRole('button', { name: new RegExp(`^${name}`) })).toBeVisible(SYNC);
+        await acceptInvitation(page, name);
         await openBoardFromSidebar(page, name);
         editors.push(page);
     }
@@ -123,6 +124,46 @@ test.describe('Board Sharing - Permission System', () => {
         const dialog = viewer.getByRole('dialog');
         await expect(dialog.getByPlaceholder('Kartentitel eingeben...')).toBeDisabled();
         await expect(dialog.getByRole('button', { name: 'Karte löschen' })).toHaveCount(0);
+    });
+
+    test('Geteiltes Board erscheint als Einladung; Annehmen übersteht Reload', async ({ browser }) => {
+        const name = uniqueName('Invite');
+        const owner = await userPage(browser, newIdentity());
+        await createBoard(owner, name);
+        const editorId = newIdentity();
+        await addEditor(owner, editorId);
+
+        const editor = await userPage(browser, editorId);
+        const list = editor.getByRole('complementary');
+        await expect(editor.getByTestId('board-invitation').filter({ hasText: name })).toBeVisible(SYNC);
+        // Not in the board list until accepted
+        await expect(editor.getByTestId('board-list-item').filter({ hasText: name })).toHaveCount(0);
+
+        await acceptInvitation(editor, name);
+        await editor.reload();
+        await expect(list.getByRole('button', { name: new RegExp(`^${name}`) })).toBeVisible(SYNC);
+        await expect(editor.getByTestId('board-invitation').filter({ hasText: name })).toHaveCount(0);
+    });
+
+    test('Abgelehnte Einladung bleibt nach Reload weg', async ({ browser }) => {
+        const name = uniqueName('Decline');
+        const owner = await userPage(browser, newIdentity());
+        await createBoard(owner, name);
+        const editorId = newIdentity();
+        await addEditor(owner, editorId);
+
+        const editor = await userPage(browser, editorId);
+        const invite = editor.getByTestId('board-invitation').filter({ hasText: name });
+        await expect(invite).toBeVisible(SYNC);
+        await invite.getByRole('button', { name: `Einladung zu ${name} ablehnen` }).click();
+        await expect(invite).toHaveCount(0);
+
+        await editor.reload();
+        await expect(editor.getByRole('complementary').getByRole('button', { name: /^Neues Board/ })).toBeVisible();
+        // give the relay time to deliver the share again
+        await editor.waitForTimeout(5_000);
+        await expect(invite).toHaveCount(0);
+        await expect(editor.getByTestId('board-list-item').filter({ hasText: name })).toHaveCount(0);
     });
 
     test('Demo-Board erlaubt alle Operationen für anonyme Benutzer', async ({ page }) => {
@@ -240,8 +281,8 @@ test.describe('Board Sharing - Multi-User Collaboration', () => {
         await expect(card(owner, 'Bleibt')).toBeVisible();
 
         // Fresh sessions (empty localStorage) read the relay: the tombstone must be there
-        for (const id of [ownerId, editorIds[0]]) {
-            const fresh = await openInNewSession(browser, id, name);
+        for (const [id, shared] of [[ownerId, false], [editorIds[0], true]] as const) {
+            const fresh = await openInNewSession(browser, id, name, shared);
             await expect(card(fresh, 'Bleibt')).toBeVisible(SYNC);
             await expect(card(fresh, 'Weg damit')).toHaveCount(0);
         }

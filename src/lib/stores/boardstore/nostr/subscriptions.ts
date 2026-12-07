@@ -10,6 +10,7 @@ import { handleDeletionEvent } from './handlers/deletion.js';
 import { BoardSharingOperations } from '../sharing.js';
 import { isBoardTombstoned } from '../deletedBoards.js';
 import { BoardStorage } from '../storage.js';
+import { nostrEventToBoard } from '../../../utils/nostrEvents.js';
 
 /**
  * Options for long-lived subscriptions: NDK resubscribed after every reconnect, so never give up
@@ -78,6 +79,11 @@ export function shouldToastNewSharedBoard(args: {
 		BoardSharingOperations.isBoardHidden(boardId, boardAuthor) ||
 		BoardSharingOperations.isBoardHidden(boardId)
 	) {
+		return false;
+	}
+
+	// An invitation is shown in the board list, not announced
+	if (!BoardSharingOperations.isBoardAccepted(boardId, boardAuthor)) {
 		return false;
 	}
 
@@ -234,30 +240,8 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 				userRole = 'editor';
 			}
 
-			const columnTags = event.tags.filter((t: any) => t[0] === 'col');
-			const columns = columnTags.map((t: any) => ({
-				id: t[1],
-				name: t[2] || 'Column',
-				color: t[4] || undefined,
-				cards: [],
-			}));
-
-			const boardProps = {
-				id: dTag,
-				eventId: event.id,
-				name: title,
-				description: description || undefined,
-				columns,
-				author: canonicalOwner,
-				maintainers: pTagsAll.filter((p: string) => p !== canonicalOwner),
-				createdAt: event.created_at ? unixSecondsToMs(event.created_at) : Date.now(),
-				// ⚡ v4.4 FIX: updatedAt MUSS vom Event-Timestamp kommen!
-				// VORHER: undefined → Board constructor fallback = generateTimestamp() = NOW
-				// → LWW-Check blockierte ALLE zukünftigen Owner-Events permanent!
-				updatedAt: event.created_at
-					? new Date(unixSecondsToMs(event.created_at)).toISOString()
-					: undefined,
-			};
+			// Same parser as the board handler: a hand-built subset here once wiped tags and repo links
+			const boardProps = nostrEventToBoard(event);
 
 			// 🔒 A local board with this d-tag belongs to its stored author: nobody else may overwrite it,
 			// and the owner only with a newer event (LWW, as in handlers/board.ts).
@@ -270,7 +254,9 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 				!localBoard?.updatedAt ||
 				unixSecondsToMs(event.created_at) > unknownTimestampToMs(localBoard.updatedAt);
 
-			if (isNewer && typeof boardStore?.upsertBoardFromNostr === 'function') {
+			// An invitation is only listed: nothing is stored until the user accepts it (a board already stored is updated)
+			const accepted = !!localBoard || BoardSharingOperations.isBoardAccepted(dTag, canonicalOwner);
+			if (isNewer && accepted && typeof boardStore?.upsertBoardFromNostr === 'function') {
 				boardStore.upsertBoardFromNostr(boardProps);
 			}
 
@@ -322,14 +308,6 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 			const boardId = dTag.replace('board-followers-', '');
 			const boardAuthor = event.pubkey;
 
-			console.log(
-				`🔔 Kind 30000 Follow Set Event erhalten: Board ${boardId} vom Author ${boardAuthor}`
-			);
-			console.log(
-				`📋 Viewer Liste im Event:`,
-				event.tags.filter((t: any) => t[0] === 'p').map((t: any) => t[1])
-			);
-
 			processedEvents.add(event.id);
 
 			try {
@@ -341,24 +319,14 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 						),
 						new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), 1000)),
 					])) as any;
-
-					if (boardEvent) {
-						console.log(`✅ Board ${boardId} gefetcht nach Follow Set`);
-					} else {
-						console.log(
-							`ℹ️ Board ${boardId} nicht sofort verfügbar - kommt via normale Subscription`
-						);
-					}
 				} catch {
-					console.log(`ℹ️ Board ${boardId} Fetch Timeout - kommt via normale Subscription`);
+					// timeout: the board arrives through the normal subscription
 				}
 
 				if (boardEvent) {
 					const eventDTag = boardEvent.tags.find((t: any) => t[0] === 'd')?.[1];
 					const title = boardEvent.tags.find((t: any) => t[0] === 'title')?.[1];
 					const description = boardEvent.tags.find((t: any) => t[0] === 'description')?.[1];
-
-					console.log(`📦 Board Event Details: id=${eventDTag}, title=${title}`);
 
 					if (eventDTag && title) {
 						const pTags = boardEvent.tags
@@ -373,8 +341,6 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 						if (currentUserPubkey && pTags.includes(currentUserPubkey)) {
 							userRole = 'editor';
 						}
-
-						console.log(`👤 Bestimmte Role: ${userRole} (p-tags: ${pTags.length})`);
 
 						if (typeof boardStore?.handleSharedBoardEvent === 'function') {
 							boardStore.handleSharedBoardEvent({
@@ -391,7 +357,6 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 								userRole,
 								author: boardAuthor,
 							});
-							console.log(`✅ Board zu Shared Cache hinzugefügt: ${title} (${userRole})`);
 						}
 
 						try {
@@ -407,9 +372,6 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 								toast.success('Neues Board geteilt', {
 									description: `${ownerShort} hat "${title}" mit dir als ${userRole} geteilt`,
 								});
-								console.log(`🎉 Toast angezeigt: Board ${title} (${userRole})`);
-							} else {
-								console.log(`ℹ️ Board ${title} existiert bereits in Liste`);
 							}
 						} catch {
 							// Toast best-effort
@@ -420,8 +382,6 @@ export function subscribeToUpdates(args: SubscribeToUpdatesArgs): Subscription {
 							`⚠️ Board Event fehlen kritische Tags: dTag=${eventDTag}, title=${title}`
 						);
 					}
-				} else {
-					console.warn(`❌ Board Event konnte nach 3 Versuchen nicht geholt werden`);
 				}
 			} catch (fetchErr) {
 				console.warn(

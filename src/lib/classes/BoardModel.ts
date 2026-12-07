@@ -429,11 +429,7 @@ export class Board {
      * @returns true wenn pubkey Editor-Rechte hat
      */
     isEditor(pubkey?: string): boolean {
-        if (!pubkey) return false;
-        // Owner (author) ist automatisch Editor
-        if (pubkey === this.author) return true;
-        // Prüfe Maintainer-Liste
-        return this.maintainers.includes(pubkey);
+        return this.isMaintainer(pubkey);
     }
 
     /**

@@ -236,7 +236,7 @@ export function nostrEventToBoard(event: NostrEvent): BoardProps {
   const columns: ColumnProps[] = colTags.map(colTag => ({
     id: colTag[1],
     name: colTag[2] || 'Untitled',
-    color: colTag[4] || undefined,
+    color: safeColor(colTag[4]),
     cards: [],
   }));
 
@@ -344,6 +344,26 @@ export function trackerCardId(boardId: string, issueId: string): string {
   return `${boardId}-${issueId}`;
 }
 
+/** A colour name ends up in a style attribute (`var(--color-<name>)`): anything but a plain token is dropped. */
+export function safeColor(color: string | undefined): string | undefined {
+  return color && /^[a-z0-9-]+$/i.test(color) ? color : undefined;
+}
+
+/**
+ * Time of a card version (ms): the `ts` tag, else created_at. `ts` is set by the signer, so it counts at most
+ * up to the second after created_at (which relays bound): a wrong clock cannot make a version win for long.
+ */
+export function cardEventTimeMs(e: Pick<NostrEvent, 'tags' | 'created_at'>): number {
+  const ts = parseInt(e.tags?.find(t => t[0] === 'ts')?.[1] ?? '', 10);
+  if (!(Number.isFinite(ts) && ts > 0)) return (e.created_at || 0) * 1000;
+  return e.created_at ? Math.min(ts, (e.created_at + 1) * 1000) : ts;
+}
+
+/** Last-write-wins for card versions: the later time wins; on a tie the larger event id (or any id over none). */
+export function versionWins(incomingMs: number, incomingId = '', currentMs: number, currentId = ''): boolean {
+  return incomingMs > currentMs || (incomingMs === currentMs && (!currentId || incomingId > currentId));
+}
+
 export type ParsedCard = CardProps & {
   columnName?: string;
   /** legacy `col_label`: column fallback when `s` misses */
@@ -376,11 +396,7 @@ export function isArchivedCardEvent(e: Pick<NostrEvent, 'tags'>): boolean {
  * lexicographically larger event id wins (same rule as the live card handler).
  */
 export function foldCardEvents(events: NostrEvent[]): NostrEvent[] {
-  const time = (e: NostrEvent) => {
-    const ts = parseInt(e.tags?.find(t => t[0] === 'ts')?.[1] ?? '', 10);
-    return Number.isFinite(ts) && ts > 0 ? ts : e.created_at * 1000;
-  };
-  const newer = (a: NostrEvent, b: NostrEvent) => time(a) > time(b) || (time(a) === time(b) && a.id > b.id);
+  const newer = (a: NostrEvent, b: NostrEvent) => versionWins(cardEventTimeMs(a), a.id, cardEventTimeMs(b), b.id);
   const best = new Map<string, NostrEvent>();
   const bestOwn = new Map<string, NostrEvent>(); // newest version carrying our `ts` tag
   for (const e of events) {
@@ -475,15 +491,14 @@ export function nostrEventToCard(event: NostrEvent): ParsedCard {
   const rank = rankRaw !== undefined ? parseInt(rankRaw, 10) : undefined;
 
   // Millisecond timestamp (custom tag) for deterministic LWW.
-  const updatedAtMsRaw = parseInt(tag('ts') ?? '', 10);
-  const updatedAtMs = Number.isFinite(updatedAtMsRaw) && updatedAtMsRaw > 0 ? updatedAtMsRaw : undefined;
+  const updatedAtMs = parseInt(tag('ts') ?? '', 10) > 0 ? cardEventTimeMs(event) : undefined;
 
   return {
     id,
     eventId: event.id,
     heading,
     content,
-    color: tag('color'),
+    color: safeColor(tag('color')),
     image: tag('image'),
     authorName: tag('name'),
     labels: labels.length > 0 ? labels : undefined,

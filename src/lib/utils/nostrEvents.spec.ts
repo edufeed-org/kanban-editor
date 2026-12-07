@@ -755,3 +755,24 @@ describe('issue tracker cards', () => {
         expect(trackerCardId('b1', 'e1')).toBe('b1-e1');
     });
 });
+
+describe('untrusted tag values', () => {
+  const base = { id: 'e', pubkey: 'p'.repeat(64), sig: 's', content: '' };
+  const evil = 'x);position:fixed;inset:0;background:url(https://evil/p.png';
+
+  it('drops a colour that is not a plain token (it ends up in a style attribute)', () => {
+    const card = nostrEventToCard({ ...base, kind: 30302, created_at: 1, tags: [['d', 'c'], ['color', evil]] } as any);
+    expect(card.color).toBeUndefined();
+    const board = nostrEventToBoard({ ...base, kind: 30301, created_at: 1, tags: [['d', 'b'], ['col', 'c1', 'A', '0', evil], ['col', 'c2', 'B', '1', 'blue-2']] } as any);
+    expect(board.columns!.map(c => c.color)).toEqual([undefined, 'blue-2']);
+  });
+
+  it('a ts far ahead of created_at does not win the fold', () => {
+    const v = (id: string, created_at: number, ts: number) =>
+      ({ ...base, id, kind: 30302, created_at, tags: [['d', 'c'], ['ts', String(ts)]] }) as any;
+    const skewed = v('skewed', 1000, 9_999_999_999_000); // clock far ahead
+    const later = v('later', 2000, 2_000_000);
+    expect(foldCardEvents([skewed, later]).map(e => e.id)).toEqual(['later']);
+    expect(nostrEventToCard(skewed).updatedAtMs).toBe(1_001_000);
+  });
+});

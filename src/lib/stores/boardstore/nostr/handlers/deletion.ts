@@ -2,7 +2,7 @@ import { BoardStorage } from '../../storage.js';
 import { authStore } from '../../../authStore.svelte.js';
 import { saveProcessedDeletions } from '../deletionEventsCache.js';
 import { saveCommentsToStorage } from '../commentCache.js';
-import { capDeletionMs, unixSecondsToMs } from '../time.js';
+import { capDeletionMs, unixSecondsToMs, unknownTimestampToMs } from '../time.js';
 
 export type DeletionEventHandlerContext = {
 	processedEvents: Set<string>;
@@ -150,6 +150,11 @@ export async function handleDeletionEvent(
 
 					// Optional extra safety: if card has an author, require it to match.
 					if (result.card?.author && result.card.author !== cardAuthor) {
+						continue;
+					}
+
+					// NIP-09 removes one signer's version: a version edited after the delete stays
+					if (unknownTimestampToMs(result.card.updatedAt) > deleteTime) {
 						continue;
 					}
 
