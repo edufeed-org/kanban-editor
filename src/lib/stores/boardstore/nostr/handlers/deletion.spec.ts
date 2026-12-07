@@ -195,6 +195,24 @@ describe('handleDeletionEvent (Kind 5) authorization + safety', () => {
 		expect((BoardStorage as any).deleteBoard).not.toHaveBeenCalled();
 	});
 
+	it('keeps a card that was edited after the deletion (NIP-09 removes one signer\'s version)', async () => {
+		const ctx = createCtx();
+		const boardStore = createBoardStoreMock({
+			findCardResult: { card: { id: 'card-123', author: 'pubkey-target', updatedAt: new Date().toISOString() }, column: { id: 'col-1' } },
+		});
+		const deletionEvent = {
+			id: 'del-old',
+			kind: 5,
+			pubkey: 'pubkey-target',
+			created_at: Math.floor(Date.now() / 1000) - 3600,
+			tags: [['a', '30302:pubkey-target:card-123']],
+		};
+
+		await handleDeletionEvent(ctx as any, deletionEvent as any, boardStore as any);
+
+		expect(boardStore.deleteCardFromNostr).not.toHaveBeenCalled();
+	});
+
 	it('does not mark a card deletion processed when the card is on another board, so a replay applies it', async () => {
 		const ctx = createCtx();
 		const deletionEvent = {

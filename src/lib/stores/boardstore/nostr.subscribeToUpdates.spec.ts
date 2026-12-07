@@ -8,6 +8,7 @@ import { cardToNostrEvent } from '$lib/utils/nostrEvents';
 import { NostrIntegration } from './nostr';
 import { liveEvents } from './nostr/subscriptions.js';
 import { BoardStorage } from './storage.js';
+import { BoardSharingOperations } from './sharing.js';
 
 const sk = generateSecretKey();
 const me = getPublicKey(sk);
@@ -198,5 +199,49 @@ describe('NostrIntegration.loadCardsForBoard()', () => {
 		await n.loadCardsForBoard(board, (c) => (loaded.push(c), true));
 
 		expect(loaded.map((c) => c.id)).toEqual(['card-mine']);
+	});
+
+	it('a board shared with me keeps its tags and repo links (same parser as the board handler)', async () => {
+		const n = integration();
+		const boardStore = { upsertBoardFromNostr: vi.fn() };
+		n.subscribeToUpdates(makeBoard('board-own'), boardStore);
+
+		const ownerKey = generateSecretKey();
+		vi.spyOn(BoardSharingOperations, 'isBoardAccepted').mockReturnValue(true);
+		const event = finalizeEvent(
+			{
+				kind: 30301,
+				created_at: Math.floor(Date.now() / 1000),
+				content: '',
+				tags: [['d', 'shared-x'], ['title', 'Shared'], ['p', me], ['t', 'math'], ['repo', '30617:abc:repo'], ['col', 'c1', 'A', '0']]
+			},
+			ownerKey
+		);
+		const idx = vi.mocked(pool.subscription).mock.calls.findIndex(([, f]: any) => f?.kinds?.[0] === 30301 && f['#p']);
+		subjects[idx].next(event);
+		await vi.waitFor(() => expect(boardStore.upsertBoardFromNostr).toHaveBeenCalled());
+		expect(boardStore.upsertBoardFromNostr.mock.calls[0][0]).toMatchObject({
+			id: 'shared-x',
+			author: event.pubkey,
+			maintainers: [me],
+			tags: ['math'],
+			repos: [{ coord: '30617:abc:repo' }]
+		});
+	});
+
+	it('a board from an owner the user has not accepted is listed as an invitation, not stored', async () => {
+		const n = integration();
+		const boardStore = { upsertBoardFromNostr: vi.fn(), handleSharedBoardEvent: vi.fn() };
+		n.subscribeToUpdates(makeBoard('board-own'), boardStore);
+
+		vi.spyOn(BoardSharingOperations, 'isBoardAccepted').mockReturnValue(false);
+		const event = finalizeEvent(
+			{ kind: 30301, created_at: Math.floor(Date.now() / 1000), content: '', tags: [['d', 'spam-x'], ['title', 'Spam'], ['p', me]] },
+			generateSecretKey()
+		);
+		const idx = vi.mocked(pool.subscription).mock.calls.findIndex(([, f]: any) => f?.kinds?.[0] === 30301 && f['#p']);
+		subjects[idx].next(event);
+		await vi.waitFor(() => expect(boardStore.handleSharedBoardEvent).toHaveBeenCalled());
+		expect(boardStore.upsertBoardFromNostr).not.toHaveBeenCalled();
 	});
 });

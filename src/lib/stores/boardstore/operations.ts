@@ -8,7 +8,7 @@ import type { NostrIntegration } from './nostr.js';
 import { BoardStorage } from './storage.js';
 import { cardTombstoneTime, clearCardTombstone } from './deletedCards.js';
 import { unknownTimestampToMs } from './nostr/time.js';
-import { nostrEventToCard, visibleCardEvents } from '../../utils/nostrEvents.js';
+import { nostrEventToCard, versionWins, visibleCardEvents } from '../../utils/nostrEvents.js';
 import type { NostrEvent } from 'nostr-tools';
 
 export type SyncBoardStateStrategy = 'defensive-merge' | 'hard-fail';
@@ -600,18 +600,9 @@ export class BoardOperations {
     ): boolean {
         console.log(`📥 upsertCardFromNostr: ${cardProps.heading || cardProps.id}`);
 
-        const toTimestampMs = (value: unknown): number => {
-            if (value === null || value === undefined) return 0;
-            if (typeof value === 'number' && Number.isFinite(value)) {
-                // Heuristik: < 1e12 = Sekunden (unix) → ms
-                return value < 1_000_000_000_000 ? value * 1000 : value;
-            }
-            if (typeof value === 'string') {
-                const parsed = new Date(value).getTime();
-                return Number.isFinite(parsed) ? parsed : 0;
-            }
-            return 0;
-        };
+        // createdAt of a parsed event is in unix seconds, everything else in ms or ISO
+        const toTimestampMs = (value: unknown): number =>
+            typeof value === 'number' && value < 1_000_000_000_000 ? value * 1000 : unknownTimestampToMs(value);
 
         // Deleted here: only a version newer than the delete brings the card back (same rule as a tombstone event)
         const deletedAt = cardProps?.id ? cardTombstoneTime(board.id, cardProps.id) : undefined;
@@ -669,30 +660,9 @@ export class BoardOperations {
                 || toTimestampMs((existingCard as any).createdAt);
 
             if (localTimeMs > 0 && incomingTimeMs > 0) {
-                if (incomingTimeMs < localTimeMs) {
-                    console.log(
-                        `⏭️ LWW: Skip older card update ${cardProps.id} (incoming ${incomingTimeMs} < local ${localTimeMs})`
-                    );
+                if (!versionWins(incomingTimeMs, cardProps.eventId, localTimeMs, existingCard.eventId)) {
+                    console.log(`⏭️ LWW: Skip card update ${cardProps.id} (incoming ${incomingTimeMs}, local ${localTimeMs})`);
                     return true;
-                }
-
-                if (incomingTimeMs === localTimeMs) {
-                    const localEventId = (existingCard as any).eventId as string | undefined;
-                    const incomingEventId = (cardProps as any).eventId as string | undefined;
-
-                    // Deterministischer Tie-Break: höhere eventId gewinnt (analog zu handler/card.ts)
-                    if (localEventId && incomingEventId && incomingEventId <= localEventId) {
-                        console.log(
-                            `⏭️ LWW: Skip tie-break update ${cardProps.id} (incoming eventId <= local eventId)`
-                        );
-                        return true;
-                    }
-                    if (localEventId && !incomingEventId) {
-                        console.log(
-                            `⏭️ LWW: Skip update ${cardProps.id} (local has eventId, incoming missing eventId at same timestamp)`
-                        );
-                        return true;
-                    }
                 }
             } else if (localTimeMs > 0 && incomingTimeMs === 0) {
                 // Incoming hat keinen Timestamp → niemals einen validen lokalen Stand überschreiben.
@@ -794,8 +764,9 @@ export class BoardOperations {
         if (!local) return false;
         const incomingMs = unknownTimestampToMs(tombstone.updatedAt);
         const localMs = unknownTimestampToMs(local.card.updatedAt);
-        if (incomingMs < localMs) return false;
-        if (incomingMs === localMs && (local.card.eventId ?? '') > (tombstone.eventId ?? '')) return false;
+        // the tombstone also wins against the card rebuilt from itself (same time, same id)
+        const same = incomingMs === localMs && (local.card.eventId ?? '') === (tombstone.eventId ?? '');
+        if (!same && !versionWins(incomingMs, tombstone.eventId, localMs, local.card.eventId)) return false;
         local.column.deleteCard(tombstone.id!);
         return true;
     }

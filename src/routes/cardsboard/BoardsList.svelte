@@ -29,7 +29,7 @@
         UserPlusIcon, LinkIcon, PencilIcon, EyeIcon, BookIcon, InfoIcon,
         GlobeIcon, SendIcon, SquarePlusIcon, TrashIcon,
         LoaderIcon, CircleIcon, SearchIcon, Share2Icon, UsersIcon, HouseIcon, 
-        CircleQuestionMarkIcon} from '@lucide/svelte/icons';
+        CircleQuestionMarkIcon, CheckIcon, XIcon} from '@lucide/svelte/icons';
     import LiaScriptExportDialog from '$lib/components/LiaScriptExportDialog.svelte';
     import PublishToEdufeedDialog from './PublishToEdufeedDialog.svelte';
     import FAQDialog from './FAQDialog.svelte';
@@ -177,6 +177,13 @@
         }
         previousDialogState = settingsDialogOpen;
     });
+
+    // Einladungen: geteilte Boards von Ownern, von denen der Nutzer noch kein Board angenommen hat
+    let pendingBoards = $derived.by(() => {
+        boardStore.updateTrigger;
+        return boardStore.pendingSharedBoards();
+    });
+    let showAllPending = $state(false);
 
     // Abgeleitete Boards-Liste (mit Filterung + geteilte Boards)
     let filteredBoards = $derived.by(() => {
@@ -777,6 +784,50 @@
             />
         </div>
     </div>
+
+    {#if pendingBoards.length > 0}
+        <section class="flex-shrink-0 space-y-1" aria-label="Einladungen">
+            <h3 class="text-xs font-semibold text-muted-foreground">Einladungen ({pendingBoards.length})</h3>
+            {#each showAllPending ? pendingBoards : pendingBoards.slice(0, 10) as invite (invite.id)}
+                <div
+                    data-testid="board-invitation"
+                    class="flex items-center gap-1 rounded-md border border-dashed border-border px-2 py-1 text-sm"
+                >
+                    <div class="min-w-0 flex-1">
+                        <div class="truncate font-medium">{invite.name}</div>
+                        <div class="truncate text-xs text-muted-foreground">
+                            von {authStore.getDisplayNameForPubkey(invite.author ?? '')}
+                        </div>
+                    </div>
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        class="h-7 w-7"
+                        title="Annehmen"
+                        aria-label={`Einladung zu ${invite.name} annehmen`}
+                        onclick={() => boardStore.acceptSharedBoard(invite.id)}
+                    >
+                        <CheckIcon class="h-4 w-4" />
+                    </Button>
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        class="h-7 w-7"
+                        title="Ablehnen"
+                        aria-label={`Einladung zu ${invite.name} ablehnen`}
+                        onclick={() => boardStore.declineSharedBoard(invite.id)}
+                    >
+                        <XIcon class="h-4 w-4" />
+                    </Button>
+                </div>
+            {/each}
+            {#if pendingBoards.length > 10 && !showAllPending}
+                <Button variant="link" size="sm" class="h-6 px-0" onclick={() => (showAllPending = true)}>
+                    Alle {pendingBoards.length} anzeigen
+                </Button>
+            {/if}
+        </section>
+    {/if}
 
     <!-- Boards-Liste -->
     <div class="flex-1 overflow-y-auto space-y-2 min-h-0">

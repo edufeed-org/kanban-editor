@@ -9,7 +9,7 @@
  * - Maintainer-Card-Update wird angewendet
  * - Fremder Pubkey wird verworfen
  * - Background-Board-Sync respektiert den Guard
- * - Lokale Boards ohne author → Guard übersprungen
+ * - Boards ohne author → nur Events des angemeldeten Nutzers
  */
 
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
@@ -178,25 +178,23 @@ describe('handleCardEvent Authorization Guard', () => {
 		expect(boardStore.upsertCardToBackgroundBoard).not.toHaveBeenCalled();
 	});
 
-	it('skips guard for local boards without author', async () => {
+	it('rejects a stranger on a board without author', async () => {
 		const board = createBoard({ author: '' });
 		const event = createCardEvent(STRANGER_PUBKEY);
 
 		await handleCardEvent(ctx as any, event as any, board as any, boardStore);
 
-		// Guard skipped → event accepted regardless of pubkey
-		expect(boardStore.upsertCardFromNostr).toHaveBeenCalledTimes(1);
+		expect(boardStore.upsertCardFromNostr).not.toHaveBeenCalled();
 	});
 
-	it('skips guard when event.pubkey is missing', async () => {
+	it('rejects an event without pubkey', async () => {
 		const board = createBoard();
 		const event = createCardEvent(OWNER_PUBKEY);
 		delete (event as any).pubkey;
 
 		await handleCardEvent(ctx as any, event as any, board as any, boardStore);
 
-		// publisherPubkey is '' → guard condition is false → skip guard
-		expect(boardStore.upsertCardFromNostr).toHaveBeenCalledTimes(1);
+		expect(boardStore.upsertCardFromNostr).not.toHaveBeenCalled();
 	});
 
 	it('accepts second maintainer', async () => {
@@ -254,7 +252,7 @@ describe('handleCardEvent Authorization Guard', () => {
 		expect(boardStore.upsertCardToBackgroundBoard).not.toHaveBeenCalled();
 	});
 
-	it('skips guard for background board without author', async () => {
+	it('rejects a stranger on a background board without author', async () => {
 		const board = createBoard();
 		const bgBoard = createBackgroundBoard({ author: '' });
 		(BoardStorageMock.BoardStorage as any).__setMockBoard(bgBoard);
@@ -265,8 +263,7 @@ describe('handleCardEvent Authorization Guard', () => {
 
 		await handleCardEvent(ctx as any, event as any, board as any, boardStore);
 
-		// Guard skipped → event accepted
-		expect(boardStore.upsertCardToBackgroundBoard).toHaveBeenCalledTimes(1);
+		expect(boardStore.upsertCardToBackgroundBoard).not.toHaveBeenCalled();
 	});
 
 	it('allows background board sync when board not found locally', async () => {

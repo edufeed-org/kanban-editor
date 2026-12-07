@@ -1042,6 +1042,8 @@
                                     size="sm"
                                     onclick={() => handleRemoveEditor(participant.pubkey)}
                                     disabled={isLoading}
+                                    aria-label="Zugriff entfernen"
+                                    title="Zugriff entfernen"
                                 >
                                     <TrashIcon class="h-4 w-4" />
                                 </Button>

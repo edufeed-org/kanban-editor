@@ -70,6 +70,7 @@ Dieses Verzeichnis hilft dir, die richtige Dokumentation schnell zu finden. WÃ�
 
 **âœ… Relay Selection Implementation COMPLETE:**
 - [`TESTING/RELAY-SELECTION-TEST-GUIDE.md`](./TESTING/RELAY-SELECTION-TEST-GUIDE.md) â€” VollstÃ¤ndiger Test-Guide mit Validierungs-Checkliste
+- [`ARCHITECTURE/NOSTR/COLLABORATION-PATTERN.md`](./ARCHITECTURE/NOSTR/COLLABORATION-PATTERN.md) - Multi-Author-Muster (Owner-Event, Kopien pro Autor, Newest-wins, Tombstones, Einladungen) zum Uebertragen auf andere NIPs
 - [`ARCHITECTURE/NOSTR/DRAFT-PUBLISHING-STRATEGY.md`](./ARCHITECTURE/NOSTR/DRAFT-PUBLISHING-STRATEGY.md) â€” âœ… **UPDATED:** Von "PROPOSAL" zu "IMPLEMENTED & TESTED"
 - âœ… **Alle Tests bestanden** - Stack trace validated single call path
 - âœ… **4 Bugs identifiziert & gefixt:**

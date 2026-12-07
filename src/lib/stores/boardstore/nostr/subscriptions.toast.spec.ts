@@ -47,11 +47,23 @@ describe('shouldToastNewSharedBoard()', () => {
 		expect(shouldToastNewSharedBoard({ boardId: 'board-4', boardAuthor: 'owner-hex', boardStore })).toBe(false);
 	});
 
-	it('erlaubt Toast wenn Board nicht hidden und noch nicht gelistet ist', () => {
+	it('kein Toast fuer eine Einladung; Toast fuer ein weiteres Board eines angenommenen Owners', () => {
 		const boardStore = {
 			filterSharedBoards: vi.fn(() => []),
 		};
 
+		// unknown owner: the board is an invitation in the list, not announced
+		expect(shouldToastNewSharedBoard({ boardId: 'board-3', boardAuthor: 'owner-hex', boardStore })).toBe(false);
+		expect(BoardSharingOperations.isBoardAccepted('board-3', 'owner-hex')).toBe(false);
+
+		BoardSharingOperations.acceptBoard('board-2', 'owner-hex');
+		expect(BoardSharingOperations.isBoardAccepted('board-3', 'owner-hex')).toBe(true);
+		expect(BoardSharingOperations.isBoardAccepted('board-3', 'other-hex')).toBe(false);
 		expect(shouldToastNewSharedBoard({ boardId: 'board-3', boardAuthor: 'owner-hex', boardStore })).toBe(true);
+	});
+
+	it('abgelehnte Einladung ist versteckt', async () => {
+		await BoardSharingOperations.declineBoard('board-4', 'owner-hex');
+		expect(BoardSharingOperations.isBoardHidden('board-4', 'owner-hex')).toBe(true);
 	});
 });

@@ -16,7 +16,7 @@ import { getCurrentPubkeyOrNull, hasCurrentPubkey } from './nostr/auth.js';
 import { loadProcessedDeletions } from './nostr/deletionEventsCache.js';
 import { capDeletionMs, unixSecondsToMs, unknownTimestampToMs } from './nostr/time.js';
 import { cancelPending, dropPendingPublish, pendingPublishes, publishOncePerSecond, seenCreatedAt } from './nostr/publishClock.js';
-import { boardToNostrEvent } from '../../utils/nostrEvents.js';
+import { boardToNostrEvent, cardEventTimeMs, foldCardEvents } from '../../utils/nostrEvents.js';
 import {
     loadComments as loadCommentsImpl,
     buildCardRef,
@@ -125,13 +125,8 @@ export class NostrIntegration {
             const startTime = Date.now();
             console.log('[NostrIntegration] 🛰️ Fetching boards from Nostr for pubkey:', pubkey);
 
-            const ninetyDaysAgo = Math.floor((Date.now() - 90 * 24 * 60 * 60 * 1000) / 1000);
-            
-            const boardFilter = {
-                kinds: [30301],
-                authors: [pubkey],
-                since: ninetyDaysAgo // Nur Boards der letzten 90 Tage
-            };
+            // no `since`: the relay keeps one event per board, and an old board must still load on a new device
+            const boardFilter = { kinds: [30301], authors: [pubkey] };
 
             const boardEvents = await query(boardFilter, { requireRelay: true });
             
@@ -377,7 +372,17 @@ export class NostrIntegration {
 				'#a': boardRefs
             };
 
-            const cardEvents = await query(cardFilter);
+            // Relays cap a reply (newest first): page back with `until` until a page brings nothing new.
+            // shortcut: a first page under 100 events counts as complete, drop the check if a relay caps lower
+            const byId = new Map<string, NostrEvent>();
+            for (let until: number | undefined; ; ) {
+                const page = await query(until === undefined ? cardFilter : { ...cardFilter, until });
+                const fresh = page.filter((e) => !byId.has(e.id));
+                for (const e of fresh) byId.set(e.id, e);
+                if (fresh.length === 0 || (until === undefined && page.length < 100)) break;
+                until = Math.min(...[...byId.values()].map((e) => e.created_at));
+            }
+            const cardEvents = [...byId.values()];
 
             if (cardEvents.length === 0) {
                 console.log('[NostrIntegration] ℹ️ No cards found on Nostr for board:', board.id);
@@ -395,7 +400,8 @@ export class NostrIntegration {
             // 🔒 Same rule as the live card handler: only owner + maintainers (applied before the fold)
             const { visible, archived } = visibleCardEvents(
                 cardEvents,
-                (pk) => !board.author || !pk || board.isMaintainer(pk)
+                // a board without an owner only takes the current user's cards
+                (pk) => (board.author ? board.isMaintainer(pk) : pk === pubkey)
             );
 
             // Only winners the store accepted count: a stale legacy version that lost the fold, a hidden
@@ -651,6 +657,46 @@ export class NostrIntegration {
                 failed(error);
             }
         }
+    }
+
+    /**
+     * After the owner removed a maintainer their copies stop counting, and every card whose newest version they wrote
+     * would fall back to an older one (a card they deleted would come back). The owner republishes those versions
+     * under their own key: same tags, so `author` still names the creator and `ts` stays the edit time.
+     * Returns how many versions were republished. Throws when no relay is reached.
+     */
+    public async adoptCardVersions(board: Board, removed: string): Promise<number> {
+        const me = signerPubkey();
+        if (!this.ready || !me || me !== board.author || removed === me) return 0;
+        const boardRef = `30301:${board.author}:${board.id}`;
+        const dTag = (e: NostrEvent) => e.tags.find((t) => t[0] === 'd')?.[1];
+        const theirs = await query({ kinds: [EVENT_KINDS.CARD], authors: [removed], '#a': [boardRef] }, { requireRelay: true });
+        const ids = [...new Set(theirs.map(dTag).filter((d): d is string => !!d))];
+        if (ids.length === 0) return 0;
+
+        // shortcut: one query, assumes the relay returns every copy of these cards; page it like loadCardsForBoard if boards grow past that
+        const copies = await query({ kinds: [EVENT_KINDS.CARD], '#d': ids, '#a': [boardRef] }, { requireRelay: true });
+        const allowed = new Set([board.author, ...(board.maintainers ?? []), removed]);
+        // Republishing signs their tags at the owner's address 30302:<owner>:<d>, which has no board in it: a `d` the owner
+        // already uses on another board, or a second `a` tag, would let the removed person overwrite or move that card.
+        const mine = await query({ kinds: [EVENT_KINDS.CARD], authors: [me], '#d': ids }, { requireRelay: true });
+        const usedElsewhere = new Set(mine.filter((e) => e.tags.some((t) => t[0] === 'a' && t[1] !== boardRef)).map(dTag));
+        const winners = foldCardEvents(copies.filter((e) => allowed.has(e.pubkey))).filter((e) =>
+            e.pubkey === removed &&
+            !usedElsewhere.has(dTag(e)) &&
+            e.tags.filter((t) => t[0] === 'a').every((t) => t[1] === boardRef));
+
+        for (const winner of winners) {
+            const id = dTag(winner)!;
+            const tags = [...winner.tags.filter((t) => t[0] !== 'ts').map((t) => [...t]), ['ts', String(cardEventTimeMs(winner))]];
+            const stub: Pick<Card, 'id' | 'publishState' | 'eventId'> = { id, publishState: 'private' };
+            await publishOncePerSecond(
+                `30302:${me}:${id}`,
+                () => ({ kind: EVENT_KINDS.CARD, content: winner.content, tags, created_at: Math.floor(Date.now() / 1000) }),
+                (event) => this.sendCard(board, stub, event, true)
+            );
+        }
+        return winners.length;
     }
 
     /** `recovered`: started by recovery, may return after the relay load replaced `board`: nothing is saved then. */

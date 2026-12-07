@@ -207,3 +207,31 @@ describe('card deletion timestamps are scoped and capped', () => {
 		}
 	});
 });
+
+describe('relay requests', () => {
+	const integration = () => {
+		const n = new NostrIntegration();
+		(n as any).ready = true;
+		return n;
+	};
+
+	it('own boards are requested without a time window (an old board must load on a new device)', async () => {
+		vi.mocked(query).mockResolvedValue([]);
+		await integration().loadBoardsFromNostr(new Board({ id: 'b', name: 'b' }), () => {});
+		expect(query).toHaveBeenCalledWith({ kinds: [30301], authors: [OWNER] }, { requireRelay: true });
+	});
+
+	it('cards are paged back with until when the relay caps the reply', async () => {
+		const board = new Board({ id: 'b1', name: 'b1', author: OWNER, columns: [{ id: 'col-a', name: 'A', cards: [] }] });
+		const card = (i: number) =>
+			ev({ id: `e${i}`, pubkey: OWNER, created_at: 1000 + i, tags: [['d', `c${i}`], ['a', `30301:${OWNER}:b1`], ['title', `t${i}`], ['s', 'A']] });
+		const all = Array.from({ length: 150 }, (_, i) => card(i));
+		// a relay that returns at most the 100 newest events at or before `until`
+		vi.mocked(query).mockImplementation(async (f: any) =>
+			all.filter((e) => f.until === undefined || e.created_at <= f.until).sort((a, b) => b.created_at - a.created_at).slice(0, 100)
+		);
+		const loaded: any[] = [];
+		await integration().loadCardsForBoard(board, (c) => (loaded.push(c), true));
+		expect(loaded).toHaveLength(150);
+	});
+});

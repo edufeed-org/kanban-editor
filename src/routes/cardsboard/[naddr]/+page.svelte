@@ -220,6 +220,7 @@
                         createdAt: new Date(existingBoard.createdAt).getTime(),
                         updatedAt: updatedAtMs,
                         isShared: true,
+                        accepted: true,
                         userRole: 'viewer',
                         author: naddrData.pubkey
                     });
@@ -322,6 +323,7 @@
                     createdAt: new Date(board.createdAt).getTime(),
                     updatedAt: updatedAtMs,
                     isShared: true,
+                    accepted: true,
                     userRole: 'viewer',
                     author: board.author
                 });
