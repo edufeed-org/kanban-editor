@@ -76,12 +76,10 @@
 </script>
 
 <Popover.Root bind:open={showPopover}>
-	<Popover.Trigger>
-		<button
-			type="button"
-			class="flex items-center gap-1 px-2 py-1 rounded-md hover:bg-accent focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 transition-colors"
-			aria-label="Server status: {connectedCount} of {totalCount} servers connected"
-		>
+	<Popover.Trigger
+		class="flex items-center gap-1 px-2 py-1 rounded-md hover:bg-accent focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 transition-colors"
+		aria-label="Server status: {connectedCount} of {totalCount} servers connected"
+	>
 			{#if connectedCount > 0}
 				<WifiIcon class="h-4 w-4 text-green-500" aria-hidden="true" />
 			{:else if relayDetails.some((r) => r.error)}
@@ -92,7 +90,6 @@
 			<span class="text-xs" aria-hidden="true">
 				{connectedCount}/{totalCount}
 			</span>
-		</button>
 	</Popover.Trigger>
 	
 	<Popover.Content class="w-80" align="end" role="dialog" aria-labelledby="relay-status-heading">

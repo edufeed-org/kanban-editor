@@ -311,15 +311,18 @@
 
 <Popover.Root bind:open onOpenChange={handleOpenChange}>
 	<Popover.Trigger>
-		<Button
-			variant="outline"
-			size="sm"
-			class="h-9 gap-2"
-			title="Board importieren"
-		>
-			<UploadIcon class="h-4 w-4" />
-			<span class="hidden sm:inline">Import</span>
-		</Button>
+		{#snippet child({ props })}
+			<Button
+				{...props}
+				variant="outline"
+				size="sm"
+				class="h-9 gap-2"
+				title="Board importieren"
+			>
+				<UploadIcon class="h-4 w-4" />
+				<span class="hidden sm:inline">Import</span>
+			</Button>
+		{/snippet}
 	</Popover.Trigger>
 	<Popover.Content class="w-[calc(100vw-2rem)] sm:w-96 p-3 sm:p-4 z-[100] max-h-[85vh] overflow-y-auto" side="bottom" align="start" sideOffset={5}>
 		<div class="space-y-3 sm:space-y-4">
