@@ -34,7 +34,7 @@ same approach can be reused for other NIPs and content types. Kanban wire detail
 | Queries | No time window on addressable events; page with `until`, because relays cap replies. |
 | Untrusted values | Check every tag value where it is parsed and again where it is rendered. |
 | One parser | Every path that reads an event uses the same parser. A hand-built subset once wiped fields here. |
-| Unsolicited shares | Being named in a `p` tag is an invitation. Store and announce nothing until the user accepts. |
+| Unsolicited shares | Being named in a `p` tag is an invitation. Store and announce nothing until the user accepts. Keep accepted and declined in the user's own lists (NIP-51) so every device agrees. |
 
 ## What you give up
 
@@ -66,5 +66,5 @@ same approach can be reused for other NIPs and content types. Kanban wire detail
 | Loader | `loadCardsForBoard` in `src/lib/stores/boardstore/nostr.ts` |
 | Live handler | `src/lib/stores/boardstore/nostr/handlers/card.ts` |
 | Root event updates, owner-only | `src/lib/stores/boardstore/nostr/handlers/board.ts` |
-| Invitations | `isBoardAccepted`, `acceptBoard`, `declineBoard` in `src/lib/stores/boardstore/sharing.ts`; UI in `src/routes/cardsboard/BoardsList.svelte` |
+| Invitations | `isBoardAccepted`, `acceptBoard`, `declineBoard`, `syncAcceptedBoardsFromNostr` in `src/lib/stores/boardstore/sharing.ts`; UI in `src/routes/cardsboard/BoardsList.svelte` |
 | Comments | `buildCardRefs`, `loadComments`, `subscribeToComments` in `src/lib/stores/boardstore/nostr/comments.ts` |

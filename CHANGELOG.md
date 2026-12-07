@@ -8,7 +8,7 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
-- Einladungen: Ein Board, das jemand Neues mit dir teilt, erscheint in der Board-Liste unter "Einladungen" mit Annehmen/Ablehnen, statt sofort gespeichert und per Meldung angekuendigt zu werden. Boards von Personen, von denen du schon ein Board hast, erscheinen wie bisher direkt. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-04---einladungen-fuer-geteilte-boards).
+- Einladungen: Ein Board, das jemand Neues mit dir teilt, erscheint in der Board-Liste unter "Einladungen" mit Annehmen/Ablehnen, statt sofort gespeichert und per Meldung angekuendigt zu werden. Boards von Personen, von denen du schon ein Board hast, erscheinen wie bisher direkt. Angenommene Boards gelten auf allen deinen Geraeten. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-04---einladungen-fuer-geteilte-boards).
 
 - Zusammenarbeit, Review-Fixes: Farbnamen aus Events werden geprueft (kein CSS-Einschleusen ueber Karten- oder Spaltenfarbe); geteilte Boards verlieren Tags und Repo-Verknuepfungen nicht mehr, wenn der Owner sie aendert; eigene Boards, die laenger als 90 Tage unveraendert sind, erscheinen wieder auf neuen Geraeten; eine falsch gehende Uhr kann eine Karte nicht mehr blockieren. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-04---review-der-zusammenarbeit).
 

@@ -47,6 +47,7 @@ const ACCEPTED_BOARDS_KEY = 'kanban-accepted-boards-v1';
 
 const FOLLOW_SET_D_TAG = 'kanban-boards';
 const LEFT_BOARDS_D_TAG = 'kanban-left-boards';
+const ACCEPTED_BOARDS_D_TAG = 'kanban-accepted-boards';
 const LEAVE_REQUEST_D_TAG_PREFIX = 'kanban-leave-request:';
 const EDITOR_REQUEST_D_TAG_PREFIX = 'kanban-editor-request:';
 
@@ -127,18 +128,42 @@ export class BoardSharingOperations {
     /**
      * A board someone shared with the user is shown as an invitation until it is accepted. Boards of an owner
      * the user already took a board from need no step.
-     * shortcut: stored per browser, publish it like the left-boards list if a second device should know it
      */
     public static isBoardAccepted(boardId: string, boardAuthor?: string): boolean {
         if (!boardAuthor) return true; // legacy entry without owner: nothing to decide on
         return this.acceptedBoards().some((a) => a.split(':')[1] === boardAuthor);
     }
 
-    public static acceptBoard(boardId: string, boardAuthor?: string): void {
+    /**
+     * Marks a board as accepted here and, unless `publish` is false, in the NIP-51 accepted-boards list so the
+     * user's other devices skip the invitation too. Followed boards pass false: the follow set already syncs them.
+     */
+    public static acceptBoard(boardId: string, boardAuthor?: string, publish = true): void {
         if (!boardAuthor || typeof window === 'undefined') return;
         const address = this.makeBoardAddress(boardId, boardAuthor);
         const list = this.acceptedBoards();
-        if (!list.includes(address)) localStorage.setItem(ACCEPTED_BOARDS_KEY, JSON.stringify([...list, address]));
+        if (list.includes(address)) return;
+        localStorage.setItem(ACCEPTED_BOARDS_KEY, JSON.stringify([...list, address]));
+        if (publish) {
+            this.upsertLeftBoardsList(address, 'add', ACCEPTED_BOARDS_D_TAG).catch((error) =>
+                console.warn('⚠️ acceptBoard: Accepted-List Update fehlgeschlagen (best-effort):', error));
+        }
+    }
+
+    /** Merges the user's NIP-51 accepted-boards list (written on other devices) into the local one. */
+    public static async syncAcceptedBoardsFromNostr(currentUserPubkey: string): Promise<void> {
+        if (!currentUserPubkey || typeof window === 'undefined') return;
+        try {
+            const event = await fetchLatest({ kinds: [30000], authors: [currentUserPubkey], '#d': [ACCEPTED_BOARDS_D_TAG] });
+            const refs: string[] = (event?.tags ?? [])
+                .filter((t) => t[0] === 'a' && /^30301:[0-9a-f]{64}:.+$/.test(t[1] ?? ''))
+                .map((t) => t[1]);
+            const list = this.acceptedBoards();
+            const merged = [...new Set([...list, ...refs])];
+            if (merged.length > list.length) localStorage.setItem(ACCEPTED_BOARDS_KEY, JSON.stringify(merged));
+        } catch (error) {
+            console.warn('⚠️ syncAcceptedBoardsFromNostr fehlgeschlagen (best-effort):', error);
+        }
     }
 
     /** Declines an invitation: hidden here and, through the left-boards list, on the user's other devices. */
@@ -278,7 +303,17 @@ export class BoardSharingOperations {
         }
     }
 
-    private static async upsertLeftBoardsList(boardRef: string, op: 'add' | 'remove'): Promise<void> {
+    // Read-modify-write of a list event: run one at a time, or two quick changes overwrite each other
+    private static listWrites: Promise<void> = Promise.resolve();
+
+    /** Adds or removes `boardRef` in the user's NIP-51 board list `dTag` (left boards by default). */
+    private static upsertLeftBoardsList(boardRef: string, op: 'add' | 'remove', dTag = LEFT_BOARDS_D_TAG): Promise<void> {
+        const run = this.listWrites.then(() => this.writeBoardList(boardRef, op, dTag));
+        this.listWrites = run.catch(() => {});
+        return run;
+    }
+
+    private static async writeBoardList(boardRef: string, op: 'add' | 'remove', dTag: string): Promise<void> {
         // Ohne Signer können wir nicht publizieren. Lokale Hide-Registry ist dann Source-of-Truth.
         if (!currentSigner()) {
             console.log('ℹ️ NIP-51 Left-Boards: Kein Signer – publish übersprungen (nur lokales Hide)', {
@@ -300,7 +335,7 @@ export class BoardSharingOperations {
         const existing: any = await fetchLatest({
             kinds: [30000],
             authors: [currentUser],
-            '#d': [LEFT_BOARDS_D_TAG],
+            '#d': [dTag],
         });
 
         const existingRefs = new Set<string>(
@@ -314,11 +349,11 @@ export class BoardSharingOperations {
         if (op === 'remove') existingRefs.delete(boardRef);
 
         const { event: ev, acceptedBy } = await publish(
-            template(30000, [['d', LEFT_BOARDS_D_TAG], ...Array.from(existingRefs, (ref) => ['a', ref])])
+            template(30000, [['d', dTag], ...Array.from(existingRefs, (ref) => ['a', ref])])
         );
         console.log('✅ NIP-51 Left-Boards publiziert', {
             op,
-            d: LEFT_BOARDS_D_TAG,
+            d: dTag,
             boardRef,
             eventId: ev.id,
             relays: acceptedBy.length,
@@ -1021,7 +1056,7 @@ export class BoardSharingOperations {
 
         // Wenn User explizit folgt, soll ein zuvor "verlassen"/"versteckt"es Board wieder sichtbar sein
         this.unhideBoard(boardId, boardAuthor);
-        this.acceptBoard(boardId, boardAuthor);
+        this.acceptBoard(boardId, boardAuthor, false); // the follow set below syncs it
         
         try {
             // 1. Aktuelles Follow-Set des Users laden (NIP-51 Kind 30000)

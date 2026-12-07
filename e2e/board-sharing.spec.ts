@@ -126,7 +126,7 @@ test.describe('Board Sharing - Permission System', () => {
         await expect(dialog.getByRole('button', { name: 'Karte löschen' })).toHaveCount(0);
     });
 
-    test('Geteiltes Board erscheint als Einladung; Annehmen übersteht Reload', async ({ browser }) => {
+    test('Geteiltes Board erscheint als Einladung; Annehmen übersteht Reload und gilt auf einem zweiten Gerät', async ({ browser }) => {
         const name = uniqueName('Invite');
         const owner = await userPage(browser, newIdentity());
         await createBoard(owner, name);
@@ -143,6 +143,10 @@ test.describe('Board Sharing - Permission System', () => {
         await editor.reload();
         await expect(list.getByRole('button', { name: new RegExp(`^${name}`) })).toBeVisible(SYNC);
         await expect(editor.getByTestId('board-invitation').filter({ hasText: name })).toHaveCount(0);
+
+        // Second device (empty localStorage): the accepted-boards list on the relay skips the invitation
+        const other = await openInNewSession(browser, editorId, name);
+        await expect(other.getByTestId('board-invitation').filter({ hasText: name })).toHaveCount(0);
     });
 
     test('Abgelehnte Einladung bleibt nach Reload weg', async ({ browser }) => {
@@ -281,8 +285,8 @@ test.describe('Board Sharing - Multi-User Collaboration', () => {
         await expect(card(owner, 'Bleibt')).toBeVisible();
 
         // Fresh sessions (empty localStorage) read the relay: the tombstone must be there
-        for (const [id, shared] of [[ownerId, false], [editorIds[0], true]] as const) {
-            const fresh = await openInNewSession(browser, id, name, shared);
+        for (const id of [ownerId, editorIds[0]]) {
+            const fresh = await openInNewSession(browser, id, name);
             await expect(card(fresh, 'Bleibt')).toBeVisible(SYNC);
             await expect(card(fresh, 'Weg damit')).toHaveCount(0);
         }

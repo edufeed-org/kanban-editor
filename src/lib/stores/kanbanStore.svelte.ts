@@ -1429,6 +1429,8 @@ export class BoardStore {
             // 0️⃣ Cross-Device Leave: Sync Left-Boards Liste (NIP-51) → Hide Registry
             // Damit werden verlassene Boards schon beim Discovery/Load konsequent gefiltert.
             await BoardSharingOperations.syncLeftBoardsFromNostr(currentUserPubkey);
+            // accepted on another device: no invitation step here
+            await BoardSharingOperations.syncAcceptedBoardsFromNostr(currentUserPubkey);
             
             // 1️⃣ Lade Boards wo User in p-tags ist (OWNER/EDITOR)
             const sharedBoards = await BoardSharingOperations.loadSharedBoardsFromNostr(currentUserPubkey);
@@ -1438,7 +1440,7 @@ export class BoardStore {
             const followedBoards = await BoardSharingOperations.loadFollowedBoardsFromNostr(currentUserPubkey);
             console.log(`✅ Follow-Set Boards: ${followedBoards.length}`);
             // the user's own follow list: followed means accepted
-            for (const board of followedBoards) BoardSharingOperations.acceptBoard(board.id, board.author);
+            for (const board of followedBoards) BoardSharingOperations.acceptBoard(board.id, board.author, false);
 
             // ⚠️ KRITISCH: Merge mit existierendem Cache, nicht ersetzen!
             // Sonst verlieren wir Boards, die via followerSub Events real-time hinzugefügt wurden

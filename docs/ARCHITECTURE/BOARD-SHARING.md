@@ -112,6 +112,10 @@ Das System basiert auf dem **Kanban-NIP Standard** für Editor-Rechte und **NIP-
 - Einträge werden als `a`-Tags gespeichert: `30301:<author>:<d>`.
 - Beim Laden geteilter Boards wird diese Liste in die lokale Hide-Registry gespiegelt und konsequent gefiltert.
 
+**Gegenstueck: Einladungen annehmen – NIP-51 Accepted-Liste**
+- Ein Board mit `p`-Tag auf den Nutzer von einem noch nicht angenommenen Owner ist eine Einladung (Abschnitt "Einladungen" in der Board-Liste).
+- Annehmen publiziert Kind `30000` mit `d=kanban-accepted-boards` (`a`-Tags `30301:<owner>:<d>`), lokal gespiegelt in `kanban-accepted-boards-v1`; Ablehnen schreibt in die Left-Liste oben.
+
 **2) „Bitte entferne mich“ (Owner-Koordination) – Leave-Request Event**
 - Nutzer publiziert (best-effort, signer required) ein Leave-Request Event als Kind `30000`:
     - `d=kanban-leave-request:<boardRef>`
