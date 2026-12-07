@@ -1,0 +1,18 @@
+# The kanban editor as a release: the built static site in one archive (scripts/release.sh build).
+# The archive has no config.json: the deployment writes its own (relays, LLM, OER finder, OIDC), so one
+# archive serves every instance. Serve it with a fallback to index.html: pages are routed in the browser.
+schema: 1
+application: kanban-editor
+# The one key that signs every release (the project's agent identity, Antiope).
+pubkey: 28d7ca9cba0e40f59843cd1cd507c1a912919769f4495a0f38df2b0ab0238bc4
+name: kanban-editor
+license: MIT
+summary: A Kanban board on Nostr for teachers, shared with collaborators and supported by an AI assistant.
+repository: nostr://npub1r30l8j4vmppvq8w23umcyvd3vct4zmfpfkn4c7h2h057rmlfcrmq9xt9ma/relay.ngit.dev/kanban-editor
+publication:
+  blossom_servers:
+    - https://blossom.edufeed.org
+assets:
+  - file: dist-release/kanban-editor-{version}.tar.gz
+    platform_agnostic: true
+    mime: application/gzip

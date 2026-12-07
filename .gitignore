@@ -58,3 +58,4 @@ scripts/probe*
 .vscode/settings.json
 tmp-*
 *.err
+/dist-release

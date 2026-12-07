@@ -8,6 +8,8 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
+- Releases ueber ngit: `scripts/release.sh` baut ein Archiv der Seite ohne `config.json` (die schreibt jede Instanz selbst), `.ngit/release.yaml` veroeffentlicht es auf Blossom (signiert von Antiope). Erste Vorab-Version `4.8.0-dev.1` (Kanal `dev`) fuer dev.kanban.edufeed.org.
+
 - Editor entfernen: Die letzten Aenderungen des entfernten Editors an Karten bleiben erhalten (auch neu angelegte und geloeschte Karten), statt auf aeltere Versionen zurueckzufallen. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-07---editor-entfernen-behaelt-seine-aenderungen).
 
 - Einladungen: Ein Board, das jemand Neues mit dir teilt, erscheint in der Board-Liste unter "Einladungen" mit Annehmen/Ablehnen, statt sofort gespeichert und per Meldung angekuendigt zu werden. Boards von Personen, von denen du schon ein Board hast, erscheinen wie bisher direkt. Angenommene Boards gelten auf allen deinen Geraeten. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-04---einladungen-fuer-geteilte-boards).
