@@ -16,7 +16,7 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 - Private Relays entfernt: Alle Events gehen an die normalen Relays. "Privat" heisst jetzt "Nicht gelistet", weil solche Boards unverschluesselt und fuer jeden mit Relay-Zugang lesbar sind; sie erscheinen nur nicht unter "Oeffentliche Boards". Boards, die bisher nie auf einem Relay waren, bleiben lokal, bis der Owner in den Board-Einstellungen speichert. Instanzen mit eigenem privatem Relay muessen es unter `relaysPublic` eintragen. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-08---private-relays-entfernt).
 
-- Releases ueber ngit: `scripts/release.sh` baut ein Archiv der Seite ohne `config.json` (die schreibt jede Instanz selbst), `.ngit/release.yaml` veroeffentlicht es auf Blossom (signiert von Antiope). Erste Vorab-Version `4.8.0-dev.1` (Kanal `dev`) fuer dev.kanban.edufeed.org.
+- Releases ueber ngit: `scripts/release.sh` baut ein Archiv der Seite ohne `config.json` (die schreibt jede Instanz selbst), `.ngit/release.yaml` veroeffentlicht es auf Blossom (signiert von Antiope). Vorab-Versionen (Kanal `dev`) fuer dev.kanban.edufeed.org: `4.8.0-dev.1` (2026-12-07), `4.8.0-dev.2` (2026-12-08, mit verschluesselten Boards und NIP-65 Outbox).
 
 - Editor entfernen: Die letzten Aenderungen des entfernten Editors an Karten bleiben erhalten (auch neu angelegte und geloeschte Karten), statt auf aeltere Versionen zurueckzufallen. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-07---editor-entfernen-behaelt-seine-aenderungen).
 
