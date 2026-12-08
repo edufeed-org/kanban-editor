@@ -707,7 +707,7 @@ export class NostrIntegration {
                 event, 
                 'card', 
                 'normal',
-                card.publishState,
+                board.publishState, // 'encrypted' seals the card
                 relaysFor(board)
             );
 
@@ -834,7 +834,7 @@ export class NostrIntegration {
                 event, 
                 'comment', 
                 'normal',
-                card.publishState,
+                board.publishState, // 'encrypted' seals the comment
                 relaysFor(board)
             );
 

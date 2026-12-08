@@ -218,6 +218,8 @@ export async function publishBoardAsLiaScriptToNostr(
 	board: Board,
 	boardStore: any
 ): Promise<string | null> {
+	// the LiaScript event would carry the board text unencrypted
+	if (board.publishState === 'encrypted') throw new Error('Verschlüsselte Boards lassen sich nicht als LiaScript veröffentlichen');
 	try {
 		// 2. Optional: Normales Board-Event publizieren (falls noch nicht geschehen)
 		if (!board.eventId && board.publishState !== 'published') {

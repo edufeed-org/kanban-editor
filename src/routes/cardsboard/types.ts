@@ -2,7 +2,7 @@
 
 import type { TrackedRef } from '$lib/classes/BoardModel';
 
-export type PublishState = 'private' | 'published';
+export type PublishState = 'private' | 'published' | 'encrypted';
 
 // ============================================================================
 // SNAPSHOT TYPES (Phase 1.5 - Board Versioning)

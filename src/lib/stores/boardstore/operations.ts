@@ -538,6 +538,8 @@ export class BoardOperations {
         board: Board,
         state: 'private' | 'published'
     ): void {
+        // encrypted is fixed at creation: switching would publish the board unencrypted
+        if (board.publishState === 'encrypted') return;
         board.setPublishState(state);
         clearLocalOnly(board.id); // the owner chose a status: the board may go to the relays now
         console.log(`✅ Board publishState gesetzt: ${state}`);

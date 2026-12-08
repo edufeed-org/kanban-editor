@@ -7,7 +7,7 @@ import { BoardRole } from '../types/sharing.js';
 // INTERFACES UND TYPEN
 // ============================================================================
 
-export type PublishState = 'private' | 'published';
+export type PublishState = 'private' | 'published' | 'encrypted';
 
 export type IssueStatus = 'open' | 'draft' | 'resolved' | 'closed';
 

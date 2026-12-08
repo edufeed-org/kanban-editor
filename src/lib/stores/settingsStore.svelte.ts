@@ -16,7 +16,7 @@
 
 export type Theme = 'dark' | 'light' | 'system';
 export type ColorScheme = 'stil' | 'rpi' | 'shine';
-export type PublishState = 'published' | 'private';
+export type PublishState = 'published' | 'private' | 'encrypted';
 
 /**
  * SettingsState Interface - alle verfügbaren Einstellungen
