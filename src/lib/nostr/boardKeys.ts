@@ -47,12 +47,6 @@ export function boardKeys(self: string, address: string): BoardKeys | undefined 
 	return load(self)[address];
 }
 
-/** Secret of a board key by its pubkey, from any board in this account's keyring. */
-export function secretFor(self: string, pk: string): string | undefined {
-	for (const entry of Object.values(load(self))) if (entry[pk]) return entry[pk];
-	return undefined;
-}
-
 /** Addresses of boards owned by someone else that this account holds keys for (shared with it). */
 export function foreignBoardAddresses(self: string): string[] {
 	return Object.keys(load(self)).filter((a) => a.split(':')[1] !== self);

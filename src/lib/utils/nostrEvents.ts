@@ -187,7 +187,7 @@ export function boardToNostrEvent(board: Board): EventTemplate {
   for (const r of board.repos ?? []) tags.push(r.relay ? ['repo', r.coord, r.relay] : ['repo', r.coord]);
 
   // shared encrypted board: the board key it is sealed with (stays public, see src/lib/nostr/sealed.ts)
-  if (board.publishState === 'encrypted' && board.keyId) tags.push(['ek', board.keyId]);
+  if (board.publishState === 'encrypted' && board.keyId) tags.push(['ek', board.keyId, `30301:${board.author}:${board.id}`]);
 
   event.tags = tags;
 

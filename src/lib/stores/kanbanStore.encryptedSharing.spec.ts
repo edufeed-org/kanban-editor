@@ -65,7 +65,7 @@ describe('shared encrypted boards (store)', () => {
 		const keyId = board().keyId;
 		expect(keyId).toMatch(/^[0-9a-f]{64}$/);
 		expect(Object.keys(boardKeys(OWNER, address())!)).toEqual([keyId]);
-		expect(boardToNostrEvent(board()).tags).toContainEqual(['ek', keyId]);
+		expect(boardToNostrEvent(board()).tags).toContainEqual(['ek', keyId, address()]);
 		expect(shared.calls).toEqual([{ address: address(), recipients: [OWNER] }]);
 	});
 

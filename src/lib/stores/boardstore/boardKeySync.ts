@@ -64,7 +64,7 @@ export async function syncBoardKeys(self: string): Promise<number> {
 }
 
 /** Marks an event of a shared encrypted board with the board's current key; seal() then encrypts with it. */
-export function withBoardKey<T extends EventTemplate>(event: T, board: Pick<Board, 'publishState' | 'keyId'>): T {
+export function withBoardKey<T extends EventTemplate>(event: T, board: Pick<Board, 'publishState' | 'keyId' | 'author' | 'id'>): T {
 	if (board.publishState !== 'encrypted' || !board.keyId) return event;
-	return { ...event, tags: [...event.tags.filter((t) => t[0] !== 'ek'), ['ek', board.keyId]] };
+	return { ...event, tags: [...event.tags.filter((t) => t[0] !== 'ek'), ['ek', board.keyId, `30301:${board.author}:${board.id}`]] };
 }

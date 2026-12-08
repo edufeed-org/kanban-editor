@@ -54,7 +54,7 @@ describe('BoardStore.upsertBoardFromNostr() collaboration sync', () => {
 			name: 'Updated Board Name',
 			description: 'New description from collaborator',
 			columns: [],
-			author: 'owner-pubkey',
+			author: (store as any).board.author, // updates of the open board come from its owner
 			maintainers: ['editor-pubkey-1'],
 		} as any);
 
@@ -148,7 +148,7 @@ describe('BoardStore.upsertBoardFromNostr() collaboration sync', () => {
 			name: 'Updated By Owner',
 			description: 'Owner changed this',
 			columns: [],
-			author: 'owner-pubkey',
+			author: (store as any).board.author,
 		} as any);
 
 		// cachedSharedBoards sollte aktualisiert sein

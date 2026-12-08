@@ -842,6 +842,12 @@ export class BoardOperations {
         const isCurrentBoard = currentBoard.id === boardProps.id;
         
         if (isCurrentBoard) {
+            // only the owner's board event counts: a same-d event by anyone else must not touch editors, key or name
+            // (older local boards may carry a display name as author: those still take the relay's owner)
+            if (/^[0-9a-f]{64}$/.test(currentBoard.author ?? '') && boardProps.author && boardProps.author !== currentBoard.author) {
+                console.warn(`⚠️ Board-Event eines Fremden ignoriert: owner=${currentBoard.author} signer=${boardProps.author}`);
+                return false;
+            }
             // UPDATE: Metadaten + Spalten-Struktur des aktuellen Boards
             console.log(`📝 Updating current board from Nostr: ${boardProps.name}`);
             
