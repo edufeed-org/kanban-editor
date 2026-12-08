@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { of, concat, throwError } from 'rxjs';
 import { PrivateKeySigner } from 'applesauce-signers';
-import { finalizeEvent, verifyEvent, generateSecretKey } from 'nostr-tools';
-import { authOpts, hintRelays, pool, publish, query, setDefaultRelays } from './pool';
+import { finalizeEvent, verifyEvent, generateSecretKey, getPublicKey } from 'nostr-tools';
+import { authOpts, hintRelays, outboxRelays, pool, publish, query, relayList, resetRelayLists, setDefaultRelays } from './pool';
 import { setSigner, sign } from './signer.svelte';
 import { seal } from './sealed';
 
@@ -13,6 +13,79 @@ beforeEach(() => {
 	vi.restoreAllMocks();
 	setSigner(null);
 	setDefaultRelays(['wss://a', 'wss://b']);
+	resetRelayLists();
+});
+
+const listSk = generateSecretKey();
+const listPk = getPublicKey(listSk);
+const relayListEvent = (sk = listSk) =>
+	finalizeEvent(
+		{
+			kind: 10002,
+			created_at: 1000,
+			content: '',
+			tags: [
+				['r', 'wss://w1.org', 'write'],
+				['r', 'wss://r1.org', 'read'],
+				['r', 'wss://both.org'],
+				['r', 'http://bad'],
+				['r', 'ws://evil.com']
+			]
+		},
+		sk
+	);
+/** pool.request mock: kind 10002 lookups get `lists`, everything else `other` */
+const mockRequest = (lists: any[], other: any[] = []) =>
+	vi
+		.spyOn(pool, 'request')
+		.mockImplementation((_urls: any, filters: any) =>
+			(([] as any[]).concat(filters).some((f) => f.kinds?.includes(10002)) ? of(...lists) : of(...other)) as any
+		);
+
+describe('outbox', () => {
+	it('relayList: read/write relays, normalized, unsafe urls dropped', async () => {
+		mockRequest([relayListEvent()]);
+		expect(await relayList(listPk)).toEqual({
+			read: ['wss://r1.org/', 'wss://both.org/'],
+			write: ['wss://w1.org/', 'wss://both.org/']
+		});
+	});
+
+	it('relayList: concurrent callers share one lookup', async () => {
+		const spy = mockRequest([relayListEvent()]);
+		await Promise.all([relayList(listPk), relayList(listPk)]);
+		expect(spy).toHaveBeenCalledTimes(1);
+	});
+
+	it('relayList: a failed lookup resolves empty lists', async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		vi.spyOn(pool, 'request').mockReturnValue(throwError(() => new Error('down')) as any);
+		expect(await relayList(listPk)).toEqual({ read: [], write: [] });
+	});
+
+	it('filter authors → defaults plus their write relays', async () => {
+		mockRequest([relayListEvent()]);
+		expect(await outboxRelays({ authors: [listPk] })).toEqual(['wss://a', 'wss://b', 'wss://w1.org/', 'wss://both.org/']);
+	});
+
+	it('filter #a address → read relays of the address owner', async () => {
+		mockRequest([relayListEvent()]);
+		expect(await outboxRelays({ '#a': [`30301:${listPk}:d1`] })).toEqual(['wss://a', 'wss://b', 'wss://r1.org/', 'wss://both.org/']);
+	});
+
+	it('event p tag → read relays of the tagged user', async () => {
+		mockRequest([relayListEvent()]);
+		const ev = finalizeEvent({ ...tpl, tags: [['p', listPk]] }, generateSecretKey());
+		expect(await outboxRelays(ev)).toContain('wss://r1.org/');
+	});
+
+	it('looks up at most 10 pubkeys per call', async () => {
+		const spy = mockRequest([]);
+		const authors = Array.from({ length: 30 }, () => getPublicKey(generateSecretKey()));
+		await outboxRelays({ authors });
+		const filter = spy.mock.calls[0][1] as any;
+		expect(filter.authors.length).toBeLessThanOrEqual(10);
+	});
 });
 
 describe('publish', () => {
