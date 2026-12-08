@@ -7,6 +7,7 @@ import { getSyncManager } from '$lib/stores/syncManager.svelte.js';
 import { settingsStore } from '$lib/stores/settingsStore.svelte.js';
 
 import { isLocalOnly, relaysFor } from '../localOnlyBoards.js';
+import { withBoardKey } from '../boardKeySync.js';
 
 import {
 	boardToNostrEvent,
@@ -294,7 +295,7 @@ export async function publishSnapshot(
 
 		// Publish via SyncManager
 		const syncManager = getSyncManager();
-		await syncManager.publishOrQueue(snapshotEvent, 'board', 'normal', board.publishState, targetRelays);
+		await syncManager.publishOrQueue(withBoardKey(snapshotEvent, board), 'board', 'normal', board.publishState, targetRelays);
 
 		console.log(`✅ [NostrIntegration] Snapshot "${label}" published for board ${board.id}`);
 		console.log(

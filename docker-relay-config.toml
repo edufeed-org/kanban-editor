@@ -27,6 +27,7 @@ level = "info"
 # 30142: Nostr Learning Resource
 # 20000: Ephemeral Events, um online-Users zu zeigen 
 # 24133: Für nip-46
+# 1059: NIP-59 Gift Wrap (Board-Schlüssel für geteilte verschlüsselte Boards)
 # 1111: NIP-22 Kommentare (Karten-Kommentare seit NIP-100-Interop)
-event_kind_allowlist = [0, 1, 5, 1111, 30491, 30000, 30301, 30302, 30303, 30023, 20001, 30142, 20000, 24133, 30617, 1621, 1630, 1631, 1632, 1633]
+event_kind_allowlist = [0, 1, 5, 1059, 1111, 30491, 30000, 30301, 30302, 30303, 30023, 20001, 30142, 20000, 24133, 30617, 1621, 1630, 1631, 1632, 1633]
 

@@ -41,6 +41,8 @@
     // boardStore.data gibt dieselbe Proxy-Referenz zurück → downstream-$derived
     // wird nicht re-evaluiert.
     let isPublished = $derived(boardStore.boardMeta.publishState === 'published');
+    // encrypted boards with a board key are shared with editors without being published
+    let editorsAllowed = $derived(isPublished || (boardStore.boardMeta.publishState === 'encrypted' && !!boardStore.data?.keyId));
     
     // Nostr naddr Link State (intern für Shortlink-Generierung)
     let naddrPath = $state(''); // Relativer Pfad: /cardsboard/naddr...
@@ -922,7 +924,7 @@
                 {#if canInviteEditors}
                     <!-- Publish-Warnung und Beschreibung (identisch zu Observer-Link) -->
                     <p class="text-sm text-muted-foreground mb-4">
-                        {#if !isPublished}
+                        {#if !editorsAllowed}
                             <span class="text-yellow-600 font-medium">⚠️ Das Board muss zuerst veröffentlicht werden, bevor Schreibrechte zugewiesen werden können.</span>
                             {#if canPublish}
                                 <Button
@@ -950,12 +952,12 @@
                             <Input 
                                 bind:value={newEditorPubkey}
                                 placeholder="npub1... oder 64-Zeichen Hex"
-                                disabled={isLoading || !isPublished}
+                                disabled={isLoading || !editorsAllowed}
                                 class="flex-1 font-mono text-xs {newEditorPubkey.trim() ? (isPubkeyValid ? 'border-green-500 focus-visible:ring-green-500' : 'border-red-400 focus-visible:ring-red-400') : ''}"
                             />
                             <Button 
                                 onclick={() => handleInviteEditor()}
-                                disabled={isLoading || !isPubkeyValid || !isPublished}
+                                disabled={isLoading || !isPubkeyValid || !editorsAllowed}
                                 data-testid="add-editor-button"
                             >
                                 Hinzufügen

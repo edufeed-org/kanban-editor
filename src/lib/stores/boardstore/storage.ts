@@ -153,6 +153,7 @@ export class BoardStorage {
             tags: data.tags || [],
             ccLicense: data.ccLicense || 'cc-by-4.0',
             repos: data.repos || [],
+            keyId: data.keyId,
             // ISO strings only: a number would be read as Unix seconds by the constructor
             createdAt: typeof data.createdAt === 'string' ? data.createdAt : undefined,
             updatedAt: data.updatedAt, // ← KRITISCH: Timestamp MUSS aus localStorage kommen!

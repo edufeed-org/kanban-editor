@@ -186,6 +186,9 @@ export function boardToNostrEvent(board: Board): EventTemplate {
 
   for (const r of board.repos ?? []) tags.push(r.relay ? ['repo', r.coord, r.relay] : ['repo', r.coord]);
 
+  // shared encrypted board: the board key it is sealed with (stays public, see src/lib/nostr/sealed.ts)
+  if (board.publishState === 'encrypted' && board.keyId) tags.push(['ek', board.keyId, `30301:${board.author}:${board.id}`]);
+
   event.tags = tags;
 
   return event;
@@ -248,6 +251,7 @@ export function nostrEventToBoard(event: NostrEvent): BoardProps {
   const ccLicense = licenseTag ? licenseTag[1] : 'cc-by-4.0';
 
   const repos = tags.filter(t => t[0] === 'repo' && t[1]).map(t => (t[2] ? { coord: t[1], relay: t[2] } : { coord: t[1] }));
+  const keyId = tags.find(t => t[0] === 'ek' && /^[0-9a-f]{64}$/.test(t[1] ?? ''))?.[1];
 
   // Timestamp (Last-Write-Wins)
   const eventTimestamp = event.created_at || Math.floor(Date.now() / 1000);
@@ -266,6 +270,7 @@ export function nostrEventToBoard(event: NostrEvent): BoardProps {
     tags: boardTags,
     ccLicense,
     repos,
+    keyId,
     createdAt: eventTimestamp,
     updatedAt,
   };

@@ -827,6 +827,7 @@ export class BoardOperations {
             description?: string; 
             tags?: string[];
             repos?: RepoLink[];
+            keyId?: string;
             columns?: Array<{ id: string; name: string; color?: string }>;
             author?: string;
             maintainers?: string[]; // ⚡ CRITICAL FIX: Add maintainers (editors)
@@ -841,6 +842,12 @@ export class BoardOperations {
         const isCurrentBoard = currentBoard.id === boardProps.id;
         
         if (isCurrentBoard) {
+            // only the owner's board event counts: a same-d event by anyone else must not touch editors, key or name
+            // (older local boards may carry a display name as author: those still take the relay's owner)
+            if (/^[0-9a-f]{64}$/.test(currentBoard.author ?? '') && boardProps.author && boardProps.author !== currentBoard.author) {
+                console.warn(`⚠️ Board-Event eines Fremden ignoriert: owner=${currentBoard.author} signer=${boardProps.author}`);
+                return false;
+            }
             // UPDATE: Metadaten + Spalten-Struktur des aktuellen Boards
             console.log(`📝 Updating current board from Nostr: ${boardProps.name}`);
             
@@ -849,6 +856,8 @@ export class BoardOperations {
             currentBoard.description = boardProps.description || '';
             currentBoard.tags = boardProps.tags || [];
             currentBoard.repos = boardProps.repos || [];
+            // a key rotation by the owner: write with the new board key from now on
+            if (boardProps.keyId) currentBoard.keyId = boardProps.keyId;
             
             // ⚡ KRITISCH: Author MUSS synchronisiert werden, aber nicht ungeprüft überschrieben!
             // Kanonischer Owner wird aus erstem p-tag (nostrEventToBoard) geliefert.
@@ -957,6 +966,7 @@ export class BoardOperations {
                 publishState: (boardProps.publishState as any) || 'private',
                 tags: boardProps.tags || [],
                 repos: boardProps.repos || [],
+                keyId: boardProps.keyId,
                 columns: boardProps.columns || [],
                 // ⚡ v4.4 FIX: updatedAt vom Event übernehmen!
                 // VORHER: fehlte → Board constructor default = generateTimestamp() = NOW

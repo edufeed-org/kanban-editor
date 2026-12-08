@@ -12,6 +12,7 @@ import { getSyncManager } from '../syncManager.svelte.js';
 import { settingsStore } from '../settingsStore.svelte.js';
 import { BoardStorage } from './storage.js';
 import { relaysFor } from './localOnlyBoards.js';
+import { syncBoardKeys, withBoardKey } from './boardKeySync.js';
 import { getCurrentPubkeyOrNull, hasCurrentPubkey } from './nostr/auth.js';
 import { loadProcessedDeletions } from './nostr/deletionEventsCache.js';
 import { capDeletionMs, unixSecondsToMs, unknownTimestampToMs } from './nostr/time.js';
@@ -120,6 +121,9 @@ export class NostrIntegration {
             console.log('[NostrIntegration] ℹ️ No pubkey available, skipping Nostr board loading');
             return null;
         }
+
+        // board keys from my other devices first: my shared encrypted boards decrypt only with them
+        await syncBoardKeys(pubkey).catch((error) => console.warn('[NostrIntegration] board keys not synced:', error));
 
         try {
             const startTime = Date.now();
@@ -704,7 +708,7 @@ export class NostrIntegration {
         try {
             const syncManager = getSyncManager();
             const publishedEvent = await syncManager.publishOrQueue(
-                event, 
+                withBoardKey(event, board), 
                 'card', 
                 'normal',
                 board.publishState, // 'encrypted' seals the card
@@ -833,7 +837,7 @@ export class NostrIntegration {
 
             const syncManager = getSyncManager();
             const publishedEvent = await syncManager.publishOrQueue(
-                event, 
+                withBoardKey(event, board), 
                 'comment', 
                 'normal',
                 board.publishState, // 'encrypted' seals the comment

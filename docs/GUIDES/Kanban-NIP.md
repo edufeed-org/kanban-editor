@@ -12,7 +12,7 @@ The current implementation handles private and collaborative boards via board-le
 Key points:
 - Use `p`-tags on the canonical `30301` board event to list maintainers who may edit the board.
 - Use snapshot events (`30303`) for complete-state snapshots and for restore/rollback workflows.
-- Encrypted boards (owner-only) seal their events with NIP-44, see "Encrypted boards" below. Shared encrypted boards (board keys, gift-wrapped to members) are not implemented yet.
+- Encrypted boards seal their events with NIP-44 under a per-board key that the owner gift-wraps (NIP-59) to editors, see "Encrypted boards" below.
 
 ## Wire format v2 (this project)
 
@@ -103,18 +103,22 @@ Published by the owner or a maintainer.
 - A card has one address per maintainer who edited it. Readers query every address (`30302:<pk>:<d>` for each pubkey in owner, maintainers and card `author`): `{kinds:[1111], "#A":[...]}` plus legacy `{kinds:[1], "#a":[...]}`. Writers publish kind 1111 only.
 - Comments stay flat (no threaded replies). Deletion stays NIP-09 by the comment's author.
 
-### Encrypted boards (owner-only, *ext*)
+### Encrypted boards (*ext*)
 
 A board created with `publishState: 'encrypted'` publishes its board (30301), cards (30302), snapshots (30303) and comments (1111) sealed, like NIP-51 private list items:
 
-- Public tags: only what relays need for lookups. 30301: `d`. 30302 and 30303: `d`, `a`. 1111: `A`.
-- `content`: NIP-44 v2, encrypted by the author to their own pubkey, of `JSON.stringify({ tags, content })` with every other tag (`title`, `alt`, `state`, `col`, `p`, `s`, `ts`, `archived`, `e`, `K`, `P`, …) and the original content.
+- Public tags: only what relays need for lookups, plus the board key id. 30301: `d`, `ek`. 30302 and 30303: `d`, `a`, `ek`. 1111: `A`, `ek`.
+- `ek`: `["ek", <board key pubkey>, "30301:<owner>:<d>"]`, the board key the event is sealed with and the board it belongs to. A client looks the key up only for that board and refuses an `ek` whose board differs from the event's own (board: `30301:<signer>:<d>`; cards and snapshots: their `a`), so a key someone handed out for their own board never encrypts another board's data. Every encrypted board has its own random key pair; writers (owner and editors, each signing their own copies) use the `ek` of the newest board event they can read, which only the owner publishes.
+- `content`: NIP-44 v2 of `JSON.stringify({ tags, content })` with every other tag (`title`, `alt`, `state`, `col`, `p`, `s`, `ts`, `archived`, `e`, `K`, `P`, …) and the original content, encrypted with the conversation key of the board key with itself (`getConversationKey(boardSk, boardPk)`), so anyone holding the board secret can read it. Boards from before board keys (no `ek`) are encrypted by the author to their own pubkey and cannot be shared.
+- Key delivery: the owner sends a NIP-59 gift wrap (kind 1059, one per recipient, also to the owner for other devices). Its rumor has kind 30305, `["a", "30301:<owner>:<d>"]` and content `{"keys": {"<board pubkey>": "<board secret>", …}}` with every key the board has had, so history stays readable. A client accepts a key rumor only when the seal is signed by the board's owner. The wrap carries a multi-letter marker tag `["kanban-board-key"]` so clients open only key wraps, not the user's NIP-17 messages; relays don't index it. A key for someone else's board is the invitation (the board's `p` tags are encrypted).
+- Removing an editor: the owner creates a new board key, republishes the board under it and wraps all keys to the remaining editors and themselves. Existing cards are not re-encrypted (the removed person already read them). The removed person's copies stop counting as for any removed editor.
 - Readers that hold the key decrypt and merge the tags back, then parse the event as usual. An event whose `content` is a NIP-44 payload but cannot be decrypted is dropped, not shown as an empty board.
 - `d` stays the random hex id, so no name is visible. Kind 5 deletions and the presence heartbeat (20000, `a` only) are not sealed.
 - Relays still see kinds, the author pubkey, timestamps, the number of cards and edits, and which events reference the same board.
-- Encrypted boards have no maintainers and cannot be read by Kanbanstr or NoorNote. Encryption is chosen when the board is created and cannot be switched.
+- Only the owner invites to an encrypted board. Encrypted boards cannot be read by Kanbanstr or NoorNote. Encryption is chosen when the board is created and cannot be switched.
+- Not hidden: an editor who has not fetched a new key yet writes with the previous one for a while; the removed person keeps what they already decrypted; relays see that someone received a board-key wrap.
 
-Implementation: `src/lib/nostr/sealed.ts` (`seal` in `SyncManager.signAndPublish`, `unseal` in `query()` and `liveEvents()`).
+Implementation: `src/lib/nostr/sealed.ts` (`seal` in `SyncManager.signAndPublish`, `unseal` in `query()` and `liveEvents()`), `src/lib/nostr/boardKeys.ts` (keyring per account), `src/lib/nostr/giftWrap.ts`, `src/lib/stores/boardstore/boardKeySync.ts` (send and collect keys).
 
 ### Removed: kind 8571 (column order patch)
 
