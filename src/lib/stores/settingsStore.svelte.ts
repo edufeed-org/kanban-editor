@@ -17,7 +17,6 @@
 export type Theme = 'dark' | 'light' | 'system';
 export type ColorScheme = 'stil' | 'rpi' | 'shine';
 export type PublishState = 'published' | 'private';
-export type PrivatePublishingMode = 'private-relays' | 'local-only' | 'public-relays';
 
 /**
  * SettingsState Interface - alle verfügbaren Einstellungen
@@ -32,9 +31,7 @@ export interface SettingsState {
 
   // Nostr Relays
   relaysPublic: string[]; // Öffentliche Relays für Publishing
-  relaysPrivate: string[]; // Private Relays (falls konfiguriert)
   relaysEdufeed: string[]; // Edufeed AMB Relays (Kind 30142) - nur amb-relay.edufeed.org akzeptiert diese!
-  privatePublishingMode: PrivatePublishingMode; // NEU: Wie werden private Events behandelt?
   njumpUrl: string; // Web-Client URL für Nostr-Links (naddr, nevent, note)
 
   // LLM Model Integration
@@ -96,11 +93,9 @@ export const DEFAULT_SETTINGS: SettingsState = {
     'wss://relay.primal.net',
     'wss://nos.lol',
   ],
-  relaysPrivate: [],
   relaysEdufeed: [
     'wss://amb-relay.edufeed.org',
   ],
-  privatePublishingMode: 'private-relays', // Default: private → private relays
   njumpUrl: 'https://njump.edufeed.org', // Default: edufeed njump instance
 
   // LLM Settings
@@ -398,22 +393,10 @@ export class SettingsStore {
           relaysPublic: config.nostr.relaysPublic
         };
       }
-      if (config.nostr.relaysPrivate) {
-        this.settings = {
-          ...this.settings,
-          relaysPrivate: config.nostr.relaysPrivate
-        };
-      }
       if (config.nostr.relaysEdufeed) {
         this.settings = {
           ...this.settings,
           relaysEdufeed: config.nostr.relaysEdufeed
-        };
-      }
-      if (config.nostr.privatePublishingMode) {
-        this.settings = {
-          ...this.settings,
-          privatePublishingMode: config.nostr.privatePublishingMode
         };
       }
       if (config.nostr.njumpUrl) {
@@ -712,13 +695,6 @@ export class SettingsStore {
     this.saveToStorage();
   }
 
-  public setRelaysPrivate(relays: string[]): void {
-    const valid = relays.filter((url) => this.isValidRelayUrl(url));
-    // ✅ Reassignment für Reaktivität
-    this.settings = { ...this.settings, relaysPrivate: valid };
-    this.saveToStorage();
-  }
-
   public addRelayPublic(url: string): void {
     const isValid = this.isValidRelayUrl(url);
     const alreadyExists = this.settings.relaysPublic.includes(url);
@@ -739,23 +715,6 @@ export class SettingsStore {
   public removeRelayPublic(url: string): void {
     this.settings.relaysPublic = this.settings.relaysPublic.filter((r) => r !== url);
     this.saveToStorage();
-  }
-
-  /**
-   * ────────────────────────────────────────────
-   * Private Publishing Mode
-   * ────────────────────────────────────────────
-   */
-
-  public setPrivatePublishingMode(mode: PrivatePublishingMode): void {
-    if (!['private-relays', 'local-only', 'public-relays'].includes(mode)) {
-      console.warn('Invalid privatePublishingMode:', mode);
-      return;
-    }
-    // ✅ Reassignment für Reaktivität
-    this.settings = { ...this.settings, privatePublishingMode: mode };
-    this.saveToStorage();
-    console.log(`📝 Private publishing mode set to: ${mode}`);
   }
 
   /**

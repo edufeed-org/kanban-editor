@@ -14,9 +14,6 @@
     "relaysPublic": [
       "ws://localhost:7000"
     ],
-    "relaysPrivate": [
-      "ws://localhost:7000"
-    ],
     "relaysEdufeed": [
       "ws://localhost:7000"
     ],

@@ -8,6 +8,8 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
+- Private Relays entfernt: Alle Events gehen an die normalen Relays. "Privat" heisst jetzt "Nicht gelistet", weil solche Boards unverschluesselt und fuer jeden mit Relay-Zugang lesbar sind; sie erscheinen nur nicht unter "Oeffentliche Boards". Boards, die bisher nie auf einem Relay waren, bleiben lokal, bis der Owner in den Board-Einstellungen speichert. Instanzen mit eigenem privatem Relay muessen es unter `relaysPublic` eintragen. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-08---private-relays-entfernt).
+
 - Releases ueber ngit: `scripts/release.sh` baut ein Archiv der Seite ohne `config.json` (die schreibt jede Instanz selbst), `.ngit/release.yaml` veroeffentlicht es auf Blossom (signiert von Antiope). Erste Vorab-Version `4.8.0-dev.1` (Kanal `dev`) fuer dev.kanban.edufeed.org.
 
 - Editor entfernen: Die letzten Aenderungen des entfernten Editors an Karten bleiben erhalten (auch neu angelegte und geloeschte Karten), statt auf aeltere Versionen zurueckzufallen. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-07---editor-entfernen-behaelt-seine-aenderungen).
@@ -17,8 +19,6 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 - Zusammenarbeit, Review-Fixes: Farbnamen aus Events werden geprueft (kein CSS-Einschleusen ueber Karten- oder Spaltenfarbe); geteilte Boards verlieren Tags und Repo-Verknuepfungen nicht mehr, wenn der Owner sie aendert; eigene Boards, die laenger als 90 Tage unveraendert sind, erscheinen wieder auf neuen Geraeten; eine falsch gehende Uhr kann eine Karte nicht mehr blockieren. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-04---review-der-zusammenarbeit).
 
 - Spalten: Im Spaltenmenue legt der Board-Owner mit "Spalte links" / "Spalte rechts" eine neue Spalte direkt neben der aktuellen an.
-
-- Board-Einstellungen: Die Option "Privat (nur lokal)" heisst jetzt "Privat (nur private Relays)", weil private Boards signiert und an die privaten Relays gesendet werden.
 
 - Sicherheit: Issue-Text (Inhalt, Labels) von Tracker-Karten gelangt nicht mehr in den System-Prompt der KI und nicht in die Board-Zusammenfassung, die OER-Suche aus einer Tracker-Karte ist gesperrt; Titel werden auf 120 Zeichen gekuerzt. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-01---tracker-karten-text-nicht-im-ki-prompt).
 

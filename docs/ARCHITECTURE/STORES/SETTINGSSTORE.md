@@ -123,8 +123,8 @@ private prefersDarkMode(): boolean {
 
 ```typescript
 interface RelaySettings {
-    relaysPublic: string[];   // Default: ['wss://relay-rpi.edufeed.org', ...]
-    relaysPrivate: string[];  // Default: []
+    relaysPublic: string[];   // Default: ['wss://relay-rpi.edufeed.org', ...] — alle Board-, Karten- und Kommentar-Events gehen hierhin
+    // relaysPrivate / privatePublishingMode wurden am 2026-12-08 entfernt (boten keine echte Privatsphaere)
 }
 ```
 
@@ -353,8 +353,7 @@ let showRight = $derived(settingsStore.settings.showRightSidebar);
     "relaysPublic": [
       "wss://relay-rpi.edufeed.org",
       "wss://relay.primal.net"
-    ],
-    "relaysPrivate": []
+    ]
   },
   "llm": {
     "model": "gpt-4-mini",

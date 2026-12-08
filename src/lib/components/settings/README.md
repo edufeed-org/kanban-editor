@@ -130,7 +130,6 @@ function handleReset() {
   
 - [ ] **Nostr Tab**
   - [ ] Public Relays Textarea (multi-line)
-  - [ ] Private Relays Textarea (multi-line)
   
 - [ ] **Defaults Tab**
   - [ ] Default Columns Input (comma-separated)

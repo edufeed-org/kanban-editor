@@ -146,7 +146,7 @@ public async deleteComment(comment: Comment, card: Card): Promise<void> {
         );
 
         // Publiziere auf gleichen Relays wie die Card
-        const targetRelays = getTargetRelays({ ... });
+        const targetRelays = settingsStore.settings.relaysPublic;
         
         await syncManager.publishOrQueue(
             deletionEvent,

@@ -8,10 +8,10 @@ import {
     createDeletionEvent,
     EVENT_KINDS
 } from '../../utils/nostrEvents.js';
-import { getTargetRelays } from '../../utils/relaySelection.js';
 import { getSyncManager } from '../syncManager.svelte.js';
 import { settingsStore } from '../settingsStore.svelte.js';
 import { BoardStorage } from './storage.js';
+import { relaysFor } from './localOnlyBoards.js';
 import { getCurrentPubkeyOrNull, hasCurrentPubkey } from './nostr/auth.js';
 import { loadProcessedDeletions } from './nostr/deletionEventsCache.js';
 import { capDeletionMs, unixSecondsToMs, unknownTimestampToMs } from './nostr/time.js';
@@ -702,28 +702,13 @@ export class NostrIntegration {
     /** `recovered`: started by recovery, may return after the relay load replaced `board`: nothing is saved then. */
     private async sendCard(board: Board, card: Pick<Card, 'id' | 'publishState' | 'eventId'>, event: EventTemplate, recovered = false): Promise<void> {
         try {
-            // ⚡ WICHTIG: Card erbt publishState vom Board!
-            // Wenn Board öffentlich ist, soll Card auch auf öffentlichen Relays landen.
-            // Card-eigener publishState wird nur als Fallback verwendet.
-            const effectivePublishState = board.publishState === 'published' 
-                ? 'published' 
-                : (card.publishState || 'private');
-            const normalizedState = effectivePublishState as 'published' | 'private';
-            
-            const targetRelays = getTargetRelays({
-                publishState: normalizedState,
-                privatePublishingMode: settingsStore.settings.privatePublishingMode,
-                relaysPublic: settingsStore.settings.relaysPublic,
-                relaysPrivate: settingsStore.settings.relaysPrivate
-            });
-
             const syncManager = getSyncManager();
             const publishedEvent = await syncManager.publishOrQueue(
                 event, 
                 'card', 
                 'normal',
-                normalizedState,
-                targetRelays
+                card.publishState,
+                relaysFor(board)
             );
 
             // ⚡ NEU: Event-ID erfassen nach erfolgreichem Publish!
@@ -759,12 +744,7 @@ export class NostrIntegration {
         }
 
         // Wenn keine spezifischen Relays angegeben, nutze öffentliche Relays
-        const relays = targetRelays ?? getTargetRelays({
-            publishState: 'published',
-            privatePublishingMode: settingsStore.settings.privatePublishingMode,
-            relaysPublic: settingsStore.settings.relaysPublic,
-            relaysPrivate: settingsStore.settings.relaysPrivate
-        });
+        const relays = targetRelays ?? settingsStore.settings.relaysPublic;
 
         if (relays.length === 0) {
             console.warn('[NostrIntegration] ⚠️ No public relays configured - cannot publish cards publicly');
@@ -848,23 +828,14 @@ export class NostrIntegration {
 
             // IMPORTANT: `e`-tag must reference the actual Nostr event id of the card (not the d-tag)
             const event = createCommentEvent(comment.text, cardRef, card.eventId || '');
-            const publishState = card.publishState || 'private';
-            const normalizedState = publishState as 'published' | 'private';
-            
-            const targetRelays = getTargetRelays({
-                publishState: normalizedState,
-                privatePublishingMode: settingsStore.settings.privatePublishingMode,
-                relaysPublic: settingsStore.settings.relaysPublic,
-                relaysPrivate: settingsStore.settings.relaysPrivate
-            });
 
             const syncManager = getSyncManager();
             const publishedEvent = await syncManager.publishOrQueue(
                 event, 
                 'comment', 
                 'normal',
-                normalizedState,
-                targetRelays
+                card.publishState,
+                relaysFor(board)
             );
 
             // publishOrQueue returns the signed event only when it was published immediately
@@ -924,27 +895,16 @@ export class NostrIntegration {
                 comment.eventId // Actual event ID
             );
 
-            // Bestimme Target-Relays basierend auf Card's publishState
-            const publishState = card.publishState || 'private';
-            const normalizedState = publishState as 'published' | 'private';
-            
-            const targetRelays = getTargetRelays({
-                publishState: normalizedState,
-                privatePublishingMode: settingsStore.settings.privatePublishingMode,
-                relaysPublic: settingsStore.settings.relaysPublic,
-                relaysPrivate: settingsStore.settings.relaysPrivate
-            });
-
             const syncManager = getSyncManager();
             await syncManager.publishOrQueue(
                 deletionEvent,
                 'comment',
                 'high', // Hohe Priorität für Löschungen
-                normalizedState,
-                targetRelays
+                card.publishState,
+                settingsStore.settings.relaysPublic
             );
 
-            console.log(`✅ Comment deletion event queued for ${targetRelays.length} relay(s)`);
+            console.log(`✅ Comment deletion event queued`);
         } catch (error) {
             console.error(`❌ Error deleting comment on Nostr:`, error);
         }
@@ -1115,7 +1075,7 @@ export class NostrIntegration {
             console.log(`🔍 [NostrIntegration] Loading snapshots for board ${boardId}...`);
             console.log(`🔍 [NostrIntegration] Filter:`, filter);
             
-            // Default relays include the private ones (the pool connects lazily, no connected-only filtering)
+            // Default relays (the pool connects lazily, no connected-only filtering)
             const events = await query(filter);
             
             console.log(`🔍 [NostrIntegration] Found ${events.length} snapshot event(s)`);

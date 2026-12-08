@@ -6,50 +6,30 @@ import { authStore } from '$lib/stores/authStore.svelte.js';
 import { getSyncManager } from '$lib/stores/syncManager.svelte.js';
 import { settingsStore } from '$lib/stores/settingsStore.svelte.js';
 
-import { BoardStorage } from '../storage.js';
+import { isLocalOnly, relaysFor } from '../localOnlyBoards.js';
 
 import {
 	boardToNostrEvent,
-	createCommentEvent,
 	createDeletionEvent,
 	snapshotData
 } from '$lib/utils/nostrEvents.js';
-import { getTargetRelays } from '$lib/utils/relaySelection.js';
 import { query } from '$lib/nostr/pool';
-import { buildCardRef } from './comments.js';
 
 /** `recovered`: started by recovery, may return after the relay load replaced `board`: nothing is saved then. */
 export async function publishBoard(board: Board, event: EventTemplate = boardToNostrEvent(board), recovered = false): Promise<string | null> {
 	try {
-		const publishState = board.publishState || 'private';
-		const normalizedState = publishState as 'published' | 'private';
+		const targetRelays = relaysFor(board);
 
-		const targetRelays = getTargetRelays({
-			publishState: normalizedState,
-			privatePublishingMode: settingsStore.settings.privatePublishingMode,
-			relaysPublic: settingsStore.settings.relaysPublic,
-			relaysPrivate: settingsStore.settings.relaysPrivate
-		});
-
-		// ⚠️ SICHERHEITS-CHECK: Warne wenn private nicht publiziert werden kann
-		if (normalizedState === 'private' && targetRelays.length === 0) {
-			const mode = settingsStore.settings.privatePublishingMode;
-
-			if (mode === 'private-relays') {
-				toast.warning('🔒 Keine privaten Relays konfiguriert', {
-					description:
-						'Board-Änderungen werden nur lokal gespeichert. Klicke auf dein Profil → Applikation → Nostr Relays und trage deine privates Relay (z.B: wss://relay.edufeed.org) ein.',
-					duration: 6000,
-					action: {
-						label: 'Einstellungen prüfen',
-						onClick: () => settingsStore.openNostrSettingsDialog()
-					}
-				});
-				console.warn(
-					'[NostrIntegration] 🔒 private board cannot be published - no private relays configured'
-				);
-			}
-			// Falls local-only: Kein Toast (das ist erwartetes Verhalten)
+		if (settingsStore.settings.relaysPublic.length === 0) {
+			toast.warning('Keine Relays konfiguriert', {
+				description:
+					'Board-Änderungen werden nur lokal gespeichert. Trage unter Profil → Applikation → Nostr Relays mindestens ein Relay ein.',
+				duration: 6000,
+				action: {
+					label: 'Einstellungen prüfen',
+					onClick: () => settingsStore.openNostrSettingsDialog()
+				}
+			});
 		}
 
 		const syncManager = getSyncManager();
@@ -57,7 +37,7 @@ export async function publishBoard(board: Board, event: EventTemplate = boardToN
 			event,
 			'board',
 			'normal',
-			normalizedState,
+			board.publishState,
 			targetRelays
 		);
 
@@ -79,83 +59,6 @@ export async function publishBoard(board: Board, event: EventTemplate = boardToN
 	} catch (error) {
 		console.error(`❌ Error publishing board:`, error);
 		return null;
-	}
-}
-
-/**
- * Publiziert Comment zu Nostr
- */
-export async function publishComment(
-	board: Board,
-	cardId: string,
-	commentId: string
-): Promise<void> {
-	try {
-		const result = board.findCardAndColumn(cardId);
-		if (!result) {
-			console.warn(`⚠️ Card ${cardId} not found for comment publishing`);
-			return;
-		}
-
-		const { card } = result;
-		const comment = card.comments?.find(c => c.id === commentId);
-		if (!comment) {
-			console.warn(`⚠️ Comment ${commentId} not found`);
-			return;
-		}
-
-		const cardRef = buildCardRef(board, cardId, card.author);
-		if (!cardRef) {
-			console.warn(`⚠️ No hex pubkey for card ${cardId}; comment stays local`);
-			return;
-		}
-
-		// Set status to 'syncing' before publishing
-		comment.syncStatus = 'syncing';
-
-		// IMPORTANT: `e`-tag should reference the actual Nostr event id of the card (not the d-tag)
-		const event = createCommentEvent(comment.text, cardRef, card.eventId || '');
-		const publishState = card.publishState || 'private';
-		const normalizedState = publishState as
-			| 'published'
-			| 'private';
-
-		const targetRelays = getTargetRelays({
-			publishState: normalizedState,
-			privatePublishingMode: settingsStore.settings.privatePublishingMode,
-			relaysPublic: settingsStore.settings.relaysPublic,
-			relaysPrivate: settingsStore.settings.relaysPrivate
-		});
-
-		const syncManager = getSyncManager();
-		const publishedEvent = await syncManager.publishOrQueue(event, 'comment', 'normal', normalizedState, targetRelays);
-
-		// publishOrQueue returns the signed event only when it was published immediately
-		if (publishedEvent?.id) {
-			comment.eventId = publishedEvent.id;
-			comment.syncStatus = 'synced';
-
-			// Persist to localStorage
-			BoardStorage.saveBoard(board);
-
-			console.log(`✅ Comment ${commentId} published with eventId: ${publishedEvent.id}`);
-		} else {
-			// If eventId not available, mark as failed
-			comment.syncStatus = 'failed';
-			console.warn(`⚠️ Comment ${commentId} published but eventId not available`);
-		}
-	} catch (error) {
-		console.error(`❌ Error publishing comment:`, error);
-
-		// Mark as failed on error
-		const result = board.findCardAndColumn(cardId);
-		if (result) {
-			const comment = result.card.comments?.find(c => c.id === commentId);
-			if (comment) {
-				comment.syncStatus = 'failed';
-				BoardStorage.saveBoard(board);
-			}
-		}
 	}
 }
 
@@ -184,21 +87,10 @@ export async function deleteComment(comment: Comment, card: Card): Promise<void>
 			comment.eventId // Actual event ID
 		);
 
-		// Bestimme Target-Relays basierend auf Card's publishState
-		const publishState = card.publishState || 'private';
-		const normalizedState = publishState as
-			| 'published'
-			| 'private';
-
-		const targetRelays = getTargetRelays({
-			publishState: normalizedState,
-			privatePublishingMode: settingsStore.settings.privatePublishingMode,
-			relaysPublic: settingsStore.settings.relaysPublic,
-			relaysPrivate: settingsStore.settings.relaysPrivate
-		});
+		const targetRelays = settingsStore.settings.relaysPublic;
 
 		const syncManager = getSyncManager();
-		await syncManager.publishOrQueue(deletionEvent, 'comment', 'high', normalizedState, targetRelays);
+		await syncManager.publishOrQueue(deletionEvent, 'comment', 'high', card.publishState, targetRelays);
 
 		console.log(`✅ Comment deletion event queued for ${targetRelays.length} relay(s)`);
 	} catch (error) {
@@ -211,6 +103,8 @@ export async function deleteComment(comment: Comment, card: Card): Promise<void>
  * @param board - Board das gelöscht werden soll
  */
 export async function deleteBoard(board: Board): Promise<void> {
+	// never on a relay: nothing to delete there
+	if (isLocalOnly(board.id)) return;
 	try {
 		const currentPubkey = authStore.getPubkey();
 		if (board.author && currentPubkey && board.author !== currentPubkey) {
@@ -260,11 +154,8 @@ export async function deleteBoard(board: Board): Promise<void> {
 		console.log('  Target Board ID:', boardEventId);
 		console.log('  ⚠️ Note: Event will be signed by SyncManager before publishing');
 
-		// 3. Publiziere auf ALLEN Relays (sowohl public als private)
-		// Grund: Board könnte auf beiden Relay-Sets existieren
-		const allRelays = [...settingsStore.settings.relaysPublic, ...settingsStore.settings.relaysPrivate].filter(
-			(v, i, a) => a.indexOf(v) === i
-		); // Deduplizieren
+		// 3. Publiziere auf allen konfigurierten Relays
+		const allRelays = settingsStore.settings.relaysPublic;
 
 		const syncManager = getSyncManager();
 		await syncManager.publishOrQueue(
@@ -354,21 +245,10 @@ export async function deleteCard(card: Card, versionPubkey = card.author): Promi
 		console.log('  Actual Event ID:', actualEventId || 'NOT FOUND');
 		console.log('  ⚠️ Note: Event will be signed by SyncManager before publishing');
 
-		// 3. Bestimme Target-Relays basierend auf Card's publishState
-		const publishState = card.publishState || 'private';
-		const normalizedState = publishState as
-			| 'published'
-			| 'private';
-
-		const targetRelays = getTargetRelays({
-			publishState: normalizedState,
-			privatePublishingMode: settingsStore.settings.privatePublishingMode,
-			relaysPublic: settingsStore.settings.relaysPublic,
-			relaysPrivate: settingsStore.settings.relaysPrivate
-		});
+		const targetRelays = settingsStore.settings.relaysPublic;
 
 		const syncManager = getSyncManager();
-		await syncManager.publishOrQueue(deletionEvent, 'card', 'high', normalizedState, targetRelays);
+		await syncManager.publishOrQueue(deletionEvent, 'card', 'high', card.publishState, targetRelays);
 
 		console.log(`✅ Card deletion event queued for ${targetRelays.length} relay(s)`);
 	} catch (error) {
@@ -407,11 +287,8 @@ export async function publishSnapshot(
 			content: JSON.stringify(boardData)
 		};
 
-		// 📌 SNAPSHOTS always go to private relay (they are personal backups)
-		const privateRelays = settingsStore.settings.relaysPrivate || [];
-
-		// Fallback: If no private relays configured, use default local relay (matching config.json)
-		const targetRelays = privateRelays.length > 0 ? privateRelays : ['ws://localhost:7000'];
+		// Snapshots go where the board itself is (same readers can already see the board)
+		const targetRelays = relaysFor(board);
 
 		console.log(`[NostrIntegration] 📡 Snapshot target relays:`, targetRelays);
 

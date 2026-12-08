@@ -300,10 +300,7 @@ export async function publishBoardAsLiaScriptToNostr(
  */
 export function generateLiaScriptViewerLink(eventId: string): string {
 	// Encode Event-ID als nevent (NIP-19)
-	const relays = [
-		...settingsStore.settings.relaysPublic,
-		...settingsStore.settings.relaysPrivate
-	];
+	const relays = settingsStore.settings.relaysPublic;
 
 	const nevent = nip19.neventEncode({
 		id: eventId,

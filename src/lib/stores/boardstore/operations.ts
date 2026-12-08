@@ -6,6 +6,7 @@ import { generateDTag, generateTimestamp } from '../../utils/idGenerator.js';
 import type { CardItem, UIColumn } from './types.js';
 import type { NostrIntegration } from './nostr.js';
 import { BoardStorage } from './storage.js';
+import { clearLocalOnly } from './localOnlyBoards.js';
 import { cardTombstoneTime, clearCardTombstone } from './deletedCards.js';
 import { unknownTimestampToMs } from './nostr/time.js';
 import { nostrEventToCard, versionWins, visibleCardEvents } from '../../utils/nostrEvents.js';
@@ -538,6 +539,7 @@ export class BoardOperations {
         state: 'private' | 'published'
     ): void {
         board.setPublishState(state);
+        clearLocalOnly(board.id); // the owner chose a status: the board may go to the relays now
         console.log(`✅ Board publishState gesetzt: ${state}`);
     }
 

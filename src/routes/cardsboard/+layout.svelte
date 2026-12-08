@@ -157,8 +157,8 @@ trackPresence(
 		author: boardStore.data?.author || '',
 		ready: boardStore.nostrReady
 	}),
-	// Only relaysPublic and relaysPrivate for presence, NOT relaysEdufeed
-	() => [...new Set([...settingsStore.settings.relaysPublic, ...settingsStore.settings.relaysPrivate])]
+	// Only relaysPublic for presence, NOT relaysEdufeed
+	() => [...new Set(settingsStore.settings.relaysPublic)]
 );
 
 // ============================================================================

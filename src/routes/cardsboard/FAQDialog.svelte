@@ -34,8 +34,8 @@
 			answer: "Ja! Das Board ist offline-first. Alle Änderungen werden lokal gespeichert. Sobald du wieder online bist, werden deine Daten automatisch mit den Servers synchronisiert."
 		},
 		{
-			question: "Was ist der Unterschied zwischen 'veröffentlicht' und 'privat'?",
-			answer: "'Published' Boards werden auf Nostr-Relays veröffentlicht und sind für andere sichtbar (wenn sie den Link haben). 'Private' Boards bleiben ausschließlich lokal auf deinem Gerät gespeichert."
+			question: "Was ist der Unterschied zwischen 'veröffentlicht' und 'nicht gelistet'?",
+			answer: "Beide landen unverschlüsselt auf deinen Nostr-Relays. 'Veröffentlicht' erscheint zusätzlich unter 'Öffentliche Boards'. 'Nicht gelistet' wird dort nicht angezeigt, ist aber für alle lesbar, die das Relay abfragen. Verschlüsselte Boards gibt es noch nicht."
 		},
 		{
 			question: "Kann ich Boards exportieren/importieren?",

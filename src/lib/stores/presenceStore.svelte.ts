@@ -69,7 +69,7 @@ export class PresenceStore {
 
   /**
    * Initialize presence tracking
-   * @param presenceRelayUrls - URLs of relays to use for presence (relaysPublic + relaysPrivate)
+   * @param presenceRelayUrls - URLs of relays to use for presence (relaysPublic)
    */
   public async initialize(presenceRelayUrls: string[] = []): Promise<void> {
     if (this.initialized) {

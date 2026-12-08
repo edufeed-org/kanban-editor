@@ -5,6 +5,7 @@
     import { Label } from '$lib/components/ui/label/index.js';
     import * as Dialog from '$lib/components/ui/dialog/index.js';
     import * as RadioGroup from '$lib/components/ui/radio-group/index.js';
+    import { isLocalOnly } from '$lib/stores/boardstore/localOnlyBoards.js';
     import * as Popover from '$lib/components/ui/popover/index.js';
     import { slide } from 'svelte/transition';
     import { goto } from '$app/navigation';
@@ -984,13 +985,16 @@
                 <RadioGroup.Root bind:value={metaForm.publishState} disabled={!canEditBoardMeta}>
                     <div class="flex items-center space-x-2">
                         <RadioGroup.Item value="private" id="state-private" />
-                        <Label for="state-private" class="font-normal">Privat (nur private Relays)</Label>
+                        <Label for="state-private" class="font-normal">Nicht gelistet (für alle mit Relay-Zugang lesbar, nicht verschlüsselt)</Label>
                     </div>
                     <div class="flex items-center space-x-2">
                         <RadioGroup.Item value="published" id="state-published" />
-                        <Label for="state-published" class="font-normal">Veröffentlicht (Nostr)</Label>
+                        <Label for="state-published" class="font-normal">Veröffentlicht (in „Öffentliche Boards“ gelistet)</Label>
                     </div>
                 </RadioGroup.Root>
+                {#if isLocalOnly(boardStore.data?.id)}
+                    <p class="text-sm text-muted-foreground">Dieses Board liegt bisher nur auf diesem Gerät. Erst wenn du hier speicherst, geht es an deine Relays.</p>
+                {/if}
             </div>
             
             <div class="space-y-2">
