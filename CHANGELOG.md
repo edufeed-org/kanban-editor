@@ -8,6 +8,8 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
+- NIP-65 Outbox: Boards, Karten, Kommentare und Einladungen gehen zusaetzlich an die Relays, die Nutzer in ihrer Relay-Liste (Kind 10002) angeben, und werden von dort gelesen, auch live. Wer andere Relays als die der Instanz nutzt, wird so trotzdem gefunden. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-08---nip-65-outbox).
+
 - Verschluesselte Boards teilen: Der Owner kann einem verschluesselten Board Editoren geben; sie bekommen den Board-Schluessel als NIP-59 Gift Wrap und sehen das Board unter "Einladungen". Wer entfernt wird, kann neue Aenderungen nicht mehr lesen (neuer Board-Schluessel). Bunker werden jetzt auch um NIP-44-Verschluesselung gebeten. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-08---verschluesselte-boards-teilen).
 
 - Verschluesselte Boards: Beim Anlegen kann ein Board "Verschluesselt (nur ich kann es lesen)" werden. Titel, Spalten, Karten, Kommentare und Snapshots gehen nur NIP-44-verschluesselt an die Relays; auf einem zweiten Geraet mit demselben Schluessel ist das Board lesbar. Teilen, Kurzlinks, LiaScript- und Edufeed-Veroeffentlichung sind fuer diese Boards aus, die Wahl ist nicht umstellbar. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-08---verschluesselte-boards-nur-owner).
