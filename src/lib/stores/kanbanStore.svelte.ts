@@ -23,6 +23,7 @@ import {
 import { pasteHandler } from '$lib/paste/PasteHandler.js';
 import { MetadataMigration } from './boardstore/migration.js';
 import { relaysFor, snapshotLocalOnlyBoards } from './boardstore/localOnlyBoards.js';
+import { canSeal } from '$lib/nostr/sealed';
 import { PermissionChecks } from '$lib/utils/permissionCheck.js';
 import { showEditorPermissionToast } from '$lib/utils/permissionToast.js';
 import { toast } from 'svelte-sonner';
@@ -475,7 +476,9 @@ export class BoardStore {
         });
     }
 
-    public createBoard(name: string, description?: string, options?: { columns?: string[]; repos?: RepoLink[] }): string {
+    public createBoard(name: string, description?: string, options?: { columns?: string[]; repos?: RepoLink[]; encrypted?: boolean }): string {
+        // never fall back to a readable board when encryption was asked for
+        if (options?.encrypted && !canSeal()) throw new Error('Der Signer kann nicht verschlüsseln (NIP-44)');
         const { author, authorName } = this.getAuthorFields();
         const board = new Board({
             name,
@@ -483,7 +486,7 @@ export class BoardStore {
             author,
             authorName: authorName || undefined,
             maintainers: [],
-            publishState: settingsStore.settings.defaultBoardPublishState,
+            publishState: options?.encrypted ? 'encrypted' : settingsStore.settings.defaultBoardPublishState,
             repos: options?.repos,
             columns: []
         });
@@ -2435,6 +2438,7 @@ export class BoardStore {
      * @returns true wenn erfolgreich publiziert
      */
     public async publishShortlink(slug: string): Promise<boolean> {
+        if (this.board.publishState === 'encrypted') return false; // a public link would name an unreadable board
         if (!this.nostrIntegration?.ready) {
             console.error('[BoardStore] ❌ Nostr nicht verfügbar für Shortlink-Publish');
             return false;
@@ -2624,6 +2628,8 @@ export class BoardStore {
      * @param pubkey - Nostr Public Key (Hex) des neuen Editors
      */
     public async addEditor(pubkey: string): Promise<void> {
+        // owner-only encryption: an editor could not read the board (shared board keys come in step 2)
+        if (this.board.publishState === 'encrypted') throw new Error('Verschlüsselte Boards lassen sich noch nicht teilen');
         // Permission Check: Kann Benutzer andere Benutzer einladen?
         const userRole = this.getCurrentUserRole();
         const boardId = this.board.id;

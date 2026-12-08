@@ -12,7 +12,7 @@ The current implementation handles private and collaborative boards via board-le
 Key points:
 - Use `p`-tags on the canonical `30301` board event to list maintainers who may edit the board.
 - Use snapshot events (`30303`) for complete-state snapshots and for restore/rollback workflows.
-- For encrypted/private payloads prefer application-level encryption of snapshots or external encrypted storage rather than protocol-level gift-wraps.
+- Encrypted boards (owner-only) seal their events with NIP-44, see "Encrypted boards" below. Shared encrypted boards (board keys, gift-wrapped to members) are not implemented yet.
 
 ## Wire format v2 (this project)
 
@@ -102,6 +102,19 @@ Published by the owner or a maintainer.
 
 - A card has one address per maintainer who edited it. Readers query every address (`30302:<pk>:<d>` for each pubkey in owner, maintainers and card `author`): `{kinds:[1111], "#A":[...]}` plus legacy `{kinds:[1], "#a":[...]}`. Writers publish kind 1111 only.
 - Comments stay flat (no threaded replies). Deletion stays NIP-09 by the comment's author.
+
+### Encrypted boards (owner-only, *ext*)
+
+A board created with `publishState: 'encrypted'` publishes its board (30301), cards (30302), snapshots (30303) and comments (1111) sealed, like NIP-51 private list items:
+
+- Public tags: only what relays need for lookups. 30301: `d`. 30302 and 30303: `d`, `a`. 1111: `A`.
+- `content`: NIP-44 v2, encrypted by the author to their own pubkey, of `JSON.stringify({ tags, content })` with every other tag (`title`, `alt`, `state`, `col`, `p`, `s`, `ts`, `archived`, `e`, `K`, `P`, …) and the original content.
+- Readers that hold the key decrypt and merge the tags back, then parse the event as usual. An event whose `content` is a NIP-44 payload but cannot be decrypted is dropped, not shown as an empty board.
+- `d` stays the random hex id, so no name is visible. Kind 5 deletions and the presence heartbeat (20000, `a` only) are not sealed.
+- Relays still see kinds, the author pubkey, timestamps, the number of cards and edits, and which events reference the same board.
+- Encrypted boards have no maintainers and cannot be read by Kanbanstr or NoorNote. Encryption is chosen when the board is created and cannot be switched.
+
+Implementation: `src/lib/nostr/sealed.ts` (`seal` in `SyncManager.signAndPublish`, `unseal` in `query()` and `liveEvents()`).
 
 ### Removed: kind 8571 (column order patch)
 

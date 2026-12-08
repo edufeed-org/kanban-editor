@@ -35,7 +35,11 @@
 		},
 		{
 			question: "Was ist der Unterschied zwischen 'veröffentlicht' und 'nicht gelistet'?",
-			answer: "Beide landen unverschlüsselt auf deinen Nostr-Relays. 'Veröffentlicht' erscheint zusätzlich unter 'Öffentliche Boards'. 'Nicht gelistet' wird dort nicht angezeigt, ist aber für alle lesbar, die das Relay abfragen. Verschlüsselte Boards gibt es noch nicht."
+			answer: "Beide landen unverschlüsselt auf deinen Nostr-Relays. 'Veröffentlicht' erscheint zusätzlich unter 'Öffentliche Boards'. 'Nicht gelistet' wird dort nicht angezeigt, ist aber für alle lesbar, die das Relay abfragen."
+		},
+		{
+			question: "Was ist ein verschlüsseltes Board?",
+			answer: "Beim Anlegen kannst du 'Verschlüsselt (nur ich kann es lesen)' wählen. Titel, Spalten, Karten und Kommentare gehen dann nur verschlüsselt (NIP-44, an deinen eigenen Schlüssel) an die Relays; auf einem anderen Gerät mit demselben Schlüssel kannst du das Board öffnen. Relays sehen weiterhin Zeitpunkte, deinen Schlüssel und wie viele Karten und Änderungen es gibt. Teilen, Kurzlinks und Veröffentlichen sind für diese Boards aus, und die Wahl lässt sich nicht mehr ändern. Was du an die KI schickst, verlässt den Browser unverschlüsselt."
 		},
 		{
 			question: "Kann ich Boards exportieren/importieren?",

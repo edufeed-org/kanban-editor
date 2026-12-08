@@ -4,6 +4,7 @@ import { PrivateKeySigner } from 'applesauce-signers';
 import { finalizeEvent, verifyEvent, generateSecretKey } from 'nostr-tools';
 import { authOpts, hintRelays, pool, publish, query, setDefaultRelays } from './pool';
 import { setSigner, sign } from './signer.svelte';
+import { seal } from './sealed';
 
 const signer = PrivateKeySigner.fromKey(generateSecretKey());
 const tpl = { kind: 1, created_at: 100, tags: [], content: 'x' };
@@ -105,6 +106,22 @@ describe('query', () => {
 		vi.spyOn(pool, 'request').mockReturnValue(of(mine, foreign) as any);
 		const res = await query({ kinds: [1], authors: [mine.pubkey] });
 		expect(res.map((e) => e.id)).toEqual([mine.id]);
+	});
+
+	it('encrypted board: returns a decrypted copy, drops what nobody here can read', async () => {
+		const key = generateSecretKey();
+		setSigner(new PrivateKeySigner(key));
+		const tplBoard = { kind: 30301, created_at: 100, content: '', tags: [['d', 'enc-1'], ['title', 'Geheim']] };
+		const mine = finalizeEvent(await seal(tplBoard), key);
+		const other = generateSecretKey();
+		setSigner(new PrivateKeySigner(other));
+		const foreign = finalizeEvent(await seal({ ...tplBoard, tags: [['d', 'enc-2'], ['title', 'X']] }), other);
+		setSigner(new PrivateKeySigner(key));
+		vi.spyOn(pool, 'request').mockReturnValue(of(mine, foreign) as any);
+		const got = await query({ kinds: [30301] });
+		expect(got).toHaveLength(1);
+		expect(got[0].id).toBe(mine.id);
+		expect(got[0].tags).toContainEqual(['title', 'Geheim']);
 	});
 
 	it('drops events with bad signatures', async () => {

@@ -294,7 +294,7 @@ export async function publishSnapshot(
 
 		// Publish via SyncManager
 		const syncManager = getSyncManager();
-		await syncManager.publishOrQueue(snapshotEvent, 'board', 'normal', 'private', targetRelays);
+		await syncManager.publishOrQueue(snapshotEvent, 'board', 'normal', board.publishState, targetRelays);
 
 		console.log(`✅ [NostrIntegration] Snapshot "${label}" published for board ${board.id}`);
 		console.log(

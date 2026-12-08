@@ -392,7 +392,8 @@ Die Klassenstruktur wird auf Nostr Events gemäß **Kanban-NIP** (NIP-30301/3030
 | `Card` | 30302 | Parametrized Replaceable | Einzelne Karte; Löschen = Tombstone `["archived","1"]` + `["binned"]` (kein Kind 5) |
 | Tracker-Karte (`Card.tracked`) | 30302 | Parametrized Replaceable | Karte für ein ngit-Issue (Kind 1621): `["k","1621"]` + `["e","<issue-id>"]`, `d` = `<board-d>-<issue-id>`; Text und Status kommen live vom Issue; Board verknüpft Repos per `["repo","30617:…"]` |
 | `Comment` | 1111 | Regular | NIP-22 Comment mit `A`/`a`-Referenz auf die Card (Legacy Kind 1 wird weiter gelesen) |
-| `publishState` | - | Custom Tag | `["state", "draft|published|archived"]` |
+| Verschlüsseltes Board (`publishState: 'encrypted'`) | 30301/30302/30303/1111 | wie oben, versiegelt | Nur Lookup-Tags öffentlich (`d`; Karten/Snapshots `d`,`a`; Kommentare `A`), alles andere NIP-44 an den eigenen Schlüssel in `content` (`src/lib/nostr/sealed.ts`); nur beim Anlegen wählbar, nur Owner kann lesen |
+| `publishState` | - | Custom Tag | `["state", "private|published"]`; `encrypted` steht nur verschlüsselt im Event |
 
 **Spalten-Regel (Owner-only):** Spalten anlegen, umbenennen, umsortieren und löschen darf nur der Board-Owner (geht über das Board-Event). Maintainer können Karten verschieben und bearbeiten, aber die Spaltenmenge nicht ändern; die UI-Controls sind für Nicht-Owner ausgeblendet, die KI verweigert Spalten-Erstellung für Maintainer. Spaltennamen sind pro Board eindeutig (case-insensitiv, getrimmt); doppelte Namen aus älteren Boards werden vor dem Board-Publish des Owners zu "Name 2", "Name 3" umbenannt. Die Owner-Migration publiziert nur Events neu, die noch legacy sind; `col_label` wird als Legacy-Fallback für die Spalte gelesen. Kind 8571 (Column Order Patch) existiert nicht mehr. Board-Owner ist `event.pubkey` (kein `p`-Tag für den Owner), `content` ist leer. Wire-Format: [`docs/GUIDES/Kanban-NIP.md`](./docs/GUIDES/Kanban-NIP.md).
 

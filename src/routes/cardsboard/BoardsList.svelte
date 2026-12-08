@@ -6,6 +6,7 @@
     import * as Dialog from '$lib/components/ui/dialog/index.js';
     import * as RadioGroup from '$lib/components/ui/radio-group/index.js';
     import { isLocalOnly } from '$lib/stores/boardstore/localOnlyBoards.js';
+    import type { PublishState } from '$lib/classes/BoardModel';
     import * as Popover from '$lib/components/ui/popover/index.js';
     import { slide } from 'svelte/transition';
     import { goto } from '$app/navigation';
@@ -111,7 +112,7 @@
         description: '',
         tags: '',
         license: 'cc-by-4.0',
-        publishState: 'private' as 'private' | 'published'
+        publishState: 'private' as PublishState
     });
     
     // Derived values for board settings
@@ -304,13 +305,13 @@
     }
 
     // Event: Neues Board erstellen
-    async function handleCreateBoard(result: { name: string; kind: 'learning' | 'issues'; repos: RepoLink[] }) {
+    async function handleCreateBoard(result: { name: string; kind: 'learning' | 'issues'; repos: RepoLink[]; encrypted: boolean }) {
         isCreating = true;
         try {
             const newBoardId = boardStore.createBoard(
                 result.name,
                 undefined,
-                result.kind === 'issues' ? { columns: ISSUE_BOARD_COLUMNS, repos: result.repos } : undefined
+                { ...(result.kind === 'issues' ? { columns: ISSUE_BOARD_COLUMNS, repos: result.repos } : {}), encrypted: result.encrypted }
             );
             boardStore.loadBoard(newBoardId);
             currentBoardId = newBoardId;
@@ -319,6 +320,7 @@
             searchQuery = '';
         } catch (error) {
             console.error('❌ Fehler beim Erstellen:', error);
+            toast.error('Board konnte nicht erstellt werden', { description: error instanceof Error ? error.message : undefined });
         } finally {
             isCreating = false;
         }
@@ -429,7 +431,8 @@
                 description: metaForm.description,
                 tags: metaForm.tags.split(',').map(t => t.trim()).filter(Boolean),
                 ccLicense: metaForm.license,
-                publishState: metaForm.publishState
+                // encrypted is fixed at creation; the form never changes it
+                ...(metaForm.publishState === 'encrypted' ? {} : { publishState: metaForm.publishState })
             });
             
             toast.success('✅ Board-Einstellungen gespeichert');
@@ -528,7 +531,10 @@
                 </Popover.Content>
             </Popover.Root>
             
-            <!-- 3. Teilen (Share) -->
+            <!-- 3. Teilen (Share): off for encrypted boards (owner-only until shared board keys exist) -->
+            {#if currentBoardPublishState === 'encrypted'}
+                <p class="px-3 py-2 text-sm text-muted-foreground" data-testid="share-disabled-encrypted">Teilen ist für verschlüsselte Boards aus.</p>
+            {:else}
             <Popover.Root bind:open={sharePopoverOpen}>
                 <Popover.Trigger class="w-full">
                     <MenuItem 
@@ -588,6 +594,7 @@
                     </div>
                 </Popover.Content>
             </Popover.Root>
+            {/if}
             
             <!-- 4. Board duplizieren -->
             <MenuItem 
@@ -982,6 +989,9 @@
             
             <div class="space-y-2">
                 <Label>Veröffentlichungsstatus</Label>
+                {#if metaForm.publishState === 'encrypted'}
+                    <p class="text-sm" data-testid="board-encrypted-state">Verschlüsselt (nur du kannst es lesen). Das lässt sich nicht ändern.</p>
+                {:else}
                 <RadioGroup.Root bind:value={metaForm.publishState} disabled={!canEditBoardMeta}>
                     <div class="flex items-center space-x-2">
                         <RadioGroup.Item value="private" id="state-private" />
@@ -992,6 +1002,7 @@
                         <Label for="state-published" class="font-normal">Veröffentlicht (in „Öffentliche Boards“ gelistet)</Label>
                     </div>
                 </RadioGroup.Root>
+                {/if}
                 {#if isLocalOnly(boardStore.data?.id)}
                     <p class="text-sm text-muted-foreground">Dieses Board liegt bisher nur auf diesem Gerät. Erst wenn du hier speicherst, geht es an deine Relays.</p>
                 {/if}

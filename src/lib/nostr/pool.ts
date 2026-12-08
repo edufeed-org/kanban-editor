@@ -4,6 +4,7 @@ import { matchFilters, type EventTemplate, type Filter, type NostrEvent } from '
 import { getReplaceableIdentifier, isReplaceable, normalizeRelayUrl } from 'applesauce-core/helpers';
 import { eventStore } from './store';
 import { currentSigner, sign } from './signer.svelte';
+import { unsealAll } from './sealed';
 
 export const pool = new RelayPool();
 
@@ -94,7 +95,7 @@ export async function query(
 			: (eventStore.getEvent(e.id) ?? (e.kind === 5 ? e : undefined)); // the store applies kind 5 but keeps none
 		if (now) held.set(now.id, now);
 	}
-	return [...held.values()];
+	return unsealAll([...held.values()]); // encrypted boards: decrypted copies, the store keeps the signed originals
 }
 
 export async function publish(

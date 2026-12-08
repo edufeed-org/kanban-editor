@@ -707,7 +707,7 @@ export class NostrIntegration {
                 event, 
                 'card', 
                 'normal',
-                card.publishState,
+                board.publishState, // 'encrypted' seals the card
                 relaysFor(board)
             );
 
@@ -738,6 +738,8 @@ export class NostrIntegration {
         board: Board, 
         targetRelays?: string[]
     ): Promise<number> {
+        // the cards would go out unsealed as 'published'; encrypted boards are never published
+        if (board.publishState === 'encrypted') return 0;
         if (!this.ready) {
             console.warn('[NostrIntegration] ⚠️ Nostr not initialized - cannot publish cards');
             return 0;
@@ -834,7 +836,7 @@ export class NostrIntegration {
                 event, 
                 'comment', 
                 'normal',
-                card.publishState,
+                board.publishState, // 'encrypted' seals the comment
                 relaysFor(board)
             );
 

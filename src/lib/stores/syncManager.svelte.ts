@@ -17,6 +17,10 @@ import { currentSigner, sign } from '$lib/nostr/signer.svelte';
 import type { PublishState } from '$lib/stores/settingsStore.svelte';
 import { settingsStore } from '$lib/stores/settingsStore.svelte';
 import { authStore } from '$lib/stores/authStore.svelte';
+import { seal } from '$lib/nostr/sealed';
+
+// Encrypted boards: sealed right before signing, so a queued template never goes out in plaintext
+const sealIfEncrypted = (t: EventTemplate, state?: PublishState) => (state === 'encrypted' ? seal(t) : Promise.resolve(t));
 
 // ============================================================================
 // TYPES
@@ -122,7 +126,7 @@ export class SyncManager {
           if (targetRelays && targetRelays.length > 0) {
             console.log(`[SyncManager] Using ${targetRelays.length} target relay(s) for PublishState: ${publishState}`);
           }
-          const signed = await this.signAndPublish(event, targetRelays);
+          const signed = await this.signAndPublish(event, targetRelays, publishState);
           this.lastSyncTime = Date.now();
           return signed; // signed event with ID
         } catch (error) {
@@ -149,7 +153,7 @@ export class SyncManager {
    * Signs once (so echo tracking has the id before relays can echo it back and retries
    * don't re-sign), then publishes with retry. Queued legacy events may be signed or unsigned.
    */
-  private async signAndPublish(event: EventTemplate | NostrEvent, targetRelays?: string[]): Promise<NostrEvent> {
+  private async signAndPublish(event: EventTemplate | NostrEvent, targetRelays?: string[], publishState?: PublishState): Promise<NostrEvent> {
     const inflightKey = JSON.stringify(event);
     const inflight = this.inflightPublishes.get(inflightKey);
     if (inflight) return inflight;
@@ -157,7 +161,7 @@ export class SyncManager {
       // Legacy unsigned queue entries may lack created_at and carry empty id/pubkey/sig: sign a clean template
       const signed: NostrEvent = 'sig' in event && event.sig
         ? (event as NostrEvent)
-        : await sign({ kind: event.kind, tags: event.tags, content: event.content, created_at: event.created_at || Math.floor(Date.now() / 1000) });
+        : await sign(await sealIfEncrypted({ kind: event.kind, tags: event.tags, content: event.content, created_at: event.created_at || Math.floor(Date.now() / 1000) }, publishState));
 
       // Validation: deletion events can only delete the signer's own events
       if (signed.kind === 5) {
@@ -250,7 +254,7 @@ export class SyncManager {
         if (currentIdx === -1) continue;
         const rawEvent = JSON.parse(queuedEvent.event);
         console.log(`[SyncManager] Publishing queued ${queuedEvent.type} event (attempt ${queuedEvent.retries + 1})`);
-        await this.signAndPublish(rawEvent, queuedEvent.targetRelays);
+        await this.signAndPublish(rawEvent, queuedEvent.targetRelays, queuedEvent.publishState);
         this.removeFromQueue(queuedEvent.id);
         successCount++;
         console.log(`[SyncManager] Event synced`);

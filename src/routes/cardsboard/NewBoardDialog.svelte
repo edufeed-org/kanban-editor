@@ -9,17 +9,20 @@
     import { authStore } from '$lib/stores/authStore.svelte.js';
     import { loadUserRepos, parseRepoRef, type RepoChoice } from '$lib/nostr/gitIssues';
     import type { RepoLink } from '$lib/classes/BoardModel';
+    import { canSeal } from '$lib/nostr/sealed';
 
     let {
         open = $bindable(false),
         onCreate
     }: {
         open?: boolean;
-        onCreate: (result: { name: string; kind: 'learning' | 'issues'; repos: RepoLink[] }) => void;
+        onCreate: (result: { name: string; kind: 'learning' | 'issues'; repos: RepoLink[]; encrypted: boolean }) => void;
     } = $props();
 
     let name = $state('Neues Board');
     let kind = $state<'learning' | 'issues'>('learning');
+    let encrypted = $state(false);
+    let sealable = $state(false);
     let own = $state<RepoChoice[]>([]);
     let followed = $state<RepoChoice[]>([]);
     let pasted = $state<RepoChoice[]>([]);
@@ -37,6 +40,8 @@
         if (!open) return;
         name = 'Neues Board';
         kind = 'learning';
+        encrypted = false;
+        sealable = canSeal(); // the signer can change between openings
         own = followed = pasted = [];
         selected = [];
         loading = loadError = false;
@@ -90,7 +95,7 @@
         const repos = [...new Map([...own, ...followed, ...pasted].map((r) => [r.coord, r])).values()]
             .filter((r) => selected.includes(r.coord))
             .map(({ coord, relay }): RepoLink => ({ coord, ...(relay ? { relay } : {}) }));
-        onCreate({ name: name.trim() || 'Neues Board', kind, repos: kind === 'issues' ? repos : [] });
+        onCreate({ name: name.trim() || 'Neues Board', kind, repos: kind === 'issues' ? repos : [], encrypted: encrypted && sealable });
         open = false;
     }
 </script>
@@ -141,6 +146,26 @@
                         <Label for="kind-issues" class="font-normal">Issue-Board</Label>
                     </div>
                 </RadioGroup.Root>
+            </div>
+
+            <div class="space-y-2">
+                <div class="flex items-center gap-2">
+                    <Checkbox
+                        id="new-board-encrypted"
+                        checked={encrypted}
+                        disabled={!sealable}
+                        aria-describedby="new-board-encrypted-help"
+                        onCheckedChange={(v) => { encrypted = v === true; }}
+                    />
+                    <Label for="new-board-encrypted" class="font-normal">Verschlüsselt (nur ich kann es lesen)</Label>
+                </div>
+                <p id="new-board-encrypted-help" class="text-sm text-muted-foreground">
+                    {#if sealable}
+                        Titel, Spalten, Karten und Kommentare gehen nur verschlüsselt an die Relays. Sichtbar bleiben dort Zeitpunkte, dein Schlüssel und wie viele Karten und Änderungen es gibt. Teilen, Kurzlinks und Veröffentlichen sind für dieses Board aus, und es lässt sich später nicht mehr umstellen. Was du an die KI schickst, verlässt den Browser unverschlüsselt.
+                    {:else}
+                        Dein Signer kann nicht verschlüsseln (NIP-44). Melde dich mit einer Erweiterung, einem Bunker oder einem nsec an, der NIP-44 unterstützt.
+                    {/if}
+                </p>
             </div>
 
             {#if kind === 'issues'}

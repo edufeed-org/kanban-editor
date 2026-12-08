@@ -16,6 +16,7 @@ import type { EventTemplate } from 'nostr-tools';
 import { SyncManager } from './syncManager.svelte';
 import { publish } from '$lib/nostr/pool';
 import { currentSigner, sign } from '$lib/nostr/signer.svelte';
+import { PrivateKeySigner } from 'applesauce-signers';
 
 // ============================================================================
 // MOCKS
@@ -253,6 +254,34 @@ describe('SyncManager', () => {
   });
 
   // ========== Authentication Tests ==========
+
+  describe('Encrypted boards', () => {
+    const board: EventTemplate = { kind: 30301, created_at: 1700000000, content: '', tags: [['d', 'b1'], ['title', 'Geheim']] };
+
+    it('seals the event before signing: the signer never sees the plaintext tags', async () => {
+      vi.mocked(currentSigner).mockReturnValue(new PrivateKeySigner());
+      await syncManager.publishOrQueue(board, 'board', 'normal', 'encrypted', ['wss://r']);
+      const signedTpl = vi.mocked(sign).mock.calls[0][0];
+      expect(signedTpl.tags).toEqual([['d', 'b1']]);
+      expect(JSON.stringify(signedTpl)).not.toContain('Geheim');
+    });
+
+    it('without NIP-44 nothing is signed in plaintext; the template waits in the queue', async () => {
+      vi.mocked(currentSigner).mockReturnValue({} as any);
+      await syncManager.publishOrQueue(board, 'board', 'normal', 'encrypted', ['wss://r']);
+      expect(sign).not.toHaveBeenCalled();
+      expect(publish).not.toHaveBeenCalled();
+      expect(syncManager.status.queuedEvents).toBe(1);
+    });
+
+    it('a queued template is sealed when the queue is published', async () => {
+      vi.mocked(currentSigner).mockReturnValue({} as any);
+      await syncManager.publishOrQueue(board, 'board', 'normal', 'encrypted', ['wss://r']);
+      vi.mocked(currentSigner).mockReturnValue(new PrivateKeySigner());
+      await syncManager.syncQueue();
+      expect(vi.mocked(sign).mock.calls[0][0].tags).toEqual([['d', 'b1']]);
+    });
+  });
 
   describe('Authentication', () => {
     it('should not queue event when user is not authenticated', async () => {

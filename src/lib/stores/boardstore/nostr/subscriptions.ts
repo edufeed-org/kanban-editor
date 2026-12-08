@@ -11,6 +11,7 @@ import { BoardSharingOperations } from '../sharing.js';
 import { isBoardTombstoned } from '../deletedBoards.js';
 import { BoardStorage } from '../storage.js';
 import { nostrEventToBoard } from '../../../utils/nostrEvents.js';
+import { unseal } from '$lib/nostr/sealed';
 
 /**
  * Options for long-lived subscriptions: NDK resubscribed after every reconnect, so never give up
@@ -42,8 +43,8 @@ export function liveEvents(
 	return pool.subscription(relays, filters, liveOpts()).subscribe({
 		next: (event) => {
 			if (!accept(wanted, event)) return;
-			Promise.resolve()
-				.then(() => onEvent(event))
+			unseal(event) // encrypted boards: a decrypted copy, or null when nobody here can read it
+				.then((open) => open && onEvent(open))
 				.catch((error) => console.warn('[nostr/live] handler failed:', error));
 		},
 		error: (error) => console.warn('[nostr/live] subscription failed:', error),
