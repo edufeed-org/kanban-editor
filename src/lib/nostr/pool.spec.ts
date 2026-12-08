@@ -14,6 +14,7 @@ beforeEach(() => {
 	setSigner(null);
 	setDefaultRelays(['wss://a', 'wss://b']);
 	resetRelayLists();
+	vi.spyOn(pool, 'request').mockReturnValue(of() as any); // relay list lookups find nothing unless a test says so
 });
 
 const listSk = generateSecretKey();
@@ -29,7 +30,10 @@ const relayListEvent = (sk = listSk) =>
 				['r', 'wss://r1.org', 'read'],
 				['r', 'wss://both.org'],
 				['r', 'http://bad'],
-				['r', 'ws://evil.com']
+				['r', 'ws://evil.com'],
+				['r', 'wss://192.168.1.2'],
+				['r', 'wss://localhost'],
+				['r', 'wss://nas.local']
 			]
 		},
 		sk
@@ -85,6 +89,71 @@ describe('outbox', () => {
 		await outboxRelays({ authors });
 		const filter = spy.mock.calls[0][1] as any;
 		expect(filter.authors.length).toBeLessThanOrEqual(10);
+	});
+
+	it('adds at most 10 outbox relays to the defaults', async () => {
+		const keys = Array.from({ length: 6 }, () => generateSecretKey());
+		const lists = keys.map((k, i) =>
+			finalizeEvent({ kind: 10002, created_at: 1, content: '', tags: [0, 1, 2].map((j) => ['r', `wss://u${i}r${j}.org`]) }, k)
+		);
+		mockRequest(lists);
+		const urls = await outboxRelays({ authors: keys.map((k) => getPublicKey(k)) });
+		expect(urls).toHaveLength(2 + 10);
+	});
+
+	it('query asks the authors write relays too', async () => {
+		const spy = mockRequest([relayListEvent()]);
+		await query({ kinds: [1], authors: [listPk] });
+		expect(spy.mock.calls.at(-1)![0]).toContain('wss://w1.org/');
+	});
+
+	it('query with no relays sends nothing', async () => {
+		const spy = mockRequest([relayListEvent()]);
+		expect(await query({ kinds: [1], authors: [listPk] }, { relays: [] })).toEqual([]);
+		expect(spy).not.toHaveBeenCalled();
+	});
+
+	it('publish sends to the read relays of a tagged user', async () => {
+		setSigner(signer);
+		mockRequest([relayListEvent()]);
+		const pub = vi.spyOn(pool, 'publish').mockResolvedValue([{ from: 'wss://a', ok: true }]);
+		await publish({ ...tpl, tags: [['p', listPk]] });
+		expect(pub.mock.calls[0][0]).toContain('wss://r1.org/');
+	});
+
+	it('publish with no relays stays local', async () => {
+		setSigner(signer);
+		const spy = mockRequest([relayListEvent()]);
+		vi.spyOn(pool, 'publish').mockResolvedValue([]);
+		await expect(publish({ ...tpl, tags: [['p', listPk]] }, [])).rejects.toThrow();
+		expect(spy).not.toHaveBeenCalled();
+	});
+
+	it("publish spreads the author's own relay list to the accepting relays, once", async () => {
+		setSigner(new PrivateKeySigner(listSk));
+		mockRequest([relayListEvent()]);
+		const pub = vi.spyOn(pool, 'publish').mockResolvedValue([{ from: 'wss://a', ok: true }]);
+		await publish({ ...tpl });
+		await publish({ ...tpl, created_at: 101 });
+		const spreads = pub.mock.calls.filter(([, ev]) => (ev as any).kind === 10002);
+		expect(spreads).toHaveLength(1);
+		expect(spreads[0][0]).toEqual(['wss://a']);
+	});
+
+	it('AUTH: own NIP-65 relay yes, someone elses no', async () => {
+		const own = PrivateKeySigner.fromKey(generateSecretKey());
+		const ownPk = await own.getPublicKey();
+		const ownList = finalizeEvent({ kind: 10002, created_at: 1, content: '', tags: [['r', 'wss://mine.org']] }, own.key);
+		mockRequest([ownList, relayListEvent()]);
+		setSigner(own);
+		await relayList(listPk);
+		await relayList(ownPk);
+		const mine = { url: 'wss://mine.org/', authenticate: vi.fn().mockResolvedValue({ ok: true }) };
+		await authOpts().onAuthRequired({ relay: mine } as any);
+		expect(mine.authenticate).toHaveBeenCalledWith(own);
+		const theirs = { url: 'wss://r1.org/', authenticate: vi.fn() };
+		await expect(authOpts().onAuthRequired({ relay: theirs } as any)).rejects.toThrow(/AUTH abgelehnt/);
+		expect(theirs.authenticate).not.toHaveBeenCalled();
 	});
 });
 
@@ -208,6 +277,7 @@ describe('query', () => {
 describe('authOpts', () => {
 	it('authOpts declines AUTH for a relay outside defaultRelays', async () => {
 		setSigner(signer);
+		vi.spyOn(pool, 'request').mockReturnValue(of() as any);
 		const relay = { url: 'wss://evil.example', authenticate: vi.fn() };
 		await expect(authOpts().onAuthRequired({ relay } as any)).rejects.toThrow(/wss:\/\/evil\.example/);
 		expect(relay.authenticate).not.toHaveBeenCalled();

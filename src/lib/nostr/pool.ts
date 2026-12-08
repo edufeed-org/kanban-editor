@@ -50,10 +50,27 @@ const MAX_LOOKUP = 10;
 const HEX = /^[0-9a-f]{64}$/;
 // shortcut: cached for the session, a relay list changed meanwhile is seen after a reload
 const relayLists = new Map<string, Promise<RelayList>>();
-export const resetRelayLists = (): void => relayLists.clear();
+// `<relay list id> <relay>` pairs the own kind 10002 was already sent to this session
+const spreadTo = new Set<string>();
+export const resetRelayLists = (): void => {
+	relayLists.clear();
+	spreadTo.clear();
+};
 
+// shortcut: at most 10 outbox relays per call on top of the defaults, raise if routing misses relays in practice
+const MAX_EXTRA = 10;
+// relay lists are written by anyone: no ws://, no localhost, IP literal or LAN-only names
+const LOCAL_HOST = /^(localhost|\[.*\]|[\d.]+|.*\.(local|internal|lan|home|localhost))$/i;
+const isPublicRelay = (url: string): boolean => {
+	try {
+		const u = new URL(url);
+		return u.protocol === 'wss:' && !LOCAL_HOST.test(u.hostname);
+	} catch {
+		return false;
+	}
+};
 const safeRelays = (urls: string[]): string[] =>
-	[...new Set(urls.map((u) => (SAFE_HINT.test(u) ? normalize(u) : null)).filter((u): u is string => !!u))].slice(0, PER_USER);
+	[...new Set(urls.filter(isPublicRelay).map(normalize).filter((u): u is string => !!u))].slice(0, PER_USER);
 
 /** One batched kind 10002 lookup on the default relays for every pubkey not cached yet. */
 function lookupRelayLists(pubkeys: string[]): void {
@@ -108,20 +125,37 @@ export async function outboxRelays(target: Filter | Filter[] | NostrEvent, base:
 	const seen = new Set(base.map(normalize));
 	picked.forEach((pk, i) => {
 		const urls = [...(authors.has(pk) ? lists[i].write : []), ...(tagged.has(pk) ? lists[i].read : [])];
-		for (const url of urls) if (!seen.has(url)) seen.add(url), out.push(url);
+		for (const url of urls.filter((u) => !seen.has(u))) {
+			seen.add(url);
+			out.push(url);
+		}
 	});
-	return out;
+	return out.slice(0, base.length + MAX_EXTRA);
+}
+
+/** NIP-65: lets others find the author's relays where the author's events are, sent once per relay and session. */
+function spreadRelayList(pubkey: string, urls: string[]): void {
+	const list = eventStore.getReplaceable(10002, pubkey);
+	const todo = list ? urls.filter((url) => !spreadTo.has(`${list.id} ${url}`)) : [];
+	if (!list || !todo.length) return;
+	todo.forEach((url) => spreadTo.add(`${list.id} ${url}`));
+	pool.publish(todo, list, { ...authOpts(), timeout: RELAY_TIMEOUT_MS }).catch(() => {});
 }
 
 /**
  * Pass to every pool call so NIP-42 AUTH uses the signer current at that moment.
- * Only configured relays get AUTH: a hint relay from a pasted naddr must not learn the pubkey or trigger signer prompts.
+ * Only configured relays and the signer's own NIP-65 relays get AUTH: a hint relay from a pasted naddr or
+ * another user's outbox must not learn the pubkey or trigger signer prompts.
  */
 export const authOpts = () => ({
 	onAuthRequired: async ({ relay }: { relay: Relay }): Promise<void> => {
-		if (!isDefaultRelay(relay.url))
-			throw new Error(`AUTH abgelehnt: ${relay.url} ist kein konfiguriertes Relay`);
 		const signer = currentSigner();
+		const own = async () => {
+			const { read, write } = await relayList(await signer!.getPublicKey());
+			return [...read, ...write].includes(normalize(relay.url) ?? '');
+		};
+		if (!isDefaultRelay(relay.url) && !(signer && (await own())))
+			throw new Error(`AUTH abgelehnt: ${relay.url} ist kein konfiguriertes Relay`);
 		if (!signer) throw new Error('Nicht angemeldet');
 		await relay.authenticate(signer);
 	}
@@ -176,12 +210,14 @@ export async function publish(
 	urls: string[] = relays
 ): Promise<{ event: NostrEvent; acceptedBy: string[] }> {
 	const signed = 'sig' in event ? event : await sign(event);
-	const results = await pool.publish(urls, signed, { ...authOpts(), timeout: RELAY_TIMEOUT_MS });
+	const targets = await outboxRelays(signed, urls);
+	const results = await pool.publish(targets, signed, { ...authOpts(), timeout: RELAY_TIMEOUT_MS });
 	const acceptedBy = results.filter((r) => r.ok).map((r) => r.from);
 	if (!acceptedBy.length)
 		throw new Error(
 			`Kein Relay hat das Ereignis angenommen: ${results.map((r) => r.message || r.from).join('; ')}`
 		);
 	eventStore.add(signed);
+	spreadRelayList(signed.pubkey, acceptedBy);
 	return { event: signed, acceptedBy };
 }
