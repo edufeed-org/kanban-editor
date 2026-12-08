@@ -16,9 +16,6 @@
       "wss://relay.edufeed.org",
       "ws://localhost:7000"
     ],
-    "relaysPrivate": [
-      "ws://localhost:7000"
-    ],
     "relaysEdufeed": [
       "wss://amb-relay.edufeed.org"
     ],

@@ -69,9 +69,9 @@ Dieses Verzeichnis hilft dir, die richtige Dokumentation schnell zu finden. WÃ�
 ## ðŸ§ª TESTING & VALIDIERUNG (7. November 2025)
 
 **âœ… Relay Selection Implementation COMPLETE:**
-- [`TESTING/RELAY-SELECTION-TEST-GUIDE.md`](./TESTING/RELAY-SELECTION-TEST-GUIDE.md) â€” VollstÃ¤ndiger Test-Guide mit Validierungs-Checkliste
+- [`TESTING/RELAY-SELECTION-TEST-GUIDE.md`](./archive/RELAY-SELECTION-TEST-GUIDE.md) (archiviert 2026-12-08, Private Relays entfernt) â€” VollstÃ¤ndiger Test-Guide mit Validierungs-Checkliste
 - [`ARCHITECTURE/NOSTR/COLLABORATION-PATTERN.md`](./ARCHITECTURE/NOSTR/COLLABORATION-PATTERN.md) - Multi-Author-Muster (Owner-Event, Kopien pro Autor, Newest-wins, Tombstones, Einladungen) zum Uebertragen auf andere NIPs
-- [`ARCHITECTURE/NOSTR/DRAFT-PUBLISHING-STRATEGY.md`](./ARCHITECTURE/NOSTR/DRAFT-PUBLISHING-STRATEGY.md) â€” âœ… **UPDATED:** Von "PROPOSAL" zu "IMPLEMENTED & TESTED"
+- [`ARCHITECTURE/NOSTR/DRAFT-PUBLISHING-STRATEGY.md`](./archive/DRAFT-PUBLISHING-STRATEGY.md) (archiviert 2026-12-08) â€” âœ… **UPDATED:** Von "PROPOSAL" zu "IMPLEMENTED & TESTED"
 - âœ… **Alle Tests bestanden** - Stack trace validated single call path
 - âœ… **4 Bugs identifiziert & gefixt:**
   1. Duplicate console logs (removed)
@@ -378,7 +378,7 @@ docs/
 | [`NOSTR/_INDEX.md`](./ARCHITECTURE/NOSTR/_INDEX.md) | ðŸ†• **NEU (10.11.)**: NOSTR Folder Navigation & "Wer nutzt was?" | âœ… Neu (10.11.) |
 | [`NOSTR/EVENT-HANDLING-AND-SYNC.md`](./ARCHITECTURE/NOSTR/EVENT-HANDLING-AND-SYNC.md) | âœ… **UPDATED (10.11.)**: Single Source of Truth fÃ¼r Nostr Sync, LWW, Echo-PrÃ¤vention, DnD-Fixes | âœ… Neu (10.11.) |
 | [`NOSTR/LOADING-SUBSCRIPTION.md`](./ARCHITECTURE/NOSTR/LOADING-SUBSCRIPTION.md) | âœ… **UPDATED (10.11.)**: Board-Loading & Subscription Implementation Guide | âœ… Updated (10.11.) |
-| [`NOSTR/IMPLEMENTATION/DRAFT-PUBLISHING-STRATEGY.md`](./ARCHITECTURE/NOSTR/IMPLEMENTATION/DRAFT-PUBLISHING-STRATEGY.md) | âœ… **MOVED (10.11.)**: Relay Selection Strategie (Status: IMPLEMENTED & TESTED) | âœ… Reorganisiert (10.11.) |
+| [`NOSTR/IMPLEMENTATION/DRAFT-PUBLISHING-STRATEGY.md`](./archive/DRAFT-PUBLISHING-STRATEGY.md) (archiviert 2026-12-08) | âœ… **MOVED (10.11.)**: Relay Selection Strategie (Status: IMPLEMENTED & TESTED) | âœ… Reorganisiert (10.11.) |
 | [`NOSTR/REFERENCE/BUG-FIX-CARD-DELETION-ON-SUBSCRIPTION.md`](./ARCHITECTURE/NOSTR/REFERENCE/BUG-FIX-CARD-DELETION-ON-SUBSCRIPTION.md) | ðŸ” **MOVED (10.11.)**: Detaillierte Root-Cause Analyse des Card-Deletion-Bugs | âœ… Reorganisiert (10.11.) |
 | [`NOSTR/REFERENCE/FIX-SUMMARY.md`](./ARCHITECTURE/NOSTR/REFERENCE/FIX-SUMMARY.md) | ðŸ“ **MOVED (10.11.)**: Quick-Reference fÃ¼r Bugs | âœ… Reorganisiert (10.11.) |
 | [`NOSTR/NEXT-STEPS/MERGE-vs-LWW-OVERVIEW.md`](./ARCHITECTURE/NOSTR/NEXT-STEPS/MERGE-vs-LWW-OVERVIEW.md) | ðŸ”® **CONSOLIDATED (10.11.)**: Phase 2.0 Merge-LWW Integration Planning | âœ… Reorganisiert (10.11.) |

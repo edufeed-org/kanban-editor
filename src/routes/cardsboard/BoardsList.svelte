@@ -984,11 +984,11 @@
                 <RadioGroup.Root bind:value={metaForm.publishState} disabled={!canEditBoardMeta}>
                     <div class="flex items-center space-x-2">
                         <RadioGroup.Item value="private" id="state-private" />
-                        <Label for="state-private" class="font-normal">Privat (nur private Relays)</Label>
+                        <Label for="state-private" class="font-normal">Nicht gelistet (für alle mit Relay-Zugang lesbar, nicht verschlüsselt)</Label>
                     </div>
                     <div class="flex items-center space-x-2">
                         <RadioGroup.Item value="published" id="state-published" />
-                        <Label for="state-published" class="font-normal">Veröffentlicht (Nostr)</Label>
+                        <Label for="state-published" class="font-normal">Veröffentlicht (in „Öffentliche Boards“ gelistet)</Label>
                     </div>
                 </RadioGroup.Root>
             </div>

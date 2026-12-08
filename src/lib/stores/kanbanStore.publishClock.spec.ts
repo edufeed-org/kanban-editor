@@ -368,14 +368,14 @@ describe('BoardStore: one publish per address per second', () => {
 				expect(sm.published[0].content).toBe('');
 			});
 
-			it('a planted state=published on a private board: routed to the private relays only', async () => {
+			it('a recovered tombstone goes to the configured relays', async () => {
 				const saved = { ...settingsStore.settings };
 				onTestFinished(() => { Object.assign(settingsStore.settings, saved); });
-				Object.assign(settingsStore.settings, { relaysPublic: ['wss://public.test'], relaysPrivate: ['wss://private.test'], privatePublishingMode: 'private-relays' });
+				Object.assign(settingsStore.settings, { relaysPublic: ['wss://public.test'] });
 				board.publishState = 'private';
 				await recoverOne(`30302:${HEX}:gone`, { kind: 30302, created_at: 1, tags: [...tomb(), ['state', 'published']], content: '' });
 				expect(sm.published).toHaveLength(1);
-				expect(sm.relays).toEqual([['wss://private.test']]);
+				expect(sm.relays).toEqual([['wss://public.test']]);
 			});
 
 			for (const [name, change] of [

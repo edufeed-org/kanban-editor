@@ -66,7 +66,6 @@
   
   // Relays
   let localRelaysPublic = $state(settingsStore.settings.relaysPublic.join('\n'));
-  let localRelaysPrivate = $state(settingsStore.settings.relaysPrivate.join('\n'));
   
   // Default Columns
   let localDefaultColumns = $state(settingsStore.settings.defaultColumns.join(', '));
@@ -101,11 +100,6 @@
     settingsStore.setRelaysPublic(relays);
   }
   
-  function handleRelaysPrivateChange() {
-    const relays = localRelaysPrivate.split('\n').filter(r => r.trim());
-    settingsStore.setRelaysPrivate(relays);
-  }
-  
   function handleDefaultColumnsChange() {
     const columns = localDefaultColumns.split(',').map(c => c.trim()).filter(c => c);
     settingsStore.setDefaultColumns(columns);
@@ -126,7 +120,6 @@
       localLlmApiKey = settings.llmApiKey;
       localSystemPrompt = settings.llmSystemPrompt;
       localRelaysPublic = settings.relaysPublic.join('\n');
-      localRelaysPrivate = settings.relaysPrivate.join('\n');
       localDefaultColumns = settings.defaultColumns.join(', ');
     }
   }
@@ -434,7 +427,7 @@
       <Card.Root>
         <Card.Header>
           <Card.Title>📡 Nostr Relays</Card.Title>
-          <Card.Description>Public & Private Relay-Konfiguration</Card.Description>
+          <Card.Description>Relay-Konfiguration</Card.Description>
         </Card.Header>
         <Card.Content class="space-y-6">
           
@@ -451,22 +444,6 @@
             />
             <p class="text-sm text-muted-foreground">
               Ein Relay pro Zeile (wss://)
-            </p>
-          </div>
-          
-          <!-- Private Relays -->
-          <div class="space-y-2">
-            <Label for="relaysPrivate">Private Relays (Optional)</Label>
-            <Textarea 
-              id="relaysPrivate"
-              bind:value={localRelaysPrivate}
-              onblur={handleRelaysPrivateChange}
-              rows={3}
-              placeholder="wss://private-relay.example.com"
-              class="font-mono text-sm"
-            />
-            <p class="text-sm text-muted-foreground">
-              Private Relays für zusätzliche Redundanz
             </p>
           </div>
           
@@ -509,7 +486,7 @@
                 onclick={() => settingsStore.setDefaultBoardPublishState('private')}
                 class="flex-1"
               >
-                Privat
+                Nicht gelistet
               </Button>
               <Button 
                 variant="default"

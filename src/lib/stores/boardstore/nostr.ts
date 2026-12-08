@@ -8,7 +8,6 @@ import {
     createDeletionEvent,
     EVENT_KINDS
 } from '../../utils/nostrEvents.js';
-import { getTargetRelays } from '../../utils/relaySelection.js';
 import { getSyncManager } from '../syncManager.svelte.js';
 import { settingsStore } from '../settingsStore.svelte.js';
 import { BoardStorage } from './storage.js';
@@ -710,12 +709,7 @@ export class NostrIntegration {
                 : (card.publishState || 'private');
             const normalizedState = effectivePublishState as 'published' | 'private';
             
-            const targetRelays = getTargetRelays({
-                publishState: normalizedState,
-                privatePublishingMode: settingsStore.settings.privatePublishingMode,
-                relaysPublic: settingsStore.settings.relaysPublic,
-                relaysPrivate: settingsStore.settings.relaysPrivate
-            });
+            const targetRelays = settingsStore.settings.relaysPublic;
 
             const syncManager = getSyncManager();
             const publishedEvent = await syncManager.publishOrQueue(
@@ -759,12 +753,7 @@ export class NostrIntegration {
         }
 
         // Wenn keine spezifischen Relays angegeben, nutze öffentliche Relays
-        const relays = targetRelays ?? getTargetRelays({
-            publishState: 'published',
-            privatePublishingMode: settingsStore.settings.privatePublishingMode,
-            relaysPublic: settingsStore.settings.relaysPublic,
-            relaysPrivate: settingsStore.settings.relaysPrivate
-        });
+        const relays = targetRelays ?? settingsStore.settings.relaysPublic;
 
         if (relays.length === 0) {
             console.warn('[NostrIntegration] ⚠️ No public relays configured - cannot publish cards publicly');
@@ -851,12 +840,7 @@ export class NostrIntegration {
             const publishState = card.publishState || 'private';
             const normalizedState = publishState as 'published' | 'private';
             
-            const targetRelays = getTargetRelays({
-                publishState: normalizedState,
-                privatePublishingMode: settingsStore.settings.privatePublishingMode,
-                relaysPublic: settingsStore.settings.relaysPublic,
-                relaysPrivate: settingsStore.settings.relaysPrivate
-            });
+            const targetRelays = settingsStore.settings.relaysPublic;
 
             const syncManager = getSyncManager();
             const publishedEvent = await syncManager.publishOrQueue(
@@ -928,12 +912,7 @@ export class NostrIntegration {
             const publishState = card.publishState || 'private';
             const normalizedState = publishState as 'published' | 'private';
             
-            const targetRelays = getTargetRelays({
-                publishState: normalizedState,
-                privatePublishingMode: settingsStore.settings.privatePublishingMode,
-                relaysPublic: settingsStore.settings.relaysPublic,
-                relaysPrivate: settingsStore.settings.relaysPrivate
-            });
+            const targetRelays = settingsStore.settings.relaysPublic;
 
             const syncManager = getSyncManager();
             await syncManager.publishOrQueue(
@@ -1115,7 +1094,7 @@ export class NostrIntegration {
             console.log(`🔍 [NostrIntegration] Loading snapshots for board ${boardId}...`);
             console.log(`🔍 [NostrIntegration] Filter:`, filter);
             
-            // Default relays include the private ones (the pool connects lazily, no connected-only filtering)
+            // Default relays (the pool connects lazily, no connected-only filtering)
             const events = await query(filter);
             
             console.log(`🔍 [NostrIntegration] Found ${events.length} snapshot event(s)`);

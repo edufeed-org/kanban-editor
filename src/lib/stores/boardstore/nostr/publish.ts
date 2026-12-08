@@ -14,7 +14,6 @@ import {
 	createDeletionEvent,
 	snapshotData
 } from '$lib/utils/nostrEvents.js';
-import { getTargetRelays } from '$lib/utils/relaySelection.js';
 import { query } from '$lib/nostr/pool';
 import { buildCardRef } from './comments.js';
 
@@ -24,32 +23,18 @@ export async function publishBoard(board: Board, event: EventTemplate = boardToN
 		const publishState = board.publishState || 'private';
 		const normalizedState = publishState as 'published' | 'private';
 
-		const targetRelays = getTargetRelays({
-			publishState: normalizedState,
-			privatePublishingMode: settingsStore.settings.privatePublishingMode,
-			relaysPublic: settingsStore.settings.relaysPublic,
-			relaysPrivate: settingsStore.settings.relaysPrivate
-		});
+		const targetRelays = settingsStore.settings.relaysPublic;
 
-		// ⚠️ SICHERHEITS-CHECK: Warne wenn private nicht publiziert werden kann
-		if (normalizedState === 'private' && targetRelays.length === 0) {
-			const mode = settingsStore.settings.privatePublishingMode;
-
-			if (mode === 'private-relays') {
-				toast.warning('🔒 Keine privaten Relays konfiguriert', {
-					description:
-						'Board-Änderungen werden nur lokal gespeichert. Klicke auf dein Profil → Applikation → Nostr Relays und trage deine privates Relay (z.B: wss://relay.edufeed.org) ein.',
-					duration: 6000,
-					action: {
-						label: 'Einstellungen prüfen',
-						onClick: () => settingsStore.openNostrSettingsDialog()
-					}
-				});
-				console.warn(
-					'[NostrIntegration] 🔒 private board cannot be published - no private relays configured'
-				);
-			}
-			// Falls local-only: Kein Toast (das ist erwartetes Verhalten)
+		if (targetRelays.length === 0) {
+			toast.warning('Keine Relays konfiguriert', {
+				description:
+					'Board-Änderungen werden nur lokal gespeichert. Trage unter Profil → Applikation → Nostr Relays mindestens ein Relay ein.',
+				duration: 6000,
+				action: {
+					label: 'Einstellungen prüfen',
+					onClick: () => settingsStore.openNostrSettingsDialog()
+				}
+			});
 		}
 
 		const syncManager = getSyncManager();
@@ -120,12 +105,7 @@ export async function publishComment(
 			| 'published'
 			| 'private';
 
-		const targetRelays = getTargetRelays({
-			publishState: normalizedState,
-			privatePublishingMode: settingsStore.settings.privatePublishingMode,
-			relaysPublic: settingsStore.settings.relaysPublic,
-			relaysPrivate: settingsStore.settings.relaysPrivate
-		});
+		const targetRelays = settingsStore.settings.relaysPublic;
 
 		const syncManager = getSyncManager();
 		const publishedEvent = await syncManager.publishOrQueue(event, 'comment', 'normal', normalizedState, targetRelays);
@@ -190,12 +170,7 @@ export async function deleteComment(comment: Comment, card: Card): Promise<void>
 			| 'published'
 			| 'private';
 
-		const targetRelays = getTargetRelays({
-			publishState: normalizedState,
-			privatePublishingMode: settingsStore.settings.privatePublishingMode,
-			relaysPublic: settingsStore.settings.relaysPublic,
-			relaysPrivate: settingsStore.settings.relaysPrivate
-		});
+		const targetRelays = settingsStore.settings.relaysPublic;
 
 		const syncManager = getSyncManager();
 		await syncManager.publishOrQueue(deletionEvent, 'comment', 'high', normalizedState, targetRelays);
@@ -260,11 +235,8 @@ export async function deleteBoard(board: Board): Promise<void> {
 		console.log('  Target Board ID:', boardEventId);
 		console.log('  ⚠️ Note: Event will be signed by SyncManager before publishing');
 
-		// 3. Publiziere auf ALLEN Relays (sowohl public als private)
-		// Grund: Board könnte auf beiden Relay-Sets existieren
-		const allRelays = [...settingsStore.settings.relaysPublic, ...settingsStore.settings.relaysPrivate].filter(
-			(v, i, a) => a.indexOf(v) === i
-		); // Deduplizieren
+		// 3. Publiziere auf allen konfigurierten Relays
+		const allRelays = settingsStore.settings.relaysPublic;
 
 		const syncManager = getSyncManager();
 		await syncManager.publishOrQueue(
@@ -360,12 +332,7 @@ export async function deleteCard(card: Card, versionPubkey = card.author): Promi
 			| 'published'
 			| 'private';
 
-		const targetRelays = getTargetRelays({
-			publishState: normalizedState,
-			privatePublishingMode: settingsStore.settings.privatePublishingMode,
-			relaysPublic: settingsStore.settings.relaysPublic,
-			relaysPrivate: settingsStore.settings.relaysPrivate
-		});
+		const targetRelays = settingsStore.settings.relaysPublic;
 
 		const syncManager = getSyncManager();
 		await syncManager.publishOrQueue(deletionEvent, 'card', 'high', normalizedState, targetRelays);
@@ -407,11 +374,8 @@ export async function publishSnapshot(
 			content: JSON.stringify(boardData)
 		};
 
-		// 📌 SNAPSHOTS always go to private relay (they are personal backups)
-		const privateRelays = settingsStore.settings.relaysPrivate || [];
-
-		// Fallback: If no private relays configured, use default local relay (matching config.json)
-		const targetRelays = privateRelays.length > 0 ? privateRelays : ['ws://localhost:7000'];
+		// Snapshots go where the board itself is (same readers can already see the board)
+		const targetRelays = settingsStore.settings.relaysPublic;
 
 		console.log(`[NostrIntegration] 📡 Snapshot target relays:`, targetRelays);
 

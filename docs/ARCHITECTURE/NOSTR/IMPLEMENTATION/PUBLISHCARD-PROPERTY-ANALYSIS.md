@@ -173,16 +173,11 @@ if (card.publishState) {
 const effectivePublishState = board.publishState === 'published' 
     ? 'published' 
     : (card.publishState || 'draft');
-const targetRelays = getTargetRelays({ publishState: effectivePublishState, ... });
+const targetRelays = settingsStore.settings.relaysPublic; // seit 2026-12-08 unabhaengig vom publishState
 ```
 - **Nostr Tag:** `["state", "draft" | "published" | "archived"]`
 - **⚡ NEU (v4.7.23):** Board-Status hat Vorrang bei Relay-Auswahl!
-- **Relay-Handling:** 
-  - Board `'published'` → **Immer öffentliche Relays** (unabhängig von Card-Status)
-  - `'draft'` → Private Relays (abhängig von `draftPublishingMode`)
-  - `'published'` → Public + Private Relays
-  - `'archived'` → Private Relays (normalisiert zu 'private')
-- **Grund:** Sichtbarkeit und Sync-Strategie
+- **Relay-Handling (seit 2026-12-08):** Alle Karten gehen an `relaysPublic`, egal welcher Status. Private Relays wurden entfernt; `state` steuert nur noch, ob ein Board unter "Öffentliche Boards" gelistet wird.
 
 ### 11. **rank** ✅
 ```typescript

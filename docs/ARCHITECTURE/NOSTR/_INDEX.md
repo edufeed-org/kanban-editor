@@ -14,7 +14,7 @@
 | **Architektur-Übersicht** | [README.md](./README.md) | Alle Developer |
 | **Wie funktionieren Events?** | [EVENT-HANDLING-AND-SYNC.md](./EVENT-HANDLING-AND-SYNC.md) | Architekt, Backend |
 | **Board-Loading implementieren** | [LOADING-SUBSCRIPTION.md](./LOADING-SUBSCRIPTION.md) | Backend Developer |
-| **Relay-Strategie verstehen** | [IMPLEMENTATION/DRAFT-PUBLISHING-STRATEGY.md](./IMPLEMENTATION/DRAFT-PUBLISHING-STRATEGY.md) | Backend Developer |
+| **Relay-Strategie verstehen** | [IMPLEMENTATION/DRAFT-PUBLISHING-STRATEGY.md](../../archive/DRAFT-PUBLISHING-STRATEGY.md) | Backend Developer |
 | **Was waren die Bug-Fixes?** | [REFERENCE/](./REFERENCE/) | Debugging, Archaeologie |
 | **Nächste Phase 1.2 planen** | [NEXT-STEPS/](./NEXT-STEPS/) | Tech Lead, Architect |
 
@@ -31,7 +31,6 @@ docs/ARCHITECTURE/NOSTR/
 ├── LOADING-SUBSCRIPTION.md             ← Implementation: Board-Loading
 │
 ├── IMPLEMENTATION/                     ← Implementierungs-Details
-│   └── DRAFT-PUBLISHING-STRATEGY.md   └─ Relay-Auswahl Logik
 │
 ├── REFERENCE/                          ← Historisch & Debugging
 │   ├── BUG-FIX-CARD-DELETION-ON-SUBSCRIPTION.md
@@ -57,7 +56,7 @@ docs/ARCHITECTURE/NOSTR/
    - Test: Boards erscheinen nach Login
 
 ### 3. **Publishing verstehen** (20 min)
-   - Lies: [IMPLEMENTATION/DRAFT-PUBLISHING-STRATEGY.md](./IMPLEMENTATION/DRAFT-PUBLISHING-STRATEGY.md)
+   - Lies: [IMPLEMENTATION/DRAFT-PUBLISHING-STRATEGY.md](../../archive/DRAFT-PUBLISHING-STRATEGY.md)
    - Verstehe: Relay-Auswahl nach PublishState
 
 ### 4. **Events in der Praxis** (30 min)
@@ -75,7 +74,7 @@ docs/ARCHITECTURE/NOSTR/
 
 **Problem: Events werden doppelt publiziert**
 1. Lies: [EVENT-HANDLING-AND-SYNC.md](./EVENT-HANDLING-AND-SYNC.md) Abschnitt 2 (Echo-Prevention)
-2. Checke: [IMPLEMENTATION/DRAFT-PUBLISHING-STRATEGY.md](./IMPLEMENTATION/DRAFT-PUBLISHING-STRATEGY.md) Relay-Logik
+2. Checke: [IMPLEMENTATION/DRAFT-PUBLISHING-STRATEGY.md](../../archive/DRAFT-PUBLISHING-STRATEGY.md) Relay-Logik
 
 **Problem: Alte Änderungen überschreiben neue**
 1. Lies: [EVENT-HANDLING-AND-SYNC.md](./EVENT-HANDLING-AND-SYNC.md) Abschnitt 1 (Last-Write-Wins)

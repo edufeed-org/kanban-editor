@@ -17,7 +17,6 @@
   // oeffentlichen Relays in den Settings (E2E-/Dev-Events landeten sonst dort). Danach folgen sie den Settings.
   const relayUrls = () => [...new Set([
     ...settingsStore.settings.relaysPublic,
-    ...settingsStore.settings.relaysPrivate,
     ...settingsStore.settings.relaysEdufeed  // Edufeed-Relays fuer AMB publishing und NIP-42 AUTH
   ])];
   let configLoaded = $state(false);

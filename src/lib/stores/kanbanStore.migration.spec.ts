@@ -95,7 +95,7 @@ function mockRelay(events: NostrEvent[]) {
 describe('BoardStore owner migration to NIP-100 v2', () => {
 	let store: BoardStore;
 	let nostr: NostrIntegration;
-	const relaysPrivate = settingsStore.settings.relaysPrivate;
+	const relaysPublic = settingsStore.settings.relaysPublic;
 
 	function loginAs(pubkey: string) {
 		sm.signer = pubkey;
@@ -128,8 +128,8 @@ describe('BoardStore owner migration to NIP-100 v2', () => {
 		vi.stubGlobal('window', { localStorage: storage });
 		vi.stubGlobal('localStorage', storage);
 		sm.published = [];
-		// the board is private: migration needs a private relay to publish to
-		settingsStore.settings.relaysPrivate = ['wss://private.test'];
+		// migration needs a relay to publish to
+		settingsStore.settings.relaysPublic = ['wss://relay.test'];
 		loginAs(OWNER);
 		store = new BoardStore();
 		nostr = new NostrIntegration();
@@ -141,7 +141,7 @@ describe('BoardStore owner migration to NIP-100 v2', () => {
 	});
 
 	afterEach(() => {
-		settingsStore.settings.relaysPrivate = relaysPrivate;
+		settingsStore.settings.relaysPublic = relaysPublic;
 		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
 	});
@@ -344,25 +344,20 @@ describe('BoardStore owner migration to NIP-100 v2', () => {
 	});
 
 	it('a legacy board with no target relays: no publish, card updatedAt unchanged', async () => {
-		const mode = settingsStore.settings.privatePublishingMode;
-		settingsStore.settings.privatePublishingMode = 'local-only';
-		try {
-			mockRelay([v2Card('v1', 'c1', now - 90)]);
-			await settle(() => store.loadBoard(BOARD, { skipLastAccessed: true }));
-			const before = (store as any).board.columns[0].cards[0].updatedAt;
+		settingsStore.settings.relaysPublic = [];
+		mockRelay([v2Card('v1', 'c1', now - 90)]);
+		await settle(() => store.loadBoard(BOARD, { skipLastAccessed: true }));
+		const before = (store as any).board.columns[0].cards[0].updatedAt;
 
-			mockRelay([legacyBoardEvent, ...legacyCards]);
-			const { board, batch } = await settle(() => store.loadBoardsFromNostr());
+		mockRelay([legacyBoardEvent, ...legacyCards]);
+		const { board, batch } = await settle(() => store.loadBoardsFromNostr());
 
-			expect(board).not.toHaveBeenCalled();
-			expect(batch).not.toHaveBeenCalled();
-			expect(sm.published).toEqual([]);
-			const c1 = (store as any).board.columns[0].cards.find((c: any) => c.id === 'c1');
-			expect(c1.updatedAt).not.toBe(undefined);
-			// c1's legacy version (now - 90) equals the loaded v2 one, so only a migration bump would change it
-			expect(c1.updatedAt).toBe(before);
-		} finally {
-			settingsStore.settings.privatePublishingMode = mode;
-		}
+		expect(board).not.toHaveBeenCalled();
+		expect(batch).not.toHaveBeenCalled();
+		expect(sm.published).toEqual([]);
+		const c1 = (store as any).board.columns[0].cards.find((c: any) => c.id === 'c1');
+		expect(c1.updatedAt).not.toBe(undefined);
+		// c1's legacy version (now - 90) equals the loaded v2 one, so only a migration bump would change it
+		expect(c1.updatedAt).toBe(before);
 	});
 });

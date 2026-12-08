@@ -16,7 +16,6 @@
       "wss://relay.primal.net",
       "wss://nos.lol"
     ],
-    "relaysPrivate": [],
     "relaysEdufeed": [
       "wss://amb-relay.edufeed.org"
     ],

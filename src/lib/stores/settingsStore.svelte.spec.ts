@@ -76,11 +76,6 @@ describe('SettingsStore - unit tests', () => {
     expect(store.settings.relaysPublic).not.toContain('wss://another.relay');
   });
 
-  it('setRelaysPrivate works and validates', () => {
-    store.setRelaysPrivate(['wss://private.example']);
-    expect(store.settings.relaysPrivate).toContain('wss://private.example');
-  });
-
   it('LLM setters and isLlmConfigured derived flag', () => {
     store.setLlmModel('gpt-test');
     expect(store.settings.llmModel).toBe('gpt-test');

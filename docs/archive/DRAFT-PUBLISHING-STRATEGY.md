@@ -1,3 +1,5 @@
+> **ARCHIVIERT (2026-12-08):** Private Relays (`relaysPrivate`, `privatePublishingMode`, `relaySelection.ts`) wurden entfernt. Alle Events gehen an `relaysPublic`; `publishState: 'private'` heisst jetzt "nicht gelistet" (unverschluesselt, nur nicht unter "Oeffentliche Boards"). Aktuelle Doku: [`docs/ARCHITECTURE/STORES/SETTINGSSTORE.md`](../ARCHITECTURE/STORES/SETTINGSSTORE.md). Dieses Dokument beschreibt nur den frueheren Stand.
+
 # 📝 Draft Publishing Strategy - Implementation
 
 
