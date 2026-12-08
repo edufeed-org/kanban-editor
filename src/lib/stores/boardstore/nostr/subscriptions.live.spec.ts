@@ -2,13 +2,16 @@ import { describe, it, expect, vi } from 'vitest';
 import { Subject } from 'rxjs';
 import { finalizeEvent, generateSecretKey, getPublicKey, type NostrEvent } from 'nostr-tools';
 
-const relay = vi.hoisted(() => ({ stream: null as any }));
+const relay = vi.hoisted(() => ({ stream: null as any, subscription: null as any }));
 vi.mock('$lib/nostr/pool', async () => {
 	const { Subject } = await import('rxjs');
+	const { vi } = await import('vitest');
 	relay.stream = new Subject();
+	relay.subscription = vi.fn(() => relay.stream);
 	return {
-		pool: { subscription: () => relay.stream },
+		pool: { subscription: relay.subscription },
 		defaultRelays: () => ['wss://relay.test'],
+		outboxRelays: async (_f: unknown, base: string[]) => [...base, 'wss://outbox.org/'],
 		authOpts: () => ({}),
 		query: async () => []
 	};
@@ -32,6 +35,27 @@ async function deliver(event: NostrEvent, onEvent: (e: NostrEvent) => void) {
 }
 
 describe('liveEvents', () => {
+	it('subscribes on the defaults at once, then on the outbox relays, each event handled once', async () => {
+		relay.subscription.mockClear();
+		const onEvent = vi.fn();
+		const sub = liveEvents({ kinds: [30302], authors: [pk] }, onEvent);
+		expect(relay.subscription.mock.calls[0][0]).toEqual(['wss://relay.test']);
+		await new Promise((r) => setTimeout(r, 0));
+		expect(relay.subscription.mock.calls[1][0]).toEqual(['wss://outbox.org/']);
+		const ev = card('twice', now, 'x');
+		(relay.stream as Subject<NostrEvent>).next(ev); // both mocked REQs share the stream: the same event arrives twice
+		await new Promise((r) => setTimeout(r, 0));
+		expect(onEvent).toHaveBeenCalledTimes(1);
+		sub.unsubscribe();
+	});
+
+	it('opens no outbox REQ when closed before the relay lookup resolved', async () => {
+		relay.subscription.mockClear();
+		liveEvents({ kinds: [30302], authors: [pk] }, () => {}).unsubscribe();
+		await new Promise((r) => setTimeout(r, 0));
+		expect(relay.subscription).toHaveBeenCalledTimes(1);
+	});
+
 	it('passes a fresh verified event to the handler', async () => {
 		const onEvent = vi.fn();
 		await deliver(card('fresh', now, 'x'), onEvent);

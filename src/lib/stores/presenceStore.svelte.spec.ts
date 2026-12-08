@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { Subject } from 'rxjs';
+import { Subject, of } from 'rxjs';
 import { finalizeEvent, generateSecretKey } from 'nostr-tools';
 
 vi.mock('./authStore.svelte', () => ({
@@ -10,7 +10,7 @@ vi.mock('./authStore.svelte', () => ({
 	}
 }));
 
-import { pool, setDefaultRelays } from '$lib/nostr/pool';
+import { pool, resetRelayLists, setDefaultRelays } from '$lib/nostr/pool';
 import { PresenceStore } from './presenceStore.svelte';
 
 const sk = generateSecretKey();
@@ -25,6 +25,7 @@ describe('PresenceStore', () => {
 	beforeEach(() => {
 		vi.useFakeTimers();
 		setDefaultRelays(['wss://a']);
+		resetRelayLists();
 	});
 	afterEach(() => {
 		vi.useRealTimers();
@@ -59,7 +60,10 @@ describe('PresenceStore', () => {
 		const { PrivateKeySigner } = await import('applesauce-signers');
 		setSigner(PrivateKeySigner.fromKey(sk));
 		vi.spyOn(pool, 'subscription').mockReturnValue(new Subject() as any);
-		vi.spyOn(pool, 'request').mockReturnValue(new Subject() as any);
+		// relay list lookups (kind 10002) find nothing, everything else stays pending
+		vi.spyOn(pool, 'request').mockImplementation(
+			(_urls: any, filters: any) => ([filters].flat().some((f: any) => f.kinds?.includes(10002)) ? of() : new Subject()) as any
+		);
 		const pub = vi.spyOn(pool, 'publish').mockResolvedValue([{ from: 'wss://a', ok: true }]);
 
 		const store = new PresenceStore();

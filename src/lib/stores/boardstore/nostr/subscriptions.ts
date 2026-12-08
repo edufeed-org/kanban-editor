@@ -1,7 +1,7 @@
 import type { Board } from '../../../classes/BoardModel.js';
 import { matchFilters, type Filter, type NostrEvent } from 'nostr-tools';
 import { Subscription } from 'rxjs';
-import { pool, defaultRelays, authOpts, query } from '$lib/nostr/pool';
+import { pool, defaultRelays, authOpts, outboxRelays, query } from '$lib/nostr/pool';
 import { eventStore } from '$lib/nostr/store';
 import { unixSecondsToMs, unknownTimestampToMs } from './time.js';
 import { handleBoardEvent } from './handlers/board.js';
@@ -31,8 +31,9 @@ const accept = (filters: Filter[], event: NostrEvent): boolean => {
 };
 
 /**
- * Live subscription on the default relays. Every event must match the filters and go through the event
- * store first (see `accept`): bad signatures, expired, deleted and superseded events never reach the handler.
+ * Live subscription on the default relays, joined by the NIP-65 relays of the filter's authors and tagged users once
+ * those are known. Every event must match the filters and go through the event store first (see `accept`): bad
+ * signatures, expired, deleted and superseded events never reach the handler.
  */
 export function liveEvents(
 	filters: Filter | Filter[],
@@ -40,15 +41,26 @@ export function liveEvents(
 	relays: string[] = defaultRelays()
 ): Subscription {
 	const wanted = Array.isArray(filters) ? filters : [filters];
-	return pool.subscription(relays, filters, liveOpts()).subscribe({
-		next: (event) => {
-			if (!accept(wanted, event)) return;
-			unseal(event) // encrypted boards: a decrypted copy, or null when nobody here can read it
-				.then((open) => open && onEvent(open))
-				.catch((error) => console.warn('[nostr/live] handler failed:', error));
-		},
-		error: (error) => console.warn('[nostr/live] subscription failed:', error),
+	// the outbox REQ is a second subscription: applesauce only dedups within one
+	const seen = new Set<string>();
+	const open = (urls: string[]): Subscription =>
+		pool.subscription(urls, filters, liveOpts()).subscribe({
+			next: (event) => {
+				if (seen.has(event.id) || !accept(wanted, event)) return;
+				seen.add(event.id);
+				unseal(event) // encrypted boards: a decrypted copy, or null when nobody here can read it
+					.then((open) => open && onEvent(open))
+					.catch((error) => console.warn('[nostr/live] handler failed:', error));
+			},
+			error: (error) => console.warn('[nostr/live] subscription failed:', error),
+		});
+	const live = open(relays);
+	// shortcut: outbox relays are fixed when looked up, a relay list changed meanwhile counts from the next resubscribe
+	void outboxRelays(filters, relays).then((urls) => {
+		const extra = urls.slice(relays.length);
+		if (extra.length && !live.closed) live.add(open(extra));
 	});
+	return live;
 }
 
 export type SubscribeToUpdatesArgs = {
