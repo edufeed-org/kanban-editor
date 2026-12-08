@@ -531,9 +531,9 @@
                 </Popover.Content>
             </Popover.Root>
             
-            <!-- 3. Teilen (Share): off for encrypted boards (owner-only until shared board keys exist) -->
-            {#if currentBoardPublishState === 'encrypted'}
-                <p class="px-3 py-2 text-sm text-muted-foreground" data-testid="share-disabled-encrypted">Teilen ist für verschlüsselte Boards aus.</p>
+            <!-- 3. Teilen (Share): on encrypted boards only for the owner, and only edit rights -->
+            {#if currentBoardPublishState === 'encrypted' && !(boardStore.data?.keyId && boardStore.data?.author === authStore.getPubkey())}
+                <p class="px-3 py-2 text-sm text-muted-foreground" data-testid="share-disabled-encrypted">Nur der Owner kann dieses verschlüsselte Board teilen; ältere verschlüsselte Boards lassen sich gar nicht teilen.</p>
             {:else}
             <Popover.Root bind:open={sharePopoverOpen}>
                 <Popover.Trigger class="w-full">
@@ -558,6 +558,8 @@
                                 }}
                             />
                         </div>
+                        <!-- encrypted boards: only edit rights (the board key goes along), no links or publishing -->
+                        {#if currentBoardPublishState !== 'encrypted'}
                         <div class="px-1 py-1 editor-menu-item rounded-sm cursor-pointer transition-colors">
                             <SubmenuItem
                                 icon={LinkIcon}
@@ -591,6 +593,7 @@
                                 }}
                             />
                         </div>
+                        {/if}
                     </div>
                 </Popover.Content>
             </Popover.Root>
@@ -990,7 +993,7 @@
             <div class="space-y-2">
                 <Label>Veröffentlichungsstatus</Label>
                 {#if metaForm.publishState === 'encrypted'}
-                    <p class="text-sm" data-testid="board-encrypted-state">Verschlüsselt (nur du kannst es lesen). Das lässt sich nicht ändern.</p>
+                    <p class="text-sm" data-testid="board-encrypted-state">Verschlüsselt (nur du und deine Editoren können es lesen). Das lässt sich nicht ändern.</p>
                 {:else}
                 <RadioGroup.Root bind:value={metaForm.publishState} disabled={!canEditBoardMeta}>
                     <div class="flex items-center space-x-2">

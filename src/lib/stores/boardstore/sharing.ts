@@ -9,6 +9,10 @@ import * as nip19 from 'nostr-tools/nip19';
 import { publish, query } from '$lib/nostr/pool';
 import { currentSigner } from '$lib/nostr/signer.svelte';
 import { BoardStorage } from './storage.js';
+import { syncBoardKeys } from './boardKeySync.js';
+import { seal } from '$lib/nostr/sealed';
+import { boardToNostrEvent } from '$lib/utils/nostrEvents.js';
+import { foreignBoardAddresses } from '$lib/nostr/boardKeys';
 
 /** Newest event matching the filter, or null (stands in for NDK's fetchEvent). */
 const fetchLatest = async (filter: Filter): Promise<NostrEvent | null> =>
@@ -857,48 +861,11 @@ export class BoardSharingOperations {
      * Publiziert Board-Update mit maintainers als p-tags
      */
     private static async publishBoardUpdate(board: Board): Promise<void> {
-        const event = template(30301, [ // Board Event (Kind)
-            ['d', board.id],
-            ['title', board.name],
-            ['description', board.description || '']
-        ]);
-        
-        // Author als p-tag (NIP-51 compliant: publisher)
-        if (board.author) {
-            event.tags.push(['p', board.author]);
-        }
-        
-        // Maintainers (Editors) als p-tags hinzufügen (NIP-51 compliant)
-        if (board.maintainers) {
-            const owner = board.author;
-            const maintainers = Array.from(
-                new Set(
-                    board.maintainers
-                        .filter(p => typeof p === 'string' && p)
-                        .filter(p => p !== owner)
-                )
-            );
+        // the full board event (one builder for every path); an encrypted board is sealed with its board key
+        const event = board.publishState === 'encrypted' ? await seal(boardToNostrEvent(board)) : boardToNostrEvent(board);
 
-            for (const maintainer of maintainers) {
-                event.tags.push(['p', maintainer]);
-            }
-        }
-
-        // NOTE: Followers (Viewers) werden NICHT als p-tags hinzugefügt!
-        // Stattdessen werden sie via NIP-51 Follow Sets (Kind 30000) verwaltet
-        // Das ist NIP-51 compliant und verhindert Verwirrung zwischen Editoren und Viewern
-        
-        // Spalten als col-tags
-        if (board.columns) {
-            for (let i = 0; i < board.columns.length; i++) {
-                const col = board.columns[i];
-                event.tags.push(['col', col.id, col.name, String(i), col.color || '']);
-            }
-        }
-        
         try {
-            const tagSummary = event.tags.filter(t => t[0] === 'p').map(t => t[1].substring(0, 12));
-            console.log(`🔑 Publish Board Update: id=${board.id} p-tags(count=${tagSummary.length})=${JSON.stringify(tagSummary)}`);
+            console.log(`🔑 Publish Board Update: id=${board.id} maintainers=${board.maintainers?.length ?? 0}`);
             // publish() wirft, wenn kein Relay annimmt
             const { acceptedBy } = await publish(event).catch(noRelayHint);
             
@@ -926,10 +893,15 @@ export class BoardSharingOperations {
             console.log('🔍 Lade geteilte Boards für Nutzer:', currentUserPubkey);
             
             // Suche nach Board Events (Kind 30301) wo currentUserPubkey als p-tag gelistet ist (Viewer/Editor)
-            const boardEvents = await query({
+            const tagged = await query({
                 kinds: [30301], // Board Events
                 '#p': [currentUserPubkey] // Nutzer muss als p-tag gelistet sein
             });
+            // Encrypted boards hide their p-tags: a board key from the owner is the invitation
+            await syncBoardKeys(currentUserPubkey).catch((error) => console.warn('⚠️ Board-Schlüssel nicht geladen:', error));
+            const keyed = foreignBoardAddresses(currentUserPubkey).map((a) => a.split(':'));
+            const encrypted = keyed.length ? await query(keyed.map(([, owner, d]) => ({ kinds: [30301], authors: [owner], '#d': [d] }))) : [];
+            const boardEvents = [...tagged, ...encrypted];
             
             const sharedBoards: Array<{id: string; name: string; description?: string; createdAt: number; updatedAt?: number; lastAccessed?: number; hasUnseenChanges?: boolean; isShared: boolean; userRole: string; author?: string}> = [];
             

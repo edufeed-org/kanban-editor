@@ -827,6 +827,7 @@ export class BoardOperations {
             description?: string; 
             tags?: string[];
             repos?: RepoLink[];
+            keyId?: string;
             columns?: Array<{ id: string; name: string; color?: string }>;
             author?: string;
             maintainers?: string[]; // ⚡ CRITICAL FIX: Add maintainers (editors)
@@ -849,6 +850,8 @@ export class BoardOperations {
             currentBoard.description = boardProps.description || '';
             currentBoard.tags = boardProps.tags || [];
             currentBoard.repos = boardProps.repos || [];
+            // a key rotation by the owner: write with the new board key from now on
+            if (boardProps.keyId) currentBoard.keyId = boardProps.keyId;
             
             // ⚡ KRITISCH: Author MUSS synchronisiert werden, aber nicht ungeprüft überschrieben!
             // Kanonischer Owner wird aus erstem p-tag (nostrEventToBoard) geliefert.
@@ -957,6 +960,7 @@ export class BoardOperations {
                 publishState: (boardProps.publishState as any) || 'private',
                 tags: boardProps.tags || [],
                 repos: boardProps.repos || [],
+                keyId: boardProps.keyId,
                 columns: boardProps.columns || [],
                 // ⚡ v4.4 FIX: updatedAt vom Event übernehmen!
                 // VORHER: fehlte → Board constructor default = generateTimestamp() = NOW

@@ -35,6 +35,7 @@ same approach can be reused for other NIPs and content types. Kanban wire detail
 | Queries | No time window on addressable events; page with `until`, because relays cap replies. |
 | Untrusted values | Check every tag value where it is parsed and again where it is rendered. |
 | One parser | Every path that reads an event uses the same parser. A hand-built subset once wiped fields here. |
+| Encrypted content | Seal items with a per-root key (NIP-44), hand the key to collaborators as NIP-59 gift wraps from the owner; on removal, rotate the key for future writes. See `Kanban-NIP.md` "Encrypted boards". |
 | Unsolicited shares | Being named in a `p` tag is an invitation. Store and announce nothing until the user accepts. Keep accepted and declined in the user's own lists (NIP-51) so every device agrees. |
 
 ## What you give up

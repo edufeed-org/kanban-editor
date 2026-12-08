@@ -24,6 +24,8 @@ import { pasteHandler } from '$lib/paste/PasteHandler.js';
 import { MetadataMigration } from './boardstore/migration.js';
 import { relaysFor, snapshotLocalOnlyBoards } from './boardstore/localOnlyBoards.js';
 import { canSeal } from '$lib/nostr/sealed';
+import { addBoardKeys, newBoardKey } from '$lib/nostr/boardKeys';
+import { shareBoardKeys } from './boardstore/boardKeySync.js';
 import { PermissionChecks } from '$lib/utils/permissionCheck.js';
 import { showEditorPermissionToast } from '$lib/utils/permissionToast.js';
 import { toast } from 'svelte-sonner';
@@ -491,6 +493,9 @@ export class BoardStore {
             columns: []
         });
 
+        // encrypted boards get their own key, so they can be shared later
+        if (options?.encrypted) this.rotateBoardKey(board);
+
         (options?.columns ?? settingsStore.settings.defaultColumns).forEach((colName: string) => {
             board.addColumn({
                 name: colName,
@@ -512,6 +517,8 @@ export class BoardStore {
         this.board = board;
         this._columnOrder = board.columns.map(c => c.id);
         this.triggerUpdate({ publish: true });
+        // my other devices read the board only with its key
+        if (board.keyId) void this.deliverBoardKeys([author]);
 
         console.log(`✅ Neues Board erstellt: ${name}`);
         return board.id;
@@ -2628,8 +2635,8 @@ export class BoardStore {
      * @param pubkey - Nostr Public Key (Hex) des neuen Editors
      */
     public async addEditor(pubkey: string): Promise<void> {
-        // owner-only encryption: an editor could not read the board (shared board keys come in step 2)
-        if (this.board.publishState === 'encrypted') throw new Error('Verschlüsselte Boards lassen sich noch nicht teilen');
+        const encrypted = this.board.publishState === 'encrypted';
+        if (encrypted) this.assertCanShareEncrypted();
         // Permission Check: Kann Benutzer andere Benutzer einladen?
         const userRole = this.getCurrentUserRole();
         const boardId = this.board.id;
@@ -2642,11 +2649,42 @@ export class BoardStore {
             console.error('❌ Nostr nicht initialisiert – addEditor abgebrochen');
             throw new Error('Nostr nicht verfügbar für addEditor');
         }
+        const before = [...(this.board.maintainers ?? [])];
         await BoardSharingOperations.addEditor(
             this.board,
             pubkey
         );
         this.triggerUpdate({publish: true});
+        // encrypted board: the editor reads it only with the board keys
+        if (encrypted) await this.deliverBoardKeys((this.board.maintainers ?? []).filter((p) => !before.includes(p)));
+    }
+
+    /** Encrypted boards are shared by their owner only, and only those with a board key (not step-1 boards sealed to the owner). */
+    private assertCanShareEncrypted(): void {
+        if (this.board.author !== authStore.getPubkey()) throw new Error('Nur der Owner kann verschlüsselte Boards teilen');
+        if (!this.board.keyId) throw new Error('Dieses ältere verschlüsselte Board lässt sich nicht teilen. Lege ein neues verschlüsseltes Board an.');
+    }
+
+    /** New board key for a board (kept with the earlier ones, so history stays readable). */
+    private rotateBoardKey(board: Board = this.board): void {
+        const me = authStore.getPubkey();
+        if (!me) throw new Error('Nicht angemeldet');
+        const key = newBoardKey();
+        addBoardKeys(me, `30301:${board.author}:${board.id}`, { [key.pk]: key.sk });
+        board.keyId = key.pk;
+    }
+
+    /** Sends the board's keys as gift wraps; warns when someone could not be reached (they cannot read the board until then). */
+    private async deliverBoardKeys(recipients: string[]): Promise<void> {
+        const me = authStore.getPubkey();
+        if (!me || recipients.length === 0) return;
+        const failed = await shareBoardKeys(me, `30301:${this.board.author}:${this.board.id}`, recipients);
+        if (failed.length) {
+            toast.warning('Board-Schlüssel nicht zugestellt', {
+                description: `${failed.length} Person(en) können das Board erst lesen, wenn der Schlüssel ankommt. Entferne sie und füge sie erneut hinzu, um es noch einmal zu versuchen.`,
+                duration: 8000
+            });
+        }
     }
 
     /**
@@ -2666,11 +2704,21 @@ export class BoardStore {
             console.error('❌ Nostr nicht initialisiert – removeEditor abgebrochen');
             throw new Error('Nostr nicht verfügbar für removeEditor');
         }
-        await BoardSharingOperations.removeEditor(
-            this.board,
-            pubkey
-        );
+        // encrypted board: a new board key, so the removed person can't read what comes next
+        const encrypted = this.board.publishState === 'encrypted' && !!this.board.keyId;
+        const previousKey = this.board.keyId;
+        if (encrypted) this.rotateBoardKey();
+        try {
+            await BoardSharingOperations.removeEditor(
+                this.board,
+                pubkey
+            );
+        } catch (error) {
+            this.board.keyId = previousKey;
+            throw error;
+        }
         this.triggerUpdate({publish: true});
+        if (encrypted) await this.deliverBoardKeys([authStore.getPubkey() ?? '', ...(this.board.maintainers ?? [])].filter(Boolean));
         // their latest card versions stop counting now: keep them under the owner's key
         try {
             const adopted = await this.nostrIntegration.adoptCardVersions(this.board, pubkey);
@@ -3679,6 +3727,7 @@ export class BoardStore {
             description: boardProps.description,
             tags: boardProps.tags,
             repos: boardProps.repos,
+            keyId: boardProps.keyId,
             columns, // ⚡ NEU: Spalten-Sync
             author: boardProps.author,
             maintainers: boardProps.maintainers, // ⚡ CRITICAL FIX: Sync maintainers from Nostr!

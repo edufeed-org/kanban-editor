@@ -39,7 +39,7 @@
 		},
 		{
 			question: "Was ist ein verschlüsseltes Board?",
-			answer: "Beim Anlegen kannst du 'Verschlüsselt (nur ich kann es lesen)' wählen. Titel, Spalten, Karten und Kommentare gehen dann nur verschlüsselt (NIP-44, an deinen eigenen Schlüssel) an die Relays; auf einem anderen Gerät mit demselben Schlüssel kannst du das Board öffnen. Relays sehen weiterhin Zeitpunkte, deinen Schlüssel und wie viele Karten und Änderungen es gibt. Teilen, Kurzlinks und Veröffentlichen sind für diese Boards aus, und die Wahl lässt sich nicht mehr ändern. Was du an die KI schickst, verlässt den Browser unverschlüsselt."
+			answer: "Beim Anlegen kannst du 'Verschlüsselt' wählen. Titel, Spalten, Karten und Kommentare gehen dann nur verschlüsselt (NIP-44, mit einem eigenen Schlüssel für das Board) an die Relays. Gibst du jemandem Schreibrechte, bekommt er den Board-Schlüssel als verschlüsselte Nachricht (NIP-59) und sieht das Board unter 'Einladungen'; auf deinen anderen Geräten öffnest du das Board genauso. Entfernst du jemanden, bekommt das Board einen neuen Schlüssel: Was danach passiert, kann er nicht mehr lesen, was er schon gesehen hat, behält er. Relays sehen weiterhin Zeitpunkte, die Schlüssel der Schreibenden und wie viele Karten und Änderungen es gibt. Kurzlinks, Beobachter-Links und Veröffentlichen sind für diese Boards aus, und die Wahl lässt sich nicht mehr ändern. Was du an die KI schickst, verlässt den Browser unverschlüsselt."
 		},
 		{
 			question: "Kann ich Boards exportieren/importieren?",

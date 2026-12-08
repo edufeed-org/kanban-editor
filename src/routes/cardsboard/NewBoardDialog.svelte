@@ -157,11 +157,11 @@
                         aria-describedby="new-board-encrypted-help"
                         onCheckedChange={(v) => { encrypted = v === true; }}
                     />
-                    <Label for="new-board-encrypted" class="font-normal">Verschlüsselt (nur ich kann es lesen)</Label>
+                    <Label for="new-board-encrypted" class="font-normal">Verschlüsselt (nur ich und meine Editoren können es lesen)</Label>
                 </div>
                 <p id="new-board-encrypted-help" class="text-sm text-muted-foreground">
                     {#if sealable}
-                        Titel, Spalten, Karten und Kommentare gehen nur verschlüsselt an die Relays. Sichtbar bleiben dort Zeitpunkte, dein Schlüssel und wie viele Karten und Änderungen es gibt. Teilen, Kurzlinks und Veröffentlichen sind für dieses Board aus, und es lässt sich später nicht mehr umstellen. Was du an die KI schickst, verlässt den Browser unverschlüsselt.
+                        Titel, Spalten, Karten und Kommentare gehen nur verschlüsselt an die Relays. Lesen können nur du und die Editoren, denen du Schreibrechte gibst; entfernst du jemanden, bekommt er neue Änderungen nicht mehr zu sehen. Sichtbar bleiben dort Zeitpunkte, die Schlüssel der Schreibenden und wie viele Karten und Änderungen es gibt. Kurzlinks, Beobachter-Links und Veröffentlichen sind für dieses Board aus, und es lässt sich später nicht mehr umstellen. Was du an die KI schickst, verlässt den Browser unverschlüsselt.
                     {:else}
                         Dein Signer kann nicht verschlüsseln (NIP-44). Melde dich mit einer Erweiterung, einem Bunker oder einem nsec an, der NIP-44 unterstützt.
                     {/if}

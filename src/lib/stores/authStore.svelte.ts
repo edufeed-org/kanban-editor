@@ -39,14 +39,19 @@ export interface SessionUser {
   profile?: NostrProfile;
 }
 
-/** Event kinds this app signs; requested up front from NIP-46 signers */
-export const NIP46_PERMISSIONS = NostrConnectSigner.buildSigningPermissions([
-  ...new Set([
-    ...Object.values(EVENT_KINDS),
-    // signed outside nostrEvents.ts: profile, presence, relay auth, NIP-51 sets, long-form export, AMB, communities, snapshots
-    0, 20000, 22242, 30000, 30023, 30142, 30222, 30303,
+/** Event kinds this app signs, plus NIP-44 for encrypted boards; requested up front from NIP-46 signers */
+export const NIP46_PERMISSIONS = [
+  ...NostrConnectSigner.buildSigningPermissions([
+    ...new Set([
+      ...Object.values(EVENT_KINDS),
+      // signed outside nostrEvents.ts: profile, presence, relay auth, NIP-51 sets, long-form export, AMB, communities, snapshots,
+      // gift-wrap seal and wrap for board keys (the wrap is signed by a throwaway key, listed for completeness)
+      0, 13, 1059, 20000, 22242, 30000, 30023, 30142, 30222, 30303,
+    ]),
   ]),
-]);
+  'nip44_encrypt',
+  'nip44_decrypt',
+];
 
 /** Newest kind 0 of a pubkey, parsed; undefined when none or malformed */
 async function fetchProfile(pubkey: string): Promise<NostrProfile | undefined> {

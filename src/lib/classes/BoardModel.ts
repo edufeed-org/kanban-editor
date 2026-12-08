@@ -97,6 +97,7 @@ export interface BoardProps {
     tags?: string[];
     ccLicense?: string;
     repos?: RepoLink[];
+    keyId?: string; // shared encrypted board: pubkey of the current board key (public "ek" tag)
 }
 
 export interface AIAction {
@@ -330,6 +331,7 @@ export class Board {
     public tags: string[] = [];
     public ccLicense: string = 'cc-by-4.0';
     public repos: RepoLink[] = [];
+    public keyId?: string; // shared encrypted board: current board key (see src/lib/nostr/boardKeys.ts)
 
     constructor(props: BoardProps) {
         this.id = props.id || generateDTag('board');
@@ -345,6 +347,7 @@ export class Board {
         this.tags = props.tags || [];
         this.ccLicense = props.ccLicense || 'cc-by-4.0';
         this.repos = props.repos || [];
+        this.keyId = props.keyId;
         
         // ✅ NEW (REFACTORING): Initialize new fields from metadata migration
         // ⚡ FIX: DON'T auto-generate lastAccessedAt - only use if provided!
@@ -584,6 +587,7 @@ export class Board {
         tags: string[],
         ccLicense: string,
         repos: RepoLink[],
+        keyId?: string,
         publishState: PublishState,
         createdAt: string,
         updatedAt: string,
@@ -603,6 +607,7 @@ export class Board {
             tags: this.tags,
             ccLicense: this.ccLicense,
             repos: this.repos,
+            keyId: this.keyId,
             publishState: this.publishState,
             createdAt: this.createdAt,
             updatedAt: this.updatedAt,
