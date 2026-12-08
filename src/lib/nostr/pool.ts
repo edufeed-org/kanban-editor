@@ -59,12 +59,13 @@ export const resetRelayLists = (): void => {
 
 // shortcut: at most 10 outbox relays per call on top of the defaults, raise if routing misses relays in practice
 const MAX_EXTRA = 10;
-// relay lists are written by anyone: no ws://, no localhost, IP literal or LAN-only names
-const LOCAL_HOST = /^(localhost|\[.*\]|[\d.]+|.*\.(local|internal|lan|home|localhost))$/i;
+// relay lists are written by anyone: no ws://, localhost, IP literal, LAN-only or wildcard-DNS names.
+// A public name can still resolve to a private address; the browser's Private Network Access check is the backstop.
+const LOCAL_HOST = /^(localhost|\[.*\]|[\d.]+|.*\.(local|internal|lan|home|localhost)|(.*\.)?(nip\.io|sslip\.io|localtest\.me))$/i;
 const isPublicRelay = (url: string): boolean => {
 	try {
 		const u = new URL(url);
-		return u.protocol === 'wss:' && !LOCAL_HOST.test(u.hostname);
+		return u.protocol === 'wss:' && !LOCAL_HOST.test(u.hostname.replace(/\.+$/, ''));
 	} catch {
 		return false;
 	}
@@ -76,7 +77,11 @@ const safeRelays = (urls: string[]): string[] =>
 function lookupRelayLists(pubkeys: string[]): void {
 	const fresh = pubkeys.filter((pk) => !relayLists.has(pk));
 	if (!fresh.length) return;
-	const found = query({ kinds: [10002], authors: fresh }, { relays, timeoutMs: 3_000, outbox: false }).catch(() => []);
+	// a failed lookup (offline, no relay configured yet) is not cached: the next call asks again
+	const found = query({ kinds: [10002], authors: fresh }, { relays, timeoutMs: 3_000, outbox: false, requireRelay: true }).catch(() => {
+		fresh.forEach((pk) => relayLists.delete(pk));
+		return [];
+	});
 	for (const pk of fresh) {
 		relayLists.set(
 			pk,
@@ -105,7 +110,7 @@ export async function outboxRelays(target: Filter | Filter[] | NostrEvent, base:
 	const authors = new Set<string>();
 	const tagged = new Set<string>();
 	if ('pubkey' in target && 'tags' in target) {
-		authors.add(target.pubkey);
+		if (target.kind !== 1059) authors.add(target.pubkey); // a gift wrap's signer is a one-time key
 		for (const [name, value] of target.tags) {
 			if (name === 'p' || name === 'P') tagged.add(value);
 			if (name === 'a' || name === 'A') tagged.add(addressPubkey(value));
@@ -212,7 +217,9 @@ export async function publish(
 	const signed = 'sig' in event ? event : await sign(event);
 	const targets = await outboxRelays(signed, urls);
 	const results = await pool.publish(targets, signed, { ...authOpts(), timeout: RELAY_TIMEOUT_MS });
-	const acceptedBy = results.filter((r) => r.ok).map((r) => r.from);
+	// only the caller's relays count: an outbox relay comes from someone else's list and could fake an OK
+	const requested = new Set(urls.map(normalize));
+	const acceptedBy = results.filter((r) => r.ok && requested.has(normalize(r.from))).map((r) => r.from);
 	if (!acceptedBy.length)
 		throw new Error(
 			`Kein Relay hat das Ereignis angenommen: ${results.map((r) => r.message || r.from).join('; ')}`

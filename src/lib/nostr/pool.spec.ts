@@ -33,7 +33,9 @@ const relayListEvent = (sk = listSk) =>
 				['r', 'ws://evil.com'],
 				['r', 'wss://192.168.1.2'],
 				['r', 'wss://localhost'],
-				['r', 'wss://nas.local']
+				['r', 'wss://localhost.'],
+				['r', 'wss://nas.local'],
+				['r', 'wss://10.0.0.1.nip.io']
 			]
 		},
 		sk
@@ -65,6 +67,31 @@ describe('outbox', () => {
 		vi.spyOn(console, 'warn').mockImplementation(() => {});
 		vi.spyOn(pool, 'request').mockReturnValue(throwError(() => new Error('down')) as any);
 		expect(await relayList(listPk)).toEqual({ read: [], write: [] });
+	});
+
+	it('relayList: a failed lookup is not cached, the next call asks again', async () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		vi.spyOn(pool, 'request').mockReturnValueOnce(throwError(() => new Error('offline')) as any);
+		expect(await relayList(listPk)).toEqual({ read: [], write: [] });
+		mockRequest([relayListEvent()]);
+		expect((await relayList(listPk)).write).toContain('wss://w1.org/');
+	});
+
+	it('gift wrap: no lookup for the one-time signing key', async () => {
+		const spy = mockRequest([relayListEvent()]);
+		const wrap = finalizeEvent({ kind: 1059, created_at: 1, content: 'x', tags: [['p', listPk]] }, generateSecretKey());
+		expect(await outboxRelays(wrap)).toContain('wss://r1.org/');
+		expect((spy.mock.calls[0][1] as any).authors).toEqual([listPk]);
+	});
+
+	it('publish fails when only an outbox relay accepts', async () => {
+		setSigner(signer);
+		mockRequest([relayListEvent()]);
+		vi.spyOn(pool, 'publish').mockResolvedValue([
+			{ from: 'wss://a', ok: false, message: 'down' },
+			{ from: 'wss://r1.org/', ok: true }
+		]);
+		await expect(publish({ ...tpl, tags: [['p', listPk]] })).rejects.toThrow(/down/);
 	});
 
 	it('filter authors → defaults plus their write relays', async () => {
