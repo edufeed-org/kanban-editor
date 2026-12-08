@@ -738,6 +738,8 @@ export class NostrIntegration {
         board: Board, 
         targetRelays?: string[]
     ): Promise<number> {
+        // the cards would go out unsealed as 'published'; encrypted boards are never published
+        if (board.publishState === 'encrypted') return 0;
         if (!this.ready) {
             console.warn('[NostrIntegration] ⚠️ Nostr not initialized - cannot publish cards');
             return 0;
