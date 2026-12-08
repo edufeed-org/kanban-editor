@@ -8,7 +8,7 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
-- Private Relays entfernt: Alle Events gehen an die normalen Relays. "Privat" heisst jetzt "Nicht gelistet", weil solche Boards unverschluesselt und fuer jeden mit Relay-Zugang lesbar sind; sie erscheinen nur nicht unter "Oeffentliche Boards". Instanzen mit eigenem privatem Relay muessen es unter `relaysPublic` eintragen. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-08---private-relays-entfernt).
+- Private Relays entfernt: Alle Events gehen an die normalen Relays. "Privat" heisst jetzt "Nicht gelistet", weil solche Boards unverschluesselt und fuer jeden mit Relay-Zugang lesbar sind; sie erscheinen nur nicht unter "Oeffentliche Boards". Boards, die bisher nie auf einem Relay waren, bleiben lokal, bis der Owner in den Board-Einstellungen speichert. Instanzen mit eigenem privatem Relay muessen es unter `relaysPublic` eintragen. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-08---private-relays-entfernt).
 
 - Releases ueber ngit: `scripts/release.sh` baut ein Archiv der Seite ohne `config.json` (die schreibt jede Instanz selbst), `.ngit/release.yaml` veroeffentlicht es auf Blossom (signiert von Antiope). Erste Vorab-Version `4.8.0-dev.1` (Kanal `dev`) fuer dev.kanban.edufeed.org.
 

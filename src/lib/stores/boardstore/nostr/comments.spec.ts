@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Board, Card, Column } from '$lib/classes/BoardModel';
 import { query } from '$lib/nostr/pool';
 import { buildCardRef, buildCardRefs, loadComments } from './comments';
-import { publishComment } from './publish';
+import { NostrIntegration } from '../nostr';
 
 vi.mock('$lib/nostr/pool', () => ({ query: vi.fn() }));
 const publishOrQueue = vi.fn();
@@ -51,7 +51,9 @@ describe('publishComment', () => {
 		card.comments = [{ id: 'cm1', text: 't', author: 'x', createdAt: new Date().toISOString() } as any];
 		b.addColumn(col);
 
-		await publishComment(b, 'c1', 'cm1');
+		const nostr = new NostrIntegration();
+		nostr.ready = true;
+		await nostr.publishComment(b, 'c1', 'cm1');
 
 		expect(publishOrQueue).not.toHaveBeenCalled();
 		expect(card.comments).toHaveLength(1);

@@ -22,6 +22,7 @@ import {
 } from './boardstore/index.js';
 import { pasteHandler } from '$lib/paste/PasteHandler.js';
 import { MetadataMigration } from './boardstore/migration.js';
+import { relaysFor, snapshotLocalOnlyBoards } from './boardstore/localOnlyBoards.js';
 import { PermissionChecks } from '$lib/utils/permissionCheck.js';
 import { showEditorPermissionToast } from '$lib/utils/permissionToast.js';
 import { toast } from 'svelte-sonner';
@@ -269,6 +270,7 @@ export class BoardStore {
     // ============================================================================
     
     private loadFromStorage(): Board {
+        snapshotLocalOnlyBoards(); // before any board is created in this session
         const boardIds = BoardStorage.loadBoardIds();
         
         if (boardIds.length === 0) {
@@ -1081,7 +1083,7 @@ export class BoardStore {
         if (!me || this.board.author !== me) return;
         if (!PermissionChecks.canPublishBoard(this.getCurrentUserRole(), this.board.id)) return;
         // Local-only (no target relays): publishing is a no-op, so a bump would only churn edit times on every load
-        if (settingsStore.settings.relaysPublic.length === 0) return;
+        if (relaysFor(this.board).length === 0) return;
 
         // Renamed duplicates change the board and republish those columns' cards themselves
         const renamed = this.dedupeColumnNames();
