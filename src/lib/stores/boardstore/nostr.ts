@@ -5,6 +5,7 @@ import type { Board, Card, Comment } from '../../classes/BoardModel.js';
 import {
     cardToNostrEvent,
     createCommentEvent,
+    createIssueCommentEvent,
     createDeletionEvent,
     EVENT_KINDS
 } from '../../utils/nostrEvents.js';
@@ -21,6 +22,8 @@ import { boardToNostrEvent, cardEventTimeMs, foldCardEvents } from '../../utils/
 import {
     loadComments as loadCommentsImpl,
     buildCardRef,
+    commentIssue,
+    issueRelays,
     stopAllCommentSubscriptions as stopAllCommentSubscriptionsImpl,
     subscribeToComments as subscribeToCommentsImpl
 } from './nostr/comments.js';
@@ -822,9 +825,11 @@ export class NostrIntegration {
                 return;
             }
 
+            // a tracker card's comment goes onto the issue (public), where git clients read it
+            const issue = commentIssue(board, card);
             // IMPORTANT: publisher and subscriber must use the exact same cardRef string.
             const cardRef = buildCardRef(board, cardId, card.author);
-            if (!cardRef) {
+            if (!issue && !cardRef) {
                 console.warn(`⚠️ No hex pubkey for card ${cardId}; comment stays local`);
                 return;
             }
@@ -833,15 +838,19 @@ export class NostrIntegration {
             comment.syncStatus = 'syncing';
 
             // IMPORTANT: `e`-tag must reference the actual Nostr event id of the card (not the d-tag)
-            const event = createCommentEvent(comment.text, cardRef, card.eventId || '');
+            const event = issue
+                ? createIssueCommentEvent(comment.text, issue)
+                : createCommentEvent(comment.text, cardRef!, card.eventId || '');
+            const boardRelays = relaysFor(board);
 
             const syncManager = getSyncManager();
             const publishedEvent = await syncManager.publishOrQueue(
-                withBoardKey(event, board), 
+                issue ? event : withBoardKey(event, board),
                 'comment', 
                 'normal',
                 board.publishState, // 'encrypted' seals the comment
-                relaysFor(board)
+                // a local-only board publishes nothing, issue or not
+                issue && boardRelays.length ? [...new Set([...boardRelays, ...issueRelays(issue)])] : boardRelays
             );
 
             // publishOrQueue returns the signed event only when it was published immediately

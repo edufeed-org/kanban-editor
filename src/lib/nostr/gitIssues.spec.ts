@@ -1,13 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { nip19, type NostrEvent } from 'nostr-tools';
 
-const h = vi.hoisted(() => ({ query: vi.fn() }));
+const h = vi.hoisted(() => ({ query: vi.fn(), publish: vi.fn() }));
 vi.mock('./pool', async () => ({
 	query: h.query,
+	publish: h.publish,
 	hintRelays: (await vi.importActual<typeof import('./pool')>('./pool')).hintRelays
 }));
 
-import { parseRepoRef, resolveStatus, loadRepo, loadIssues, loadIssuesById, issueUrl, loadUserRepos, GIT_FALLBACK_RELAY } from './gitIssues';
+import { parseRepoRef, resolveStatus, loadRepo, loadIssues, loadIssuesById, issueUrl, loadUserRepos, GIT_FALLBACK_RELAY, publishIssue, issueParticipants } from './gitIssues';
 
 const PK = 'a'.repeat(64);
 const NPUB = nip19.npubEncode(PK);
@@ -231,5 +232,28 @@ describe('loadUserRepos', () => {
 	it('rejects when a lookup fails', async () => {
 		h.query.mockRejectedValue(new Error('offline'));
 		await expect(loadUserRepos(PK)).rejects.toThrow('offline');
+	});
+});
+
+describe('publishIssue', () => {
+	it('signs a kind 1621 on the repo with subject and owner, on the repo relays, and returns it as an open issue', async () => {
+		h.publish.mockImplementation(async (t) => ({ event: { ...t, id: 'i'.repeat(64), pubkey: 'b'.repeat(64), sig: '' }, acceptedBy: ['wss://git'] }));
+		const repo = { coord: `30617:${PK}:kb`, name: 'kb', relays: ['wss://git'], trusted: [PK] };
+
+		const issue = await publishIssue(repo, 'Neu', 'Text');
+
+		const [template, relays] = h.publish.mock.calls[0];
+		expect(template.kind).toBe(1621);
+		expect(template.tags).toEqual(expect.arrayContaining([['a', repo.coord], ['p', PK], ['subject', 'Neu']]));
+		expect(template.content).toBe('Text');
+		expect(relays).toContain('wss://git/'); // hintRelays normalizes
+		expect(issue).toMatchObject({ id: 'i'.repeat(64), subject: 'Neu', body: 'Text', repo: repo.coord, status: 'open' });
+	});
+});
+
+describe('issueParticipants', () => {
+	it('lists the opener first, then commenters, once each, hex only', () => {
+		const B = 'b'.repeat(64);
+		expect(issueParticipants(PK, [B, PK, 'Dev User', B])).toEqual([PK, B]);
 	});
 });

@@ -11,7 +11,7 @@
 	import * as Avatar from '$lib/components/ui/avatar/index.js';
 	import MarkdownRenderer from '$lib/components/ui/markdown-renderer/MarkdownRenderer.svelte';
 	import MarkdownEditor from '$lib/components/ui/markdown-editor/MarkdownEditor.svelte';
-	import { issueUrl } from '$lib/nostr/gitIssues';
+	import { issueParticipants, issueUrl } from '$lib/nostr/gitIssues';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import SendIcon from '@lucide/svelte/icons/send';
 	import LoaderIcon from '@lucide/svelte/icons/loader';
@@ -29,6 +29,7 @@
 	import BrainIcon from '@lucide/svelte/icons/brain';
 	import OerImagePicker from '$lib/components/OerImagePicker.svelte';
 	import { onMount, onDestroy, untrack } from 'svelte';
+	import UserAvatar from '$lib/components/UserAvatar.svelte';
 	import { fade, slide } from 'svelte/transition';
 
 	interface Props {
@@ -231,7 +232,9 @@
 	});
 
 	const attendees = $derived(
-		card.attendees && card.attendees.length > 0
+		card.tracked
+			? issueParticipants(card.tracked.author, displayComments.map((c) => c.author))
+			: card.attendees && card.attendees.length > 0
 			? card.attendees
 			: card.authorName
 				? [card.authorName]
@@ -492,9 +495,13 @@
 			<div class="flex items-center justify-between gap-4">
 					<!-- Author Avatar  {@const} müssen innerhalb von {#if} stehen -->
 				{#if true}
-					{@const authorName = card.authorName || 'Nostr Nutzer:in'}
-					{@const authorPubkey = card.author}
+					<!-- a tracker card shows the issue opener, not who placed it -->
+					{@const authorName = card.tracked?.author ? formatAuthorName(card.tracked.author) : card.authorName || 'Nostr Nutzer:in'}
+					{@const authorPubkey = card.tracked?.author || card.author}
 					<Avatar.Root class="h-8 w-8 flex-shrink-0">
+						{#if authorPubkey && authStore.getPictureForPubkey(authorPubkey)}
+							<Avatar.Image src={authStore.getPictureForPubkey(authorPubkey)} alt={authorName} class="object-cover" />
+						{/if}
 						<Avatar.Fallback class="{Avatar.getAvatarColor(authorPubkey)} text-white text-xs font-semibold">
 							{Avatar.getInitials(authorName)}
 						</Avatar.Fallback>
@@ -573,7 +580,12 @@
 
 			{#if card.tracked}
 				<div class="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-					<span>{card.tracked.repoName ?? ''}</span>
+					<span>
+						{card.tracked.repoName ?? ''}
+						{#if card.tracked.author}
+							· eröffnet von {formatAuthorName(card.tracked.author)}
+						{/if}
+					</span>
 					{#if trackedUrl}
 						<Button variant="secondary" size="sm" href={trackedUrl} target="_blank" rel="noopener noreferrer">
 							<ExternalLinkIcon class="mr-2 h-4 w-4" />
@@ -1155,12 +1167,16 @@
 										title={author}
 										type="button"
 									>
-										{getInitials(author)}
+										{#if authStore.getPictureForPubkey(author)}
+											<UserAvatar pubkey={author} class="h-full w-full border-0" />
+										{:else}
+											{getInitials(author)}
+										{/if}
 									</Popover.Trigger>
 									<Popover.Content side="top" align="center" class="w-48">
 										<div class="space-y-2">
 											<div class="text-sm font-semibold px-2 py-1">
-												{card.authorName || 'Teilnehmer'}
+												{card.tracked ? formatAuthorName(author) : card.authorName || 'Teilnehmer'}
 											</div>
 											<div class="text-xs text-muted-foreground px-2 font-mono break-all">
 												{author}
@@ -1202,7 +1218,11 @@
 									title={comment.author}
 									type="button"
 								>
-									{getInitials(comment.author)}
+									{#if authStore.getPictureForPubkey(comment.author)}
+										<UserAvatar pubkey={comment.author} class="h-full w-full border-0" />
+									{:else}
+										{getInitials(comment.author)}
+									{/if}
 								</Popover.Trigger>
 								<Popover.Content side="top" align="start" class="w-48">
 									<div class="space-y-2">

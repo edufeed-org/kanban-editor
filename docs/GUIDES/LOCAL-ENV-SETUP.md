@@ -69,6 +69,9 @@ Diese Lösung ist **nur** für lokale Development-Workflows gedacht:
 - **Token aus Versehen geteilt/geleakt**
   - Token in GitHub rotieren/revoken und einen neuen Token erstellen.
 
+- **Keine Ablauf-Logs in der Browser-Konsole**
+  - `console.log`/`info`/`debug` sind stumm (`src/hooks.client.ts`). Einschalten: `localStorage.setItem('kanban-debug', '1')` und neu laden, oder `?debug` an die URL hängen. Ausschalten: `localStorage.removeItem('kanban-debug')`.
+
 ---
 
 ## V. Referenzen

@@ -390,7 +390,7 @@ Die Klassenstruktur wird auf Nostr Events gemäß **Kanban-NIP** (NIP-30301/3030
 | `Board` | 30301 | Parametrized Replaceable | Board-Definition mit Spalten |
 | `Column` | - | Tag in 30301 | `["col", "id", "name", "order", "color"]` (Karten referenzieren die Spalte per **Name** im `s`-Tag) |
 | `Card` | 30302 | Parametrized Replaceable | Einzelne Karte; Löschen = Tombstone `["archived","1"]` + `["binned"]` (kein Kind 5) |
-| Tracker-Karte (`Card.tracked`) | 30302 | Parametrized Replaceable | Karte für ein ngit-Issue (Kind 1621): `["k","1621"]` + `["e","<issue-id>"]`, `d` = `<board-d>-<issue-id>`; Text und Status kommen live vom Issue; Board verknüpft Repos per `["repo","30617:…"]` |
+| Tracker-Karte (`Card.tracked`) | 30302 | Parametrized Replaceable | Karte für ein ngit-Issue (Kind 1621): `["k","1621"]` + `["e","<issue-id>"]`, `d` = `<board-d>-<issue-id>`; Text und Status kommen live vom Issue; Board verknüpft Repos per `["repo","30617:…"]`; "Karte hinzufügen" kann ein neues Issue (Kind 1621) im verknüpften Repo anlegen |
 | `Comment` | 1111 | Regular | NIP-22 Comment mit `A`/`a`-Referenz auf die Card (Legacy Kind 1 wird weiter gelesen) |
 | Verschlüsseltes Board (`publishState: 'encrypted'`) | 30301/30302/30303/1111 | wie oben, versiegelt | Nur Lookup-Tags plus `ek` (Board-Schlüssel-ID) öffentlich, alles andere NIP-44 mit dem Board-Schlüssel in `content` (`src/lib/nostr/sealed.ts`); nur beim Anlegen wählbar |
 | Board-Schlüssel | 1059 (Rumor 30305) | Gift Wrap (NIP-59) | Owner schickt alle Schlüssel eines verschlüsselten Boards an Editoren und sich selbst; Marker-Tag `kanban-board-key`; angenommen nur vom Board-Owner (`src/lib/stores/boardstore/boardKeySync.ts`) |
@@ -471,7 +471,7 @@ Kommentare werden als **separate Nostr Events** (Kind 1111, NIP-22 Comments; Leg
 }
 ```
 
-Eine Karte hat pro Maintainer, der sie bearbeitet hat, eine eigene Adresse; beim Lesen werden alle Adressen (Owner, Maintainer, Card-`author`) per `#A` abgefragt, zusaetzlich Legacy Kind 1 per `#a`. Kommentare bleiben flach (keine Threads). Details: [`docs/GUIDES/Kanban-NIP.md`](./docs/GUIDES/Kanban-NIP.md).
+Kommentare an Tracker-Karten gehören zum Issue: gelesen per `#E`/`#e` auf die Issue-ID, geschrieben als NIP-22 mit `E`/`K 1621`/`P` auf das Issue (sichtbar in gitworkshop); auf verschlüsselten Boards bleiben sie versiegelt an der Karte. Eine Karte hat pro Maintainer, der sie bearbeitet hat, eine eigene Adresse; beim Lesen werden alle Adressen (Owner, Maintainer, Card-`author`) per `#A` abgefragt, zusaetzlich Legacy Kind 1 per `#a`. Kommentare bleiben flach (keine Threads). Details: [`docs/GUIDES/Kanban-NIP.md`](./docs/GUIDES/Kanban-NIP.md).
 
 ### 7.3 / 7.4 Card- und BoardStore-Integration
 

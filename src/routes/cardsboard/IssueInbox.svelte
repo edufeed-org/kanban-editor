@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { dragHandleZone, dragHandle } from 'svelte-dnd-action';
+	import { dndzone } from 'svelte-dnd-action';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
 	import { buttonVariants } from '$lib/components/ui/button/index.js';
 	import { boardStore } from '$lib/stores/kanbanStore.svelte.js';
@@ -8,9 +8,9 @@
 	import { trackerCardId } from '$lib/utils/nostrEvents.js';
 	import { broadcastCardDragState } from '$lib/utils/cardDragState.js';
 	import type { CardItem } from './types.js';
-	import GripVerticalIcon from '@lucide/svelte/icons/grip-vertical';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import ColumnsIcon from '@lucide/svelte/icons/columns-3';
+	import IssuePreviewDialog from './IssuePreviewDialog.svelte';
 
 	type InboxItem = CardItem & { issue: Issue; repo?: Repo };
 
@@ -53,6 +53,16 @@
 		if (!dragging) items = next;
 	});
 
+	let preview = $state<InboxItem | null>(null);
+	let previewOpen = $state(false);
+	let lastDragEnd = 0;
+	function openPreview(item: InboxItem, e: Event) {
+		// the click that ends a drag, or one on the item's own buttons, does not open it
+		if (Date.now() - lastDragEnd < 300 || (e.target as HTMLElement).closest('button, a')) return;
+		preview = item;
+		previewOpen = true;
+	}
+
 	function place(issue: Issue, columnId: string) {
 		boardStore.placeIssue(issue, columnId, issueInbox.repos.find((r) => r.coord === issue.repo));
 	}
@@ -80,10 +90,11 @@
 	{/if}
 	<ul
 		class="flex min-h-10 flex-1 flex-col gap-2 overflow-y-auto"
-		use:dragHandleZone={{ items, flipDurationMs: 0, dropFromOthersDisabled: true, delayTouchStart: 300, centreDraggedOnCursor: true, autoAriaDisabled: true, zoneTabIndex: -1, zoneItemTabIndex: -1 }}
+		use:dndzone={{ items, flipDurationMs: 0, dropFromOthersDisabled: true, delayTouchStart: 300, centreDraggedOnCursor: true, autoAriaDisabled: true, zoneTabIndex: -1, zoneItemTabIndex: -1 }}
 		onconsider={(e) => { dragging = true; clearTimeout(dragEndTimer); broadcastCardDragState(true, 'inbox'); items = e.detail.items as InboxItem[]; }}
 		onfinalize={() => {
 			dragging = false;
+			lastDragEnd = Date.now();
 			items = entries.map(toItem);
 			// same delay as Column keeps the hint stable while finalize propagates
 			dragEndTimer = setTimeout(() => broadcastCardDragState(false, 'inbox'), 120);
@@ -91,18 +102,19 @@
 	>
 		{#each items as item (item.id)}
 			{@const url = issueUrl(item.issue)}
-			<li class="flex items-start gap-1 rounded-md border bg-card p-2 text-sm shadow-sm">
-				<div
-					use:dragHandle
-					class="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent/40"
-					aria-label="Issue in eine Spalte ziehen"
-					title="Issue in eine Spalte ziehen"
-				>
-					<GripVerticalIcon class="h-4 w-4" />
-				</div>
+			<li class="flex cursor-grab items-start gap-1 rounded-md border bg-card p-2 text-sm shadow-sm">
 				<div class="min-w-0 flex-1">
-					<p class="break-words font-medium">{item.issue.subject}</p>
-					<p class="truncate text-xs text-muted-foreground">{repoName(item.issue.repo)}</p>
+					<div
+						role="button"
+						tabindex="0"
+						class="cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+						aria-label="Issue ansehen: {item.issue.subject}"
+						onclick={(e) => openPreview(item, e)}
+						onkeydown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); openPreview(item, e); } }}
+					>
+						<p class="break-words font-medium">{item.issue.subject}</p>
+						<p class="truncate text-xs text-muted-foreground">{repoName(item.issue.repo)}</p>
+					</div>
 					<div class="mt-1 flex items-center gap-1">
 						<DropdownMenu.Root>
 							<DropdownMenu.Trigger class={buttonVariants({ variant: 'outline', size: 'sm' }) + ' h-7 gap-1 px-2 text-xs'}>
@@ -133,3 +145,10 @@
 		{/each}
 	</ul>
 </section>
+
+<IssuePreviewDialog
+	bind:open={previewOpen}
+	issue={preview?.issue ?? null}
+	repo={preview?.repo}
+	onPlace={(columnId) => preview && place(preview.issue, columnId)}
+/>

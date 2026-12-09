@@ -17,6 +17,7 @@ export interface TrackedRef {
     relay?: string;
     repo?: string; // "30617:<pubkey>:<identifier>", filled when the issue was read
     repoName?: string;
+    author?: string; // hex pubkey of the issue opener, filled when the issue was read
     status?: IssueStatus;
     unreachable?: boolean;
 }

@@ -9,7 +9,12 @@
 	let { content = '', class: className = '' }: Props = $props();
 
 	// Markdown rendern und mit DOMPurify sanitisieren (Inhalte stammen von fremden Nostr-Events)
-	let renderedHtml = $derived(renderMarkdown(content));
+	// Only after mount: the server renders '' (no DOM for DOMPurify), and hydration keeps the server's {@html} value
+	let mounted = $state(false);
+	$effect(() => {
+		mounted = true;
+	});
+	let renderedHtml = $derived(mounted ? renderMarkdown(content) : '');
 </script>
 
 <div class="markdown-rendered prose prose-sm max-w-none dark:prose-invert {className}">

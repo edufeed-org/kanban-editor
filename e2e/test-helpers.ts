@@ -382,6 +382,44 @@ export async function seedRepo(
   }
 }
 
+/** A NIP-22 comment by `author` on the issue `issueId` (opened by `issuePubkey`), as git clients write it. */
+export async function seedIssueComment(author: Identity, issueId: string, issuePubkey: string, content: string) {
+  const relay = await Relay.connect(LOCAL_RELAY);
+  try {
+    const tags = [['E', issueId, '', issuePubkey], ['K', '1621'], ['P', issuePubkey], ['e', issueId, '', issuePubkey], ['k', '1621'], ['p', issuePubkey]];
+    await relay.publish(finalizeEvent({ kind: 1111, tags, content, created_at: Math.floor(Date.now() / 1000) }, nip19.decode(author.nsec).data as Uint8Array));
+  } finally {
+    relay.close();
+  }
+}
+
+/** A kind 0 profile for `who` on the local relay. */
+export async function seedProfile(who: Identity, profile: Record<string, string>) {
+  const relay = await Relay.connect(LOCAL_RELAY);
+  try {
+    await relay.publish(finalizeEvent({ kind: 0, tags: [], content: JSON.stringify(profile), created_at: Math.floor(Date.now() / 1000) }, nip19.decode(who.nsec).data as Uint8Array));
+  } finally {
+    relay.close();
+  }
+}
+
+/** Kind 1111 comments on the issue `issueId` on the local relay. */
+export async function issueComments(issueId: string): Promise<string[]> {
+  const relay = await Relay.connect(LOCAL_RELAY);
+  try {
+    const events: string[] = [];
+    await new Promise<void>((resolve) => {
+      const sub = relay.subscribe([{ kinds: [1111], '#E': [issueId] }], {
+        onevent: (e) => events.push(e.content),
+        oneose: () => { sub.close(); resolve(); }
+      });
+    });
+    return events;
+  } finally {
+    relay.close();
+  }
+}
+
 /** Owner: link a repo to the open board in the board settings. */
 export async function linkRepo(page: Page, ref: string) {
   await page.getByTitle('Board Einstellungen').first().click();

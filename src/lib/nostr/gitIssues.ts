@@ -1,8 +1,8 @@
 import { nip19, type NostrEvent } from 'nostr-tools';
 import type { IssueStatus, RepoLink } from '$lib/classes/BoardModel';
-import { hintRelays, query } from './pool';
+import { hintRelays, publish, query } from './pool';
 
-// Read-only kinds (NIP-34): named constants, because the app never signs them (see NIP46_PERMISSIONS spec).
+// NIP-34 kinds as named constants; the app signs only ISSUE (listed by hand in NIP46_PERMISSIONS).
 const REPO_ANNOUNCEMENT = 30617;
 const GRASP_LIST = 10317; // NIP-34 user grasp list
 const GIT_REPOS_LIST = 10018; // NIP-51 followed git repositories
@@ -43,6 +43,10 @@ function splitCoord(coord: string): { pubkey: string; identifier: string } | nul
 		? { pubkey, identifier: rest.join(':') }
 		: null;
 }
+
+/** Everyone involved in an issue, like gitworkshop shows them: the opener first, then commenters (hex pubkeys only, once each). */
+export const issueParticipants = (opener: string | undefined, commenters: string[]): string[] =>
+	[...new Set([opener, ...commenters])].filter((pk): pk is string => !!pk && /^[0-9a-f]{64}$/.test(pk));
 
 export const GIT_FALLBACK_RELAY = 'wss://relay.ngit.dev';
 
@@ -248,4 +252,12 @@ export function issueUrl(issue: Pick<Issue, 'id' | 'repo'> & Partial<Issue>): st
 	if (!coord || !/^[0-9a-f]{64}$/.test(issue.id)) return '';
 	const { pubkey, identifier } = coord;
 	return `https://gitworkshop.dev/${nip19.npubEncode(pubkey)}/${encodeURIComponent(identifier)}/issues/${nip19.neventEncode({ id: issue.id, author: issue.pubkey })}`;
+}
+
+/** Opens a new issue (kind 1621) on `repo`, on its relays; rejects when no relay accepts it. */
+export async function publishIssue(repo: Repo, subject: string, body: string): Promise<Issue> {
+	const owner = splitCoord(repo.coord)?.pubkey;
+	const tags = [['a', repo.coord], ...(owner ? [['p', owner]] : []), ['subject', subject], ['alt', `git issue: ${subject}`]];
+	const { event } = await publish({ kind: ISSUE, created_at: Math.floor(Date.now() / 1000), tags, content: body }, hintRelays(repo.relays));
+	return toIssue(event, repo.coord, [], repo.trusted);
 }

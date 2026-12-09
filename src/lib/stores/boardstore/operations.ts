@@ -102,7 +102,8 @@ export class BoardOperations {
         
         // 2. Eigene Kommentare per kind 5 löschen. Die Karte selbst löscht der Tombstone (kein kind 5:
         //    das würde den eigenen Tombstone am selben Address wieder entfernen).
-        if (nostrIntegration && result.card) {
+        //    Tracker-Karten nicht: ihre Kommentare gehören zum Issue und bleiben dort.
+        if (nostrIntegration && result.card && !result.card.tracked) {
             try {
                 for (const comment of result.card.comments) {
                     await nostrIntegration.deleteComment(comment, result.card);

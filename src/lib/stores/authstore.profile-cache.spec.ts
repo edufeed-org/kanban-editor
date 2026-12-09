@@ -124,7 +124,7 @@ describe('AuthStore - Profile Cache System', () => {
             expect(result).toBe('aaaaaaaa...aaaa');
             
             // Should have triggered query()
-            expect(mockQuery).toHaveBeenCalledWith({ kinds: [0], authors: [uncachedPubkey] });
+            expect(mockQuery).toHaveBeenCalledWith({ kinds: [0], authors: [uncachedPubkey] }, { requireRelay: true });
         });
 
         it('should return truncated pubkey while profile is being fetched', () => {
@@ -134,6 +134,32 @@ describe('AuthStore - Profile Cache System', () => {
             
             // Should return truncated format (fetch is async)
             expect(result).toBe('01234567...cdef');
+        });
+    });
+
+    describe('stored profiles (localStorage)', () => {
+        it('a fetched profile survives a reload and shows before the relays answer', async () => {
+            store.getDisplayNameForPubkey('pubkey-with-name');
+            await new Promise(resolve => setTimeout(resolve, 10));
+
+            const reloaded = new AuthStore() as any;
+            mockQuery.mockReset().mockImplementation(() => new Promise(() => {})); // relays never answer
+            expect(reloaded.getDisplayNameForPubkey('pubkey-with-name')).toBe('Alice');
+            expect(mockQuery).toHaveBeenCalled(); // still refreshed once per session
+        });
+
+        it('a timed-out fetch is retried and not stored as "no profile"', async () => {
+            vi.useFakeTimers();
+            try {
+                const pk = 'c'.repeat(64);
+                mockQuery.mockReset().mockRejectedValueOnce(new Error('Timeout')).mockImplementation(queryImpl);
+                store.getDisplayNameForPubkey(pk);
+                await vi.advanceTimersByTimeAsync(15_000);
+                expect(mockQuery).toHaveBeenCalledTimes(2);
+                expect(store.getDisplayNameForPubkey(pk)).toBe('Bob');
+            } finally {
+                vi.useRealTimers();
+            }
         });
     });
 
@@ -148,7 +174,7 @@ describe('AuthStore - Profile Cache System', () => {
             await new Promise(resolve => setTimeout(resolve, 50));
             
             // Verify query() was called
-            expect(mockQuery).toHaveBeenCalledWith({ kinds: [0], authors: [pubkey] });
+            expect(mockQuery).toHaveBeenCalledWith({ kinds: [0], authors: [pubkey] }, { requireRelay: true });
             
             // Call again - should NOT trigger new fetch (cache hit)
             mockQuery.mockClear();

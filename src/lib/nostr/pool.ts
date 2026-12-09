@@ -187,7 +187,7 @@ export async function query(
 			.pipe(
 				// before toArray: events received so far survive a timeout or relay failure
 				catchError((err) => {
-					console.warn('[nostr/query]', err);
+					console.debug('[nostr/query]', err); // routine on flaky relays; callers that need an answer pass requireRelay
 					failure = err ?? new Error('Relay-Anfrage fehlgeschlagen');
 					return EMPTY;
 				}),

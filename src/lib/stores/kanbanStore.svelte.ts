@@ -1763,7 +1763,7 @@ export class BoardStore {
         const relay = repo?.relays.find(r => !defaultRelays().includes(r));
         column.addCard({
             id, heading: issue.subject, content: issue.body, labels: issue.labels, author, authorName: authorName || undefined,
-            tracked: { kind: ISSUE, eventId: issue.id, relay, repo: issue.repo, repoName: repo?.name, status: issue.status }
+            tracked: { kind: ISSUE, eventId: issue.id, relay, repo: issue.repo, repoName: repo?.name, author: issue.pubkey, status: issue.status }
         });
         this.board.updateLastAccessed();
         this.triggerUpdate();
@@ -1833,6 +1833,7 @@ export class BoardStore {
                         ...tracked,
                         repo: hit.issue.repo || undefined,
                         repoName: hit.repo?.name,
+                        author: hit.issue.pubkey,
                         status: hit.statusKnown ? hit.issue.status : tracked.status,
                         unreachable: false,
                     },
