@@ -360,7 +360,7 @@
             {/if}
 
             <!-- Right Sidebar Trigger - nur für Nutzer mit Bearbeitungsrecht -->
-            {#if canEdit}
+            {#if canEdit && settingsStore.aiEnabled}
             <Button
                 variant="ghost"
                 size="icon"

@@ -193,6 +193,11 @@ describe('SettingsStore - unit tests', () => {
     expect(result.ui.maxCardsBeforeScroll).toBe(11);
     expect(result.nostr.relaysPublic).toContain('wss://cfg.relay');
 
+    // KI-Oberfläche: ohne llm.enabled aus, nur mit true an
+    expect(store.aiEnabled).toBe(false);
+    (store as any).mergeConfigIntoSettings({ llm: { enabled: true } });
+    expect(store.aiEnabled).toBe(true);
+
     // cached config should be written to localStorage under the known key
     const cached = localStorage.getItem('kanban-config');
     expect(cached).toBeTruthy();

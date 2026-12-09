@@ -606,7 +606,7 @@ function handleClose() {
                             {showAmbFields ? 'AMB-Metadaten ausblenden' : 'AMB-Metadaten anzeigen'}
                         </button>
                         
-                        {#if showAmbFields}
+                        {#if showAmbFields && settingsStore.aiEnabled}
                             <Button
                                 type="button"
                                 variant="outline"

@@ -142,9 +142,9 @@
   <!-- Tabbed Settings -->
   <Tabs.Root value={defaultTab} class="w-full">
     {#if showTabs}
-    <Tabs.List class="grid w-full grid-cols-4">
+    <Tabs.List class="grid w-full {settingsStore.aiEnabled ? 'grid-cols-4' : 'grid-cols-3'}">
       <Tabs.Trigger value="ui">UI/UX</Tabs.Trigger>
-      <Tabs.Trigger value="llm">LLM</Tabs.Trigger>
+      {#if settingsStore.aiEnabled}<Tabs.Trigger value="llm">LLM</Tabs.Trigger>{/if}
       <Tabs.Trigger value="nostr">Nostr</Tabs.Trigger>
       <Tabs.Trigger value="defaults">Defaults</Tabs.Trigger>
     </Tabs.List>

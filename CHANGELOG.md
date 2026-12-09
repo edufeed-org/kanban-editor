@@ -8,6 +8,8 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
+- KI-Oberfläche abschaltbar und standardmäßig aus: KI-Panel, Bot-Button in der Topbar, Menüpunkt "KI-Anbindung", LLM-Tab in den Einstellungen, "KI-Vorschläge" beim Edufeed-Publish, "Zum AI-Kontext hinzufügen" (Button, Strg+Klick, Long-Press) und der KI-FAQ-Eintrag erscheinen nur noch mit `"llm": { "enabled": true }` in `static/config.json`; die Startseite `/willkommen` wirbt ohne den Schalter nicht mehr mit KI. Der Code bleibt erhalten. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-09---ki-oberfläche-abschaltbar).
+
 - Nostr-Links und Issue-Labels: `nostr:nevent1…`/`npub1…`/`naddr1…` in Beschreibungen und Kommentaren sind klickbare, gekürzte Links (öffnen njump.me); Kommentare im Karten-Dialog werden als Markdown gezeigt. Issue-Karten zeigen auch Labels, die nachträglich vergeben wurden (Kind 1985, vom Autor oder von Maintainern). Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-09---nostr-links-und-nachträgliche-issue-labels).
 
 - Kommentare: Der Lade-Kreisel neben einem gerade gesendeten Kommentar dreht nicht mehr endlos; nach dem Veröffentlichen zeigt der Dialog den Status "gesendet" (bzw. "fehlgeschlagen").

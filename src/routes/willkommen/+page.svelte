@@ -1,5 +1,5 @@
 ﻿<svelte:head>
-	<title>KI-Kanban-Board für Unterrichtsplanung</title>
+	<title>{ai ? 'KI-Kanban-Board' : 'Kanban-Board'} für Unterrichtsplanung</title>
 </svelte:head>
 
 <script lang="ts">
@@ -9,6 +9,7 @@
 	import { Badge } from "$lib/components/ui/badge/index.js";
 	import * as Card from "$lib/components/ui/card/index.js";
 	import { boardStore } from "$lib/stores/kanbanStore.svelte.js";
+	import { settingsStore } from "$lib/stores/settingsStore.svelte.js";
 
 	import ArrowRightIcon from "@lucide/svelte/icons/arrow-right";
 	import BookOpenIcon from "@lucide/svelte/icons/book-open";
@@ -66,14 +67,25 @@
 		{ label: "Edufeed", href: "https://edufeed.org/", icon: GlobeIcon }
 	];
 
-	const highlights = [
-		{
-			title: "Tool-basierte KI-Aktionen",
-			description:
-				"Karten, Spalten und Boards werden über klare Aktionen gesteuert – nachvollziehbar und stabil.",
-			icon: SparklesIcon,
-			items: ["OpenAI Function Calling", "Kontext-sensitiver Prompt", "JSON-Repair für robuste Antworten"]
-		},
+	// KI-Texte nur, wenn die KI-Oberfläche eingeschaltet ist (config.json `llm.enabled`)
+	let ai = $derived(settingsStore.aiEnabled);
+
+	let highlights = $derived([
+		ai
+			? {
+					title: "Tool-basierte KI-Aktionen",
+					description:
+						"Karten, Spalten und Boards werden über klare Aktionen gesteuert – nachvollziehbar und stabil.",
+					icon: SparklesIcon,
+					items: ["OpenAI Function Calling", "Kontext-sensitiver Prompt", "JSON-Repair für robuste Antworten"]
+				}
+			: {
+					title: "Gemeinsam planen",
+					description:
+						"Boards mit Kolleg:innen teilen, gemeinsam bearbeiten und bei Bedarf verschlüsseln.",
+					icon: UsersIcon,
+					items: ["Editoren einladen", "Verschlüsselte Boards", "Veröffentlichen auf Edufeed"]
+				},
 		{
 			title: "Nostr-native & offlinefähig",
 			description:
@@ -88,32 +100,30 @@
 			icon: LayersIcon,
 			items: ["Drag & Drop Workflow", "Kommentare pro Karte", "Export/Import für Teams"]
 		}
-	];
+	]);
 
-	const teacherBenefits = [
-		"Weniger Suchaufwand dank KI-gestützter Vorschläge",
+	let teacherBenefits = $derived([
+		ai ? "Weniger Suchaufwand dank KI-gestützter Vorschläge" : "Boards als offene Bildungsmaterialien (OER) veröffentlichen",
 		"Materialien gemeinsam strukturieren und teilen",
 		"Transparente Planung auf einen Blick",
 		"Selbst entscheiden, wann Inhalte veröffentlicht werden"
-	];
+	]);
 
-	const quickSteps = [
+	let quickSteps = $derived([
 		{
 			title: "Thema beschreiben",
 			description: "Gib dein Unterrichtsthema und Zielgruppe ein.",
 			icon: UsersIcon
 		},
-		{
-			title: "KI sammelt Material",
-			description: "Automatische Vorschläge direkt als Karten.",
-			icon: SparklesIcon
-		},
+		ai
+			? { title: "KI sammelt Material", description: "Automatische Vorschläge direkt als Karten.", icon: SparklesIcon }
+			: { title: "Material sammeln", description: "Ideen, Links und Materialien als Karten anlegen.", icon: LayersIcon },
 		{
 			title: "Per Drag & Drop planen",
 			description: "Spalten ordnen, Karten anpassen, fertig.",
 			icon: RocketIcon
 		}
-	];
+	]);
 </script>
 
 <header class="border-b backdrop-blur supports-[backdrop-filter]:bg-background/60 landing-header-bg">
@@ -135,7 +145,7 @@
 			<div>
 				<p class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Edufeed</p>
 				<p class="text-xl font-semibold text-foreground">Kanban-Editor</p>
-				<p class="hidden sm:block text-xs text-muted-foreground">Unterrichtsplanung mit KI &amp; OER</p>
+				<p class="hidden sm:block text-xs text-muted-foreground">Unterrichtsplanung mit {ai ? 'KI & OER' : 'OER'}</p>
 			</div>
 		</a>
 
@@ -218,10 +228,12 @@
 			<div class="grid gap-10 md:grid-cols-2 md:items-start">
 				<div class="space-y-6">
 					<div class="flex flex-wrap items-center gap-2">
+						{#if ai}
 						<Badge variant="outline" class="landing-pill flex items-center gap-1">
 							<SparklesIcon class="size-3" />
 							KI-Tools integriert
 						</Badge>
+						{/if}
 						<Badge variant="outline" class="landing-pill flex items-center gap-1">
 							<ShieldCheckIcon class="size-3" />
 							Nostr-native
@@ -241,7 +253,7 @@
 							Unterrichtsplanung, die kollaborativ, schnell und inspirierend ist.
 						</h1>
 						<p class="text-base text-muted-foreground md:text-lg">
-							Organisiere Unterrichtsideen visuell, erhalte KI-gestützte Vorschläge und
+							Organisiere Unterrichtsideen visuell{ai ? ', erhalte KI-gestützte Vorschläge' : ''} und
 							strukturiere deine Materialien in einem offenen, dezentralen Kanban-Board.
 						</p>
 					</div>
@@ -293,7 +305,7 @@
 							</div>
 						{/each}
 						<div class="landing-muted rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
-							Demo-Boards, Inline-Editing und KI-Chat warten direkt nach dem Start.
+							{ai ? 'Demo-Boards, Inline-Editing und KI-Chat' : 'Demo-Boards und Inline-Editing'} warten direkt nach dem Start.
 						</div>
 					</Card.Content>
 				</Card.Root>
@@ -302,10 +314,15 @@
 			<div class="mt-8 grid gap-4 sm:grid-cols-3">
 				<div class="landing-surface rounded-xl border p-4 shadow-sm">
 					<div class="flex items-center gap-2">
+						{#if ai}
 						<SparklesIcon class="size-4 landing-primary" />
 						<p class="text-sm font-semibold">KI-Optionen</p>
+						{:else}
+						<UsersIcon class="size-4 landing-primary" />
+						<p class="text-sm font-semibold">Kollaborativ</p>
+						{/if}
 					</div>
-					<p class="mt-1 text-xs text-muted-foreground">Cards &amp; Boards automatisieren</p>
+					<p class="mt-1 text-xs text-muted-foreground">{ai ? 'Cards & Boards automatisieren' : 'Boards gemeinsam bearbeiten'}</p>
 				</div>
 				<div class="landing-surface rounded-xl border p-4 shadow-sm">
 					<div class="flex items-center gap-2">
@@ -381,7 +398,7 @@
 	</section>
 
 	<section class="landing-muted">
-		<div class="container mx-auto grid gap-10 px-4 py-12 md:grid-cols-[1.1fr_0.9fr]">
+		<div class="container mx-auto grid gap-10 px-4 py-12 {ai ? 'md:grid-cols-[1.1fr_0.9fr]' : ''}">
 			<div class="space-y-4">
 				<h2 class="text-2xl font-semibold">Entwickelt für Lehrkräfte</h2>
 				<p class="text-muted-foreground">
@@ -398,6 +415,7 @@
 				</ul>
 			</div>
 
+			{#if ai}
 			<Card.Root class="landing-surface border">
 				<Card.Header>
 					<Card.Title class="flex items-center gap-2">
@@ -433,6 +451,7 @@
 					</Button>
 				</Card.Content>
 			</Card.Root>
+			{/if}
 		</div>
 	</section>
 
@@ -441,8 +460,7 @@
 			<div>
 				<h2 class="text-2xl font-semibold">Bereit für dein erstes Board?</h2>
 				<p class="text-muted-foreground">
-					Starte mit einer leeren Tafel oder nutze Demo-Inhalte – und entwickle deinen Unterricht mit
-					KI-Unterstützung weiter.
+					Starte mit einer leeren Tafel oder nutze Demo-Inhalte{ai ? ' – und entwickle deinen Unterricht mit KI-Unterstützung weiter' : ''}.
 				</p>
 			</div>
 			<Button size="lg" href="/cardsboard" class="landing-cta h-11 gap-2 px-6" data-sveltekit-preload-data="off">

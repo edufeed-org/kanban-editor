@@ -27,6 +27,8 @@
   },
 
   "llm": {
+    "enabled": false,
+    "$comment_enabled": "false blendet die gesamte KI-Oberfläche aus (Panel, Menüs, Buttons)",
     "model": "glm-4.7-flash",
     "baseUrl": "http://localhost:11434",
     "apiKey": "",

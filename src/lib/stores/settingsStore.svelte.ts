@@ -226,6 +226,9 @@ export class SettingsStore {
     this.settings.theme === 'dark'
   );
 
+  // KI-Oberfläche (Panel, Menüs, Buttons); nur über config.json `llm.enabled` einschaltbar
+  public aiEnabled = $state(false);
+
   public isLlmConfigured = $derived(
     !!(this.settings.llmModel && this.settings.llmBaseUrl)
   );
@@ -406,6 +409,8 @@ export class SettingsStore {
         };
       }
     }
+
+    this.aiEnabled = config.llm?.enabled === true;
 
     // LLM Settings
     if (config.llm) {

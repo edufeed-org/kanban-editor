@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as Dialog from '$lib/components/ui/dialog/index.js';
+	import { settingsStore } from '$lib/stores/settingsStore.svelte.js';
 	import * as Popover from '$lib/components/ui/popover/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { Badge } from '$lib/components/ui/badge/index.js';
@@ -519,6 +520,7 @@
 				/>
 				<div class="flex items-center gap-1 flex-shrink-0">
 					{#if !readOnly}
+					{#if settingsStore.aiEnabled}
 					<!-- AI-Kontext Button (besonders nützlich für Mobile) -->
 					<Button 
 						variant="ghost" 
@@ -530,6 +532,7 @@
 					>
 						<BrainIcon class="h-4 w-4" />
 					</Button>
+					{/if}
 					{#if !card.tracked}
 					<Button 
 						variant="ghost" 

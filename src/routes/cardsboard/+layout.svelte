@@ -319,7 +319,7 @@ function toggleRightSidebar() {
 		</Sheet.Root>
 		
 <!-- Right Sidebar Sheet (Mobile) - nur für Nutzer mit Bearbeitungsrecht -->
-		{#if canEdit}
+		{#if canEdit && settingsStore.aiEnabled}
 		<Sheet.Root bind:open={rightSidebarOpen}>
 			<Sheet.Content side="right" class="w-[320px] sm:w-[380px] p-0">
 				<Sheet.Header class="p-4 border-b">
@@ -385,7 +385,7 @@ function toggleRightSidebar() {
 					</main>
 				</Resizable.Pane>
 				
-				{#if rightSidebarOpen && canEdit}
+				{#if rightSidebarOpen && canEdit && settingsStore.aiEnabled}
 					<!-- Handle zwischen Main und rechter Sidebar -->
 					<Resizable.Handle withHandle />
 					

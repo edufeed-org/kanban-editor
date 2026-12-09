@@ -120,10 +120,12 @@
 									<PaletteIcon class="h-4 w-4" />
 									<span>UI & Layout</span>
 								</DropdownMenu.Item>
+								{#if settingsStore.aiEnabled}
 								<DropdownMenu.Item onclick={() => llmSettingsOpen = true} class="gap-2 editor-menu-item">
 									<BotIcon class="h-4 w-4" />
 									<span>KI-Anbindung</span>
 								</DropdownMenu.Item>
+								{/if}
 								<DropdownMenu.Item onclick={() => settingsStore.openNostrSettingsDialog()} class="gap-2 editor-menu-item">
 									<WifiIcon class="h-4 w-4" />
 									<span>Nostr Relays</span>

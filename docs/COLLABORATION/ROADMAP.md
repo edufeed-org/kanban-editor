@@ -179,6 +179,8 @@
 
 #### Status: **PHASE 3 IST IM AKTUELLEN SCOPE ABGESCHLOSSEN**
 
+> **09.12.2026:** Die KI-Oberfläche ist standardmäßig ausgeblendet und wird über `"llm": { "enabled": true }` in `static/config.json` eingeschaltet (`settingsStore.aiEnabled`). Der Code ist unverändert vorhanden. Details: [`docs/CHANGELOG/2026-Q4.md`](../CHANGELOG/2026-Q4.md#2026-12-09---ki-oberfläche-abschaltbar).
+
 **Implementiert:**
 - ✅ **ChatStore** (`chatStore.svelte.ts`, 668 Zeilen!)
   - Message-History mit Timestamps

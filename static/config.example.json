@@ -23,6 +23,8 @@
   },
 
   "llm": {
+    "enabled": false,
+    "$comment_enabled": "false blendet die gesamte KI-Oberfläche aus (Panel, Menüs, Buttons)",
     "model": "ollama/mistral",
     "baseUrl": "http://localhost:11434",
     "apiKey": "",

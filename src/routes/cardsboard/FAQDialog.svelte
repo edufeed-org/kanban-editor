@@ -5,6 +5,7 @@
  */
 
 	import * as Dialog from "$lib/components/ui/dialog/index.js";
+	import { settingsStore } from "$lib/stores/settingsStore.svelte.js";
 	import { Button } from "$lib/components/ui/button/index.js";
 	import { Separator } from "$lib/components/ui/separator/index.js";
 	import HelpCircleIcon from "@lucide/svelte/icons/help-circle";
@@ -12,12 +13,13 @@
 
 	let { open = $bindable(false) }: { open?: boolean } = $props();
 
-	const faqs = [
+	let allFaqs = $derived([
 		{
 			question: "Was ist dieses Kanban-Board?",
-			answer: "Das Kanban-Board ist ein Tool zur visuellen Unterrichtsplanung für Lehrkräfte. Es kombiniert klassisches Kanban mit KI-Unterstützung und dezentraler Nostr-Technologie. Du kannst Ideen sammeln, strukturieren und mit anderen teilen – alles offline-fähig und datenschutzfreundlich."
+			answer: `Das Kanban-Board ist ein Tool zur visuellen Unterrichtsplanung für Lehrkräfte. Es kombiniert klassisches Kanban mit ${settingsStore.aiEnabled ? 'KI-Unterstützung und ' : ''}dezentraler Nostr-Technologie. Du kannst Ideen sammeln, strukturieren und mit anderen teilen – alles offline-fähig und datenschutzfreundlich.`
 		},
 		{
+			ai: true,
 			question: "Wie funktioniert die KI-Integration?",
 			answer: "Die KI kann deine Boards verstehen und bearbeiten. Du kannst per Chat Spalten erstellen, Karten hinzufügen und verschieben usw. Erst konfiguriere die KI auf Dein Username > Applikation > KI-Anbindung."
 		},
@@ -53,7 +55,8 @@
 			question: "Was sind Snapshots und wofür sind sie gut?",
 			answer: "Snapshots sind automatische Sicherungspunkte deines Boards. Das System erstellt regelmäßig Momentaufnahmen, sodass du bei Bedarf zu früheren Versionen zurückkehren kannst - perfekt bei versehentlichen Löschungen von Karten oder zum Vergleich verschiedener Planungsstände."
 		}
-	];
+	]);
+	let faqs = $derived(allFaqs.filter((f) => !f.ai || settingsStore.aiEnabled));
 
 	const quickLinks = [
 		{

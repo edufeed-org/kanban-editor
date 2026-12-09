@@ -6,6 +6,7 @@
 	import { Badge } from "$lib/components/ui/badge/index.js";
 	import CardDetailsDialog from "./CardDetailsDialog.svelte";
 	import CardSidebar from "./CardSidebar.svelte";
+	import { settingsStore } from "$lib/stores/settingsStore.svelte.js";
 	import MarkdownRenderer from '$lib/components/ui/markdown-renderer/MarkdownRenderer.svelte';
 	import { authStore } from '$lib/stores/authStore.svelte.js';
 	import UserAvatar from '$lib/components/UserAvatar.svelte';
@@ -61,6 +62,7 @@
 	const LONG_PRESS_DURATION = 500; // 500ms
 	
 	function addToAIContext() {
+		if (!settingsStore.aiEnabled) return;
 		// Column-Name aus dem Store holen
 		const columnId = card.columnId;
 		const columns = boardStore.uiData;
@@ -544,7 +546,7 @@
 	ontouchcancel={handleTouchEnd}
 	onclick={(e) => {
 		// CTRL+Klick (oder CMD auf Mac) fügt zum AI-Kontext hinzu
-		if (e.ctrlKey || e.metaKey) {
+		if (settingsStore.aiEnabled && (e.ctrlKey || e.metaKey)) {
 			e.preventDefault();
 			e.stopPropagation();
 			addToAIContext();
