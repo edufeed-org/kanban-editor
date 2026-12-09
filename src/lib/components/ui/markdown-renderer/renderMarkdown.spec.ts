@@ -42,3 +42,16 @@ describe('renderMarkdown sanitizing', () => {
 		expect(html).toContain('src="https://example.com/b.png"');
 	});
 });
+
+describe('renderMarkdown nostr URIs', () => {
+	const id = 'nevent1qqstmjx5ckrt7vvpsuj3e23wj7qnplcuxet206a9af3ad2uhcfzm0mgpz3mhxue69uhhyetvv9ujumn8d96zuer9wctz7fzf';
+	it('links a bare nostr: URI to the gateway, shortened, without the trailing colon', () => {
+		const html = renderMarkdown(`Fix in nostr:${id}: a host sets a timer`);
+		expect(html).toContain(`href="https://njump.me/${id}"`);
+		expect(html).toContain('>nevent1qqstm…tz7fzf</a>: a host');
+	});
+	it('rewrites explicit nostr: links and leaves code alone', () => {
+		expect(renderMarkdown(`[the PR](nostr:${id})`)).toContain(`href="https://njump.me/${id}"`);
+		expect(renderMarkdown('`nostr:' + id + '`')).not.toContain('<a');
+	});
+});

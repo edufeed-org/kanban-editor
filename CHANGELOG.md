@@ -8,6 +8,8 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
+- Nostr-Links und Issue-Labels: `nostr:nevent1…`/`npub1…`/`naddr1…` in Beschreibungen und Kommentaren sind klickbare, gekürzte Links (öffnen njump.me); Kommentare im Karten-Dialog werden als Markdown gezeigt. Issue-Karten zeigen auch Labels, die nachträglich vergeben wurden (Kind 1985, vom Autor oder von Maintainern). Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-09---nostr-links-und-nachträgliche-issue-labels).
+
 - Event-Cache im Browser: Nostr-Events werden in IndexedDB gespeichert (applesauce `persistEventsToCache` + `nostr-idb`). Die Issue-Inbox zeigt beim Board-Wechsel und nach dem Neuladen sofort die zuletzt geladenen Issues und bleibt auch ohne Relay-Verbindung gefüllt; Profile kommen ebenfalls aus diesem Cache (die eigene localStorage-Kopie der Profile entfällt). Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-09---event-cache-im-browser).
 
 - Konsole aufgeräumt: die App schreibt keine Ablauf-Logs (`console.log`/`info`/`debug`) mehr, nur noch Warnungen und Fehler. Zum Debuggen `localStorage.setItem('kanban-debug', '1')` oder `?debug` an die URL. Markdown-Beschreibungen, die schon beim Server-Rendern da waren, blieben nach dem Laden leer; behoben. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-09---konsole-aufgeräumt).

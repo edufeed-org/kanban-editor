@@ -1301,9 +1301,7 @@
 									</div>
 									{/if}
 								</div>
-								<p class="text-sm text-foreground whitespace-pre-wrap break-words">
-									{comment.text}
-								</p>
+								<MarkdownRenderer content={comment.text} class="text-sm text-foreground break-words" />
 							</div>
 						</div>
 					{/each}

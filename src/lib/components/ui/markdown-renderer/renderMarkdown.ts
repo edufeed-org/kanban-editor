@@ -10,12 +10,26 @@ const md = new MarkdownIt({
 	breaks: true // Zeilenumbrüche als <br> rendern
 });
 
+// nostr:npub1…/nevent1…/naddr1… (NIP-21) become links to njump.me, shown shortened
+const NOSTR_GATEWAY = 'https://njump.me/';
+md.linkify.add('nostr:', {
+	validate: /^(?:npub|nprofile|note|nevent|naddr)1[02-9ac-hj-np-z]+/,
+	normalize: (match) => {
+		const id = match.url.slice('nostr:'.length);
+		match.url = NOSTR_GATEWAY + id;
+		match.text = id.length > 24 ? `${id.slice(0, 12)}…${id.slice(-6)}` : id;
+	}
+});
+
 // Links in neuem Tab öffnen
 const defaultLinkOpen =
 	md.renderer.rules.link_open ||
 	((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
 
 md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+	// explicit [text](nostr:…) links: browsers have no handler for the scheme
+	const href = tokens[idx].attrGet('href') ?? '';
+	if (href.startsWith('nostr:')) tokens[idx].attrSet('href', NOSTR_GATEWAY + href.slice('nostr:'.length));
 	tokens[idx].attrSet('target', '_blank');
 	tokens[idx].attrSet('rel', 'noopener noreferrer');
 	return defaultLinkOpen(tokens, idx, options, env, self);
