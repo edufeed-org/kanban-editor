@@ -2,7 +2,7 @@ import { nip19, type NostrEvent } from 'nostr-tools';
 import type { IssueStatus, RepoLink } from '$lib/classes/BoardModel';
 import { hintRelays, publish, query } from './pool';
 
-// NIP-34 kinds as named constants; the app signs only ISSUE (listed by hand in NIP46_PERMISSIONS).
+// NIP-34 kinds as named constants; the app signs ISSUE and LABEL (assignee lists), listed by hand in NIP46_PERMISSIONS.
 const REPO_ANNOUNCEMENT = 30617;
 const GRASP_LIST = 10317; // NIP-34 user grasp list
 const GIT_REPOS_LIST = 10018; // NIP-51 followed git repositories
@@ -27,6 +27,7 @@ export interface Issue {
 	subject: string;
 	body: string;
 	labels: string[];
+	assignees: string[];
 	repo: string;
 	createdAt: number;
 	status: IssueStatus;
@@ -178,6 +179,36 @@ function laterLabels(issue: { id: string; pubkey: string }, events: NostrEvent[]
 		.flatMap((e) => e.tags.filter((t) => t[0] === 'l' && t[2] === '#t' && t[1]).map((t) => t[1]));
 }
 
+const firstValues = (e: NostrEvent, name: string) => e.tags.filter((t) => t[0] === name && t[1]).map((t) => t[1]);
+
+/**
+ * Assignees as the wiki article `edufeed-git-assignees-reviewers` defines them: the newest kind 1985 with
+ * `L role`, exactly one `l` role (`assignee`) and exactly one `e` (this issue), by a maintainer. The issue author does not count.
+ */
+export function resolveAssignees(issueId: string, events: NostrEvent[], trusted: string[]): string[] {
+	const list = events
+		.filter((e) => {
+			if (e.kind !== LABEL || !trusted.includes(e.pubkey) || !firstValues(e, 'L').includes('role')) return false;
+			const roles = e.tags.filter((t) => t[0] === 'l' && t[2] === 'role');
+			const targets = firstValues(e, 'e');
+			return roles.length === 1 && roles[0][1] === 'assignee' && targets.length === 1 && targets[0] === issueId;
+		})
+		.sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1))[0];
+	return list ? [...new Set(firstValues(list, 'p'))].filter((pk) => /^[0-9a-f]{64}$/.test(pk)) : [];
+}
+
+// created_at is whole seconds and a tie goes to the lowest id: two edits in one second need distinct timestamps
+const lastAssigneesAt = new Map<string, number>();
+
+/** Publishes the full assignee list of an issue (an empty list clears it); rejects when no relay accepts it. */
+export async function publishAssignees(issueId: string, repo: Repo, pubkeys: string[]): Promise<void> {
+	const relay = repo.relays[0];
+	const tags = [['L', 'role'], ['l', 'assignee', 'role'], relay ? ['e', issueId, relay] : ['e', issueId], ...pubkeys.map((p) => ['p', p])];
+	const created_at = Math.max(Math.floor(Date.now() / 1000), (lastAssigneesAt.get(issueId) ?? 0) + 1);
+	lastAssigneesAt.set(issueId, created_at);
+	await publish({ kind: LABEL, created_at, tags, content: '' }, hintRelays(repo.relays));
+}
+
 function toIssue(e: NostrEvent, repo: string, statusEvents: NostrEvent[], trusted: string[]): Issue {
 	return {
 		id: e.id,
@@ -185,6 +216,7 @@ function toIssue(e: NostrEvent, repo: string, statusEvents: NostrEvent[], truste
 		subject: tagValue(e, 'subject') ?? '',
 		body: e.content,
 		labels: [...new Set([...tagValues(e, 't'), ...laterLabels(e, statusEvents, trusted)])],
+		assignees: resolveAssignees(e.id, statusEvents, trusted),
 		repo,
 		createdAt: e.created_at,
 		status: resolveStatus(e, statusEvents, trusted)

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
-import { loadIssuesById } from '$lib/nostr/gitIssues';
+import { loadIssuesById, loadRepo, publishAssignees } from '$lib/nostr/gitIssues';
 import { pasteHandler } from '$lib/paste/PasteHandler.js';
 import { BoardOperations } from './boardstore/operations.js';
 import { BoardStore } from './kanbanStore.svelte';
@@ -10,7 +10,7 @@ import { isCardTombstoned } from './boardstore/deletedCards.js';
 import { ISSUE_BOARD_COLUMNS } from '$lib/classes/BoardModel';
 import { trackerCardId } from '$lib/utils/nostrEvents';
 
-vi.mock('$lib/nostr/gitIssues', () => ({ loadIssuesById: vi.fn(), ISSUE: 1621 }));
+vi.mock('$lib/nostr/gitIssues', () => ({ loadIssuesById: vi.fn(), loadRepo: vi.fn(), publishAssignees: vi.fn(), ISSUE: 1621 }));
 const inbox = vi.hoisted(() => ({ repos: [] as any[] }));
 vi.mock('./issueInbox.svelte', () => ({ issueInbox: inbox }));
 const publishOrQueue = vi.fn(async (e: any) => ({ ...e, id: 'ev' }));
@@ -126,6 +126,36 @@ describe('BoardStore: tracker cards', () => {
 		} as any);
 		expect(card()).toMatchObject({ heading: 'Old', content: 'old', labels: ['x'] });
 		expect(card().tracked).toMatchObject({ status: 'open', repoName: 'Kanban', unreachable: true, relay: 'wss://r' });
+	});
+
+	describe('setIssueAssignees', () => {
+		const ME = 'm'.repeat(64);
+		const A = 'b'.repeat(64);
+		const repo = { coord: '30617:p:kb', name: 'Kanban', relays: ['wss://git'], trusted: ['p', ME] };
+		beforeEach(() => {
+			card().update({ tracked: { ...card().tracked, repo: '30617:p:kb', maintainers: [] } });
+			vi.mocked(loadRepo).mockReset().mockResolvedValue(repo);
+			vi.mocked(publishAssignees).mockReset().mockResolvedValue(undefined);
+		});
+
+		it('a maintainer (by the fresh announcement) publishes the full list and the card copy follows', async () => {
+			vi.mocked(authStore.getPubkey).mockReturnValue(ME);
+			await store.setIssueAssignees('t1', [A]);
+			expect(publishAssignees).toHaveBeenCalledWith(EID, repo, [A]);
+			expect(card().tracked.assignees).toEqual([A]);
+			expect(card().tracked.maintainers).toEqual(repo.trusted);
+			expect(publishOrQueue).not.toHaveBeenCalled();
+		});
+
+		it('refuses someone who is not a maintainer, and keeps the list when publishing fails', async () => {
+			vi.mocked(authStore.getPubkey).mockReturnValue('stranger');
+			await store.setIssueAssignees('t1', [A]);
+			expect(publishAssignees).not.toHaveBeenCalled();
+			vi.mocked(authStore.getPubkey).mockReturnValue(ME);
+			vi.mocked(publishAssignees).mockRejectedValueOnce(new Error('no relay'));
+			await store.setIssueAssignees('t1', [A]);
+			expect(card().tracked.assignees).toBeUndefined();
+		});
 	});
 
 	it('refreshTrackedCards(cardId) loads only that card', async () => {

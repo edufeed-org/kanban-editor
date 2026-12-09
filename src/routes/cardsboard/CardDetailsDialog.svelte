@@ -24,6 +24,9 @@
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import XIcon from '@lucide/svelte/icons/x';
+	import UserCheckIcon from '@lucide/svelte/icons/user-check';
+	import { Checkbox } from '$lib/components/ui/checkbox/index.js';
+	import { Label } from '$lib/components/ui/label/index.js';
 	import LinkIcon from '@lucide/svelte/icons/link';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import BrainIcon from '@lucide/svelte/icons/brain';
@@ -240,6 +243,25 @@
 				? [card.authorName]
 				: []
 	);
+
+	// Issue assignees (tracker cards): maintainers change them, the store re-checks against a fresh announcement
+	const assignees = $derived(card.tracked?.assignees ?? []);
+	const canAssign = $derived.by(() => {
+		const me = authStore.getPubkey();
+		return !!me && !!card.tracked?.repo && (card.tracked.maintainers ?? []).includes(me);
+	});
+	const assignCandidates = $derived(
+		[...new Set([...assignees, ...(card.tracked?.maintainers ?? []), ...attendees])].filter((pk): pk is string => typeof pk === 'string' && /^[0-9a-f]{64}$/.test(pk))
+	);
+	let assigning = $state(false);
+	async function toggleAssignee(pk: string, on: boolean) {
+		assigning = true;
+		try {
+			await boardStore.setIssueAssignees(String(cardId), on ? [...assignees, pk] : assignees.filter((p) => p !== pk));
+		} finally {
+			assigning = false;
+		}
+	}
 
 	/**
 	 * Handles comment submission.
@@ -593,6 +615,48 @@
 						</Button>
 					{/if}
 				</div>
+				{#if assignees.length || canAssign}
+					<div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+						<UserCheckIcon class="h-4 w-4" />
+						<span>Zugewiesen:</span>
+						{#each assignees as pk (pk)}
+							<span class="flex items-center gap-1">
+								<UserAvatar pubkey={pk} class="h-5 w-5" />
+								{formatAuthorName(pk)}
+							</span>
+						{:else}
+							<span>niemand</span>
+						{/each}
+						{#if canAssign}
+							<Popover.Root>
+								<Popover.Trigger>
+									{#snippet child({ props })}
+										<Button {...props} variant="ghost" size="sm" class="h-7 px-2" disabled={assigning}>
+											{#if assigning}<LoaderIcon class="mr-2 h-4 w-4 animate-spin" />{:else}<PencilIcon class="mr-2 h-4 w-4" />{/if}
+											Zuweisen
+										</Button>
+									{/snippet}
+								</Popover.Trigger>
+								<Popover.Content align="start" class="w-64">
+									<div class="space-y-1" role="group" aria-label="Zuweisen">
+										{#each assignCandidates as pk (pk)}
+											<div class="flex items-center gap-2 text-sm">
+												<Checkbox
+													id={`assignee-${pk}`}
+													checked={assignees.includes(pk)}
+													disabled={assigning}
+													onCheckedChange={(v) => toggleAssignee(pk, v === true)}
+												/>
+												<UserAvatar pubkey={pk} class="h-5 w-5" />
+												<Label for={`assignee-${pk}`} class="font-normal truncate">{formatAuthorName(pk)}</Label>
+											</div>
+										{/each}
+									</div>
+								</Popover.Content>
+							</Popover.Root>
+						{/if}
+					</div>
+				{/if}
 			{/if}
 
 			<!-- Zeile 2: Labels (links) | ColorPicker (rechts) -->

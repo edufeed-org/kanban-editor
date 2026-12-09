@@ -8,7 +8,7 @@ vi.mock('./pool', async () => ({
 	hintRelays: (await vi.importActual<typeof import('./pool')>('./pool')).hintRelays
 }));
 
-import { parseRepoRef, resolveStatus, loadRepo, loadIssues, loadIssuesById, issueUrl, loadUserRepos, GIT_FALLBACK_RELAY, publishIssue, issueParticipants } from './gitIssues';
+import { parseRepoRef, resolveStatus, loadRepo, loadIssues, loadIssuesById, issueUrl, loadUserRepos, GIT_FALLBACK_RELAY, publishIssue, issueParticipants, resolveAssignees, publishAssignees } from './gitIssues';
 
 const PK = 'a'.repeat(64);
 const NPUB = nip19.npubEncode(PK);
@@ -18,6 +18,7 @@ const ev = (o: Partial<NostrEvent> & { kind: number }): NostrEvent => ({
 
 beforeEach(() => {
 	h.query.mockReset();
+	h.publish.mockReset();
 });
 
 describe('parseRepoRef', () => {
@@ -79,7 +80,7 @@ describe('loadIssues', () => {
 		h.query.mockResolvedValueOnce([issue]).mockResolvedValueOnce([ev({ kind: 1631, pubkey: 'm1', tags: [['e', 'i1']] })]);
 		const issues = await loadIssues(repo);
 		expect(h.query.mock.calls[0]).toEqual([{ kinds: [1621], '#a': [`30617:${PK}:kb`, '30617:m1:kb'] }, { relays: ['wss://a'] }]);
-		expect(issues).toEqual([{ id: 'i1', pubkey: PK, subject: 'Bug', body: 'body', labels: ['ui', 'x'], repo: repo.coord, createdAt: 1, status: 'resolved' }]);
+		expect(issues).toEqual([{ id: 'i1', pubkey: PK, subject: 'Bug', body: 'body', labels: ['ui', 'x'], assignees: [], repo: repo.coord, createdAt: 1, status: 'resolved' }]);
 	});
 });
 
@@ -94,6 +95,67 @@ describe('loadIssues later labels', () => {
 		expect(h.query.mock.calls[1][0].kinds).toContain(1985);
 		expect(issue.labels).toEqual(['feature', 'in-progress']);
 		expect(issue.status).toBe('open');
+	});
+});
+
+describe('resolveAssignees', () => {
+	const role = (o: Partial<NostrEvent> & { p?: string[]; e?: string[]; tags?: string[][] }) =>
+		ev({
+			kind: 1985,
+			pubkey: 'm1',
+			...o,
+			tags: o.tags ?? [['L', 'role'], ['l', 'assignee', 'role'], ...(o.e ?? ['i1']).map((id) => ['e', id, 'wss://r']), ...(o.p ?? []).map((p) => ['p', p])]
+		});
+	const A = 'b'.repeat(64);
+	const B = 'c'.repeat(64);
+	it('newest maintainer list wins, an empty list clears', () => {
+		expect(resolveAssignees('i1', [role({ p: [A], created_at: 1 }), role({ p: [A, B], created_at: 2 })], ['m1'])).toEqual([A, B]);
+		expect(resolveAssignees('i1', [role({ p: [A], created_at: 1 }), role({ p: [], created_at: 2 })], ['m1'])).toEqual([]);
+	});
+	it('breaks a created_at tie by the lowest id', () => {
+		expect(resolveAssignees('i1', [role({ id: 'b', p: [B] }), role({ id: 'a', p: [A] })], ['m1'])).toEqual([A]);
+	});
+	it('ignores non-maintainers (the issue author too), other targets, several targets and other roles', () => {
+		const events = [
+			role({ pubkey: 'author', p: [B], created_at: 9 }),
+			role({ e: ['i2'], p: [B], created_at: 9 }),
+			role({ e: ['i1', 'i2'], p: [B], created_at: 9 }),
+			role({ tags: [['L', 'role'], ['l', 'reviewer', 'role'], ['e', 'i1'], ['p', B]], created_at: 9 }),
+			role({ tags: [['L', 'role'], ['l', 'assignee', 'role'], ['l', 'reviewer', 'role'], ['e', 'i1'], ['p', B]], created_at: 9 }),
+			role({ tags: [['l', 'assignee', 'role'], ['e', 'i1'], ['p', B]], created_at: 9 }),
+			role({ p: [A], created_at: 1 })
+		];
+		expect(resolveAssignees('i1', events, ['m1'])).toEqual([A]);
+	});
+	it('does not read #t label events as role events', () => {
+		expect(resolveAssignees('i1', [ev({ kind: 1985, pubkey: 'm1', tags: [['L', '#t'], ['l', 'bug', '#t'], ['e', 'i1'], ['p', A]] })], ['m1'])).toEqual([]);
+	});
+	it('loadIssues fills assignees from the status query', async () => {
+		const repo = { coord: `30617:${PK}:kb`, name: 'K', relays: ['wss://a'], trusted: [PK, 'm1'] };
+		h.query.mockResolvedValueOnce([ev({ kind: 1621, id: 'i1' })]).mockResolvedValueOnce([role({ p: [A] })]);
+		const [issue] = await loadIssues(repo);
+		expect(issue.assignees).toEqual([A]);
+		expect(issue.labels).toEqual([]);
+	});
+});
+
+describe('publishAssignees', () => {
+	it('publishes the full list as one role event to the repo relays', async () => {
+		h.publish.mockResolvedValueOnce({ event: {} });
+		const repo = { coord: `30617:${PK}:kb`, name: 'K', relays: ['wss://a'], trusted: [PK] };
+		await publishAssignees('i1', repo, ['b'.repeat(64)]);
+		const [template, relays] = h.publish.mock.calls[0];
+		expect(template.kind).toBe(1985);
+		expect(template.tags).toEqual([['L', 'role'], ['l', 'assignee', 'role'], ['e', 'i1', 'wss://a'], ['p', 'b'.repeat(64)]]);
+		expect(relays).toContain('wss://a/');
+	});
+	it('gives two lists for one issue in the same second distinct, rising timestamps', async () => {
+		h.publish.mockResolvedValue({ event: {} });
+		const repo = { coord: `30617:${PK}:kb`, name: 'K', relays: [], trusted: [PK] };
+		await publishAssignees('i9', repo, []);
+		await publishAssignees('i9', repo, []);
+		const [a, b] = h.publish.mock.calls.map((c) => c[0].created_at);
+		expect(b).toBeGreaterThan(a);
 	});
 });
 

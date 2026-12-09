@@ -47,8 +47,8 @@ export const NIP46_PERMISSIONS = [
       ...Object.values(EVENT_KINDS),
       // signed outside nostrEvents.ts: profile, presence, relay auth, NIP-51 sets, long-form export, AMB, communities, snapshots,
       // gift-wrap seal and wrap for board keys (the wrap is signed by a throwaway key, listed for completeness)
-      // and git issues opened from the board (1621, NIP-34)
-      0, 13, 1059, 1621, 20000, 22242, 30000, 30023, 30142, 30222, 30303,
+      // git issues opened from the board (1621, NIP-34) and their assignee lists (1985, NIP-32)
+      0, 13, 1059, 1621, 1985, 20000, 22242, 30000, 30023, 30142, 30222, 30303,
     ]),
   ]),
   'nip44_encrypt',

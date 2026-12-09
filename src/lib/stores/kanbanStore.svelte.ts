@@ -1,4 +1,4 @@
-import { ISSUE, loadIssuesById, type Issue, type Repo } from '$lib/nostr/gitIssues';
+import { ISSUE, loadIssuesById, loadRepo, publishAssignees, type Issue, type Repo } from '$lib/nostr/gitIssues';
 import { issueInbox } from './issueInbox.svelte';
 import { trackerCardId } from '$lib/utils/nostrEvents';
 import { Board, type RepoLink, type Column, type CardProps, type ColumnProps, type BoardProps } from '../classes/BoardModel.js';
@@ -1765,7 +1765,7 @@ export class BoardStore {
         const relay = repo?.relays.find(r => !defaultRelays().includes(r));
         column.addCard({
             id, heading: issue.subject, content: issue.body, labels: issue.labels, author, authorName: authorName || undefined,
-            tracked: { kind: ISSUE, eventId: issue.id, relay, repo: issue.repo, repoName: repo?.name, author: issue.pubkey, status: issue.status }
+            tracked: { kind: ISSUE, eventId: issue.id, relay, repo: issue.repo, repoName: repo?.name, author: issue.pubkey, status: issue.status, assignees: issue.assignees, maintainers: repo?.trusted }
         });
         this.board.updateLastAccessed();
         this.triggerUpdate();
@@ -1837,6 +1837,8 @@ export class BoardStore {
                         repoName: hit.repo?.name,
                         author: hit.issue.pubkey,
                         status: hit.statusKnown ? hit.issue.status : tracked.status,
+                        assignees: hit.statusKnown ? hit.issue.assignees : tracked.assignees,
+                        maintainers: hit.repo?.trusted ?? tracked.maintainers,
                         unreachable: false,
                     },
                     updatedAt: card.updatedAt
@@ -1845,6 +1847,36 @@ export class BoardStore {
             applied = true;
         }
         if (applied) this.triggerUpdate({ publish: false });
+    }
+
+    /**
+     * Sets the full assignee list of a tracker card's issue (kind 1985 role event, wiki `edufeed-git-assignees-reviewers`).
+     * Only repo maintainers may; the card copy changes once a relay accepted the event.
+     */
+    public async setIssueAssignees(cardId: string, pubkeys: string[]): Promise<void> {
+        const tracked = this.board.findCardAndColumn(cardId)?.card.tracked;
+        if (!tracked?.repo) return;
+        const me = authStore.getPubkey();
+        // fresh announcement: the maintainer list may have changed since the card was read
+        const repo = await loadRepo({ coord: tracked.repo, ...(tracked.relay ? { relay: tracked.relay } : {}) }).catch(() => null);
+        if (!repo) {
+            toast.error('Repository nicht erreichbar, Zuweisung nicht gesendet.');
+            return;
+        }
+        if (!me || !repo.trusted.includes(me)) {
+            toast.error('Nur Maintainer des Repositorys können Issues zuweisen.');
+            return;
+        }
+        try {
+            await publishAssignees(tracked.eventId, repo, pubkeys);
+        } catch {
+            toast.error('Zuweisung konnte nicht gesendet werden.');
+            return;
+        }
+        const card = this.board.findCardAndColumn(cardId)?.card;
+        if (!card?.tracked) return;
+        card.update({ tracked: { ...card.tracked, assignees: pubkeys, maintainers: repo.trusted }, updatedAt: card.updatedAt });
+        this.triggerUpdate({ publish: false });
     }
 
     /**

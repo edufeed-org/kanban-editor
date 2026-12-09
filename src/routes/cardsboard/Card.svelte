@@ -12,6 +12,7 @@
 	import { issueParticipants } from '$lib/nostr/gitIssues';
 	import MessageSquareIcon from "@lucide/svelte/icons/message-square";
 	import LinkIcon from "@lucide/svelte/icons/link";
+	import UserCheckIcon from "@lucide/svelte/icons/user-check";
 
 	let {
 		card,
@@ -645,6 +646,19 @@
 						{/each}
 						{#if participants.length > 5}
 							<span class="pl-3 text-xs text-muted-foreground">+{participants.length - 5}</span>
+						{/if}
+					</div>
+				{/if}
+				{#if localTracked?.assignees?.length}
+					<div class="mt-2 flex items-center gap-1" aria-label="Zugewiesen: {localTracked.assignees.length}" title="Zugewiesen">
+						<UserCheckIcon class="h-3 w-3 text-muted-foreground" />
+						<div class="flex items-center -space-x-2">
+							{#each localTracked.assignees.slice(0, 3) as pk (pk)}
+								<UserAvatar pubkey={pk} class="h-6 w-6" />
+							{/each}
+						</div>
+						{#if localTracked.assignees.length > 3}
+							<span class="pl-1 text-xs text-muted-foreground">+{localTracked.assignees.length - 3}</span>
 						{/if}
 					</div>
 				{/if}
