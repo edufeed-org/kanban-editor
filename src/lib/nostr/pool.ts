@@ -5,6 +5,7 @@ import { getInboxes, getOutboxes, getReplaceableIdentifier, isReplaceable, norma
 import { eventStore } from './store';
 import { currentSigner, sign } from './signer.svelte';
 import { unsealAll } from './sealed';
+import { readCache } from './cache';
 
 export const pool = new RelayPool();
 
@@ -169,19 +170,25 @@ export const authOpts = () => ({
 /**
  * `requireRelay`: throw instead of resolving [] when no relay is configured or the request failed before any
  * event arrived, for callers that must tell "the relay has none" from "the relay was not reached".
+ * `cache`: 'only' reads the IndexedDB event cache and no relay (instant first paint); 'also' adds cached events to the
+ * relay answer (shown when offline; a relay failure then throws only if the cache had none either). Display reads only:
+ * the cache holds our own publishes too, so it must never answer "is this on the relay".
  */
 export async function query(
 	filters: Filter | Filter[],
-	opts: { relays?: string[]; timeoutMs?: number; requireRelay?: boolean; outbox?: boolean } = {}
+	opts: { relays?: string[]; timeoutMs?: number; requireRelay?: boolean; outbox?: boolean; cache?: 'only' | 'also' } = {}
 ): Promise<NostrEvent[]> {
-	const { relays: given = relays, timeoutMs = RELAY_TIMEOUT_MS, requireRelay = false, outbox = true } = opts;
+	const { relays: given = relays, timeoutMs = RELAY_TIMEOUT_MS, requireRelay = false, outbox = true, cache } = opts;
+	const wanted = Array.isArray(filters) ? filters : [filters];
+	const cached = cache ? await readCache(wanted) : [];
+	if (cache === 'only') return held(wanted, cached);
 	if (!given.length) {
-		if (requireRelay) throw new Error('Kein Relay konfiguriert');
-		return [];
+		if (requireRelay && !cached.length) throw new Error('Kein Relay konfiguriert');
+		return held(wanted, cached);
 	}
 	const urls = outbox ? await outboxRelays(filters, given) : given;
 	let failure: unknown;
-	const events = await lastValueFrom(
+	const fetched = await lastValueFrom(
 		pool
 			.request(urls, filters, { ...authOpts(), timeout: timeoutMs })
 			.pipe(
@@ -195,19 +202,24 @@ export async function query(
 			),
 		{ defaultValue: [] as NostrEvent[] }
 	);
+	const events = [...cached, ...fetched];
 	if (requireRelay && failure && !events.length) throw failure;
+	return held(wanted, events);
+}
+
+/** The store's current version of each event that matches the filters: newest replaceable, deletions applied. */
+function held(wanted: Filter[], events: NostrEvent[]): Promise<NostrEvent[]> {
 	// a relay may return validly signed events the request did not ask for (e.g. a foreign kind 5)
-	const wanted = Array.isArray(filters) ? filters : [filters];
 	// ask the store only after all are added: a later event may supersede or delete an earlier one
 	const added = events.filter((e) => matchFilters(wanted, e) && eventStore.add(e));
-	const held = new Map<string, NostrEvent>();
+	const current = new Map<string, NostrEvent>();
 	for (const e of added) {
 		const now = isReplaceable(e.kind)
 			? eventStore.getReplaceable(e.kind, e.pubkey, getReplaceableIdentifier(e))
 			: (eventStore.getEvent(e.id) ?? (e.kind === 5 ? e : undefined)); // the store applies kind 5 but keeps none
-		if (now) held.set(now.id, now);
+		if (now) current.set(now.id, now);
 	}
-	return unsealAll([...held.values()]); // encrypted boards: decrypted copies, the store keeps the signed originals
+	return unsealAll([...current.values()]); // encrypted boards: decrypted copies, the store keeps the signed originals
 }
 
 export async function publish(

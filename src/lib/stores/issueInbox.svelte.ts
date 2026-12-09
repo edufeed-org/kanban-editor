@@ -4,36 +4,6 @@ import { liveEvents } from './boardstore/nostr/subscriptions';
 import { boardStore } from './kanbanStore.svelte';
 
 const DEBOUNCE_MS = 1000;
-const CACHE_KEY = 'kanban-issue-inbox';
-const CACHE_MAX = 50; // linked repos kept
-
-type Cached = { repo: Repo; issues: Issue[] };
-
-// Last known repo and issues per linked coord, so a board switch or reload shows the inbox at once
-// and a failed relay lookup keeps the old list instead of emptying it.
-function readCache(): Map<string, Cached> {
-	try {
-		const saved: unknown = JSON.parse(localStorage.getItem(CACHE_KEY) ?? '[]');
-		// coords come from board tags anyone can publish: a Map, never a plain object keyed by them
-		return new Map(Array.isArray(saved) ? saved.filter((e) => Array.isArray(e?.[1]?.issues) && e[1].repo) : []);
-	} catch {
-		return new Map();
-	}
-}
-const cache = readCache();
-/** Forget all cached inbox data (tests). */
-export function clearIssueCache(): void {
-	cache.clear();
-	try { localStorage.removeItem(CACHE_KEY); } catch { /* blocked */ }
-}
-function remember(coord: string, entry: Cached): void {
-	cache.delete(coord); // re-insert: newest last
-	cache.set(coord, entry);
-	for (const k of [...cache.keys()].slice(0, Math.max(0, cache.size - CACHE_MAX))) cache.delete(k);
-	try {
-		localStorage.setItem(CACHE_KEY, JSON.stringify([...cache]));
-	} catch { /* storage full or blocked: memory cache still works */ }
-}
 
 /** Open issues that are not on the board yet, newest first. */
 export const unplaced = (issues: Issue[], placedIds: Set<string>): Issue[] =>
@@ -45,6 +15,21 @@ export const activeRepoFilter = (filter: string, repos: Repo[]): string =>
 
 // two linked coords of one project name the same issue
 const uniqueById = (issues: Issue[]): Issue[] => [...new Map(issues.map((i) => [i.id, i])).values()];
+
+type Loaded = { repo: Repo; issues: Issue[] | null };
+
+// issues null: unreadable status, shown as none rather than all as open
+const fetchAll = (links: RepoLink[], cache: 'only' | 'also'): Promise<(Loaded | null)[]> =>
+	Promise.all(
+		links.map(async (link) => {
+			try {
+				const repo = await loadRepo(link, [], cache);
+				return repo ? { repo, issues: await loadIssues(repo, cache).catch(() => null) } : null;
+			} catch {
+				return null; // one broken repo must not hide the others
+			}
+		})
+	);
 
 class IssueInbox {
 	repos = $state<Repo[]>([]);
@@ -62,10 +47,7 @@ class IssueInbox {
 		this.key = key;
 		const run = ++this.run;
 		if (!links.length) return;
-		const cached = links.map((l) => cache.get(l.coord)).filter((c) => c !== undefined);
-		this.repos = cached.map((c) => c.repo);
-		this.issues = uniqueById(cached.flatMap((c) => c.issues));
-		this.loading = cached.length < links.length;
+		this.loading = true;
 		void this.load(links, run);
 	}
 
@@ -83,44 +65,43 @@ class IssueInbox {
 
 	private async load(links: RepoLink[], run: number): Promise<void> {
 		const since = Math.floor(Date.now() / 1000); // before loading: nothing published meanwhile is missed
-		const loaded = await Promise.all(
-			links.map(async (link) => {
-				const old = cache.get(link.coord);
-				try {
-					const repo = await loadRepo(link);
-					if (!repo) return null;
-					const issues = await loadIssues(repo).catch(() => null);
-					// unreadable status: keep the last known list, else show none rather than all as open
-					if (issues) remember(link.coord, { repo, issues });
-					return { link: link.coord, repo, issues: issues ?? old?.issues ?? [] };
-				} catch {
-					// offline: last known state; one broken repo must not hide the others
-					return old ? { link: link.coord, ...old } : null;
-				}
-			})
-		);
+		// first the IndexedDB event cache (instant on a board switch or reload), then the relays
+		const cached = await fetchAll(links, 'only');
 		if (run !== this.run) return;
-		const ok = loaded.filter((l) => l !== null);
-		this.repos = ok.map((l) => l.repo);
-		this.issues = uniqueById(ok.flatMap((l) => l.issues));
+		if (cached.some((l) => l)) {
+			this.show(cached);
+			this.loading = false;
+		}
+		const fresh = await fetchAll(links, 'also');
+		if (run !== this.run) return;
+		// what the relays could not answer keeps what the cache showed
+		const loaded = fresh.map((l, i) => (l ? { repo: l.repo, issues: l.issues ?? cached[i]?.issues ?? [] } : cached[i]));
+		this.show(loaded);
 		this.loading = false;
-		for (const { link, repo } of ok) {
+		for (const l of loaded) {
+			if (!l) continue;
+			const { repo } = l;
 			const filters = [
 				{ kinds: [ISSUE], '#a': repoCoords(repo), since },
 				{ kinds: Object.keys(STATUS_BY_KIND).map(Number), '#a': repoCoords(repo), since }
 			];
-			this.subs.push(liveEvents(filters, () => this.reloadSoon(link, repo, run), repo.relays));
+			this.subs.push(liveEvents(filters, () => this.reloadSoon(repo, run), repo.relays));
 		}
 	}
 
-	private reloadSoon(link: string, repo: Repo, run: number): void {
+	private show(loaded: (Loaded | null)[]): void {
+		const ok = loaded.filter((l) => l !== null);
+		this.repos = ok.map((l) => l.repo);
+		this.issues = uniqueById(ok.flatMap((l) => l.issues ?? []));
+	}
+
+	private reloadSoon(repo: Repo, run: number): void {
 		clearTimeout(this.timers.get(repo.coord));
 		const timer = setTimeout(async () => {
 			this.timers.delete(repo.coord);
 			if (run !== this.run) return;
 			try {
 				const issues = await loadIssues(repo);
-				remember(link, { repo, issues });
 				if (run !== this.run) return;
 				this.issues = uniqueById([...this.issues.filter((i) => i.repo !== repo.coord), ...issues]);
 			} catch { /* keep the old list */ }

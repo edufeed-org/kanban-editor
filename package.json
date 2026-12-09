@@ -73,6 +73,7 @@
     "dompurify": "^3.5.0",
     "jsoncrush": "^1.1.8",
     "markdown-it": "^14.1.0",
+    "nostr-idb": "6.0.1",
     "nostr-tools": "^2.26.1",
     "qrcode": "^1.5.4",
     "rxjs": "^7.8.2",

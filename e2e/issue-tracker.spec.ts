@@ -87,6 +87,24 @@ test.describe('Issue tracker cards', () => {
         await expect(inbox(visitor)).toHaveCount(0);
     });
 
+    test('Die Inbox kommt nach Reload aus dem Event-Cache, auch ohne Relay', async ({ browser }) => {
+        const tag = uniqueName('Cache');
+        const { naddr } = await seed(tag);
+        const owner = await userPage(browser, newIdentity());
+        await createBoard(owner, tag);
+        await linkRepo(owner, naddr);
+        await owner.keyboard.press('Escape');
+        await expect(inbox(owner).getByText('Inbox (2)')).toBeVisible(SYNC);
+        await owner.waitForTimeout(6_000); // the cache writes in 5 s batches
+
+        // relay gone: every websocket closes at once
+        await owner.routeWebSocket(/.*/, (ws) => ws.close());
+        await owner.reload();
+        await expect(inbox(owner).getByText(`Offen eins ${tag}`)).toBeVisible(SYNC);
+        await expect(inbox(owner).getByText(`Offen zwei ${tag}`)).toBeVisible();
+        await expect(inbox(owner).getByText(`Geschlossen ${tag}`)).toHaveCount(0);
+    });
+
     test('Inbox-Issue lässt sich vor dem Legen ansehen; die Karte zeigt Opener und Issue-Kommentare, neue Kommentare landen am Issue; Karten ziehen am ganzen Körper', async ({ browser }) => {
         const tag = uniqueName('Preview');
         const opener = newIdentity();

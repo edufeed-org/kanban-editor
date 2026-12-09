@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { loadRepo, loadIssues } from '$lib/nostr/gitIssues';
 import { liveEvents } from './boardstore/nostr/subscriptions';
 import { boardStore } from './kanbanStore.svelte';
-import { activeRepoFilter, clearIssueCache, issueInbox, unplaced } from './issueInbox.svelte';
+import { activeRepoFilter, issueInbox, unplaced } from './issueInbox.svelte';
 
 vi.mock('$lib/nostr/gitIssues', () => ({
 	loadRepo: vi.fn(),
@@ -43,12 +43,12 @@ describe('issueInbox', () => {
 	let unsub: ReturnType<typeof vi.fn>;
 	beforeEach(() => {
 		issueInbox.stop();
-		clearIssueCache();
 		vi.useRealTimers();
 		vi.clearAllMocks();
 		unsub = vi.fn();
 		vi.mocked(liveEvents).mockReturnValue({ unsubscribe: unsub } as any);
-		vi.mocked(loadRepo).mockImplementation(async (l: any) => (l.coord === 'bad' ? null : repo(l.coord)));
+		// the event cache is empty unless a test fills it
+		vi.mocked(loadRepo).mockImplementation(async (l: any, _r?: any, cache?: string) => (l.coord === 'bad' || cache === 'only' ? null : repo(l.coord)));
 		vi.mocked(loadIssues).mockImplementation(async (r: any) => [issue(`i-${r.coord}`, { repo: r.coord })]);
 	});
 
@@ -61,7 +61,7 @@ describe('issueInbox', () => {
 		expect(issueInbox.loading).toBe(false);
 		issueInbox.watch([...links]);
 		await flush();
-		expect(loadRepo).toHaveBeenCalledTimes(3);
+		expect(loadRepo).toHaveBeenCalledTimes(6); // cache pass + relay pass, not again for the same links
 		issueInbox.watch([]);
 		expect(issueInbox.repos).toEqual([]);
 		expect(issueInbox.issues).toEqual([]);
@@ -146,27 +146,30 @@ describe('issueInbox', () => {
 		expect(unsub).toHaveBeenCalled();
 	});
 
-	it('shows the cached list at once on a board switch and keeps it while the relays fail', async () => {
-		issueInbox.watch([{ coord: 'a' }] as any);
+	it('shows cached repos and issues before the relays answer, and keeps them when the relays fail', async () => {
+		let answer!: (r: any) => void;
+		vi.mocked(loadRepo).mockImplementation((l: any, _r?: any, cache?: string) =>
+			cache === 'only' ? Promise.resolve(repo(l.coord)) : new Promise((r) => (answer = r)));
+		vi.mocked(loadIssues).mockImplementation(async (r: any, cache?: string) => {
+			if (cache === 'only') return [issue('cached', { repo: r.coord })];
+			throw new Error('timeout');
+		});
+		issueInbox.watch([{ coord: 'a' }]);
 		await flush();
-		issueInbox.watch([{ coord: 'b' }] as any);
-		await flush();
-
-		vi.mocked(loadRepo).mockImplementation(() => new Promise(() => {})); // relays never answer
-		issueInbox.watch([{ coord: 'a' }] as any);
-		expect(issueInbox.issues.map((i) => i.id)).toEqual(['i-a']);
+		expect(issueInbox.issues.map((i) => i.id)).toEqual(['cached']);
 		expect(issueInbox.loading).toBe(false);
-
-		vi.mocked(loadRepo).mockRejectedValue(new Error('Timeout'));
-		issueInbox.watch([{ coord: 'b' }] as any);
+		answer(null); // relays: no announcement reached us
 		await flush();
-		expect(issueInbox.issues.map((i) => i.id)).toEqual(['i-b']);
+		expect(issueInbox.repos.map((r) => r.coord)).toEqual(['a']);
+		expect(issueInbox.issues.map((i) => i.id)).toEqual(['cached']);
 	});
 
-	it('a coord named like an Object property does not read the cache prototype', async () => {
-		vi.mocked(loadRepo).mockImplementation(() => new Promise(() => {}));
-		issueInbox.watch([{ coord: 'constructor' }, { coord: '__proto__' }] as any);
-		expect(issueInbox.repos).toEqual([]);
-		expect(issueInbox.loading).toBe(true);
+	it('relay results replace the cached ones', async () => {
+		vi.mocked(loadRepo).mockImplementation(async (l: any) => repo(l.coord));
+		vi.mocked(loadIssues).mockImplementation(async (r: any, cache?: string) => [issue(cache === 'only' ? 'old' : 'new', { repo: r.coord })]);
+		issueInbox.watch([{ coord: 'a' }]);
+		await flush();
+		expect(issueInbox.issues.map((i) => i.id)).toEqual(['new']);
+		expect(loadIssues).toHaveBeenCalledWith(expect.anything(), 'also');
 	});
 });

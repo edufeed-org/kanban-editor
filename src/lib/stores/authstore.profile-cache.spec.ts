@@ -24,8 +24,12 @@ const queryImpl = async (filter: { authors: string[] }) => {
     if (pubkey === 'b'.repeat(64)) return [kind0(pubkey, 1, JSON.stringify({ about: 'no name' }))];
     return [kind0(pubkey, 1, JSON.stringify({ name: 'Bob' }))];
 };
-const h = vi.hoisted(() => ({ query: vi.fn() }));
-vi.mock('$lib/nostr/pool', () => ({ query: h.query, publish: vi.fn(), pool: {}, defaultRelays: () => [] }));
+// cache-only reads go to their own mock (empty unless a test fills it), so the counts below are relay queries
+const h = vi.hoisted(() => ({ query: vi.fn(), cacheQuery: vi.fn() }));
+vi.mock('$lib/nostr/pool', () => ({
+    query: (f: any, o: any) => (o?.cache === 'only' ? h.cacheQuery(f, o) : h.query(f, o)),
+    publish: vi.fn(), pool: {}, defaultRelays: () => []
+}));
 const mockQuery = h.query;
 
 // Import AuthStore implementation
@@ -42,6 +46,7 @@ describe('AuthStore - Profile Cache System', () => {
         store = new AuthStore();
         
         mockQuery.mockReset().mockImplementation(queryImpl);
+        h.cacheQuery.mockReset().mockResolvedValue([]);
     });
 
     describe('truncatePubkey()', () => {
@@ -137,15 +142,14 @@ describe('AuthStore - Profile Cache System', () => {
         });
     });
 
-    describe('stored profiles (localStorage)', () => {
-        it('a fetched profile survives a reload and shows before the relays answer', async () => {
+    describe('cached profiles (event cache)', () => {
+        it('a profile in the event cache shows before the relays answer', async () => {
+            h.cacheQuery.mockImplementation(queryImpl);
+            mockQuery.mockReset().mockImplementation(() => new Promise(() => {})); // relays never answer
             store.getDisplayNameForPubkey('pubkey-with-name');
             await new Promise(resolve => setTimeout(resolve, 10));
-
-            const reloaded = new AuthStore() as any;
-            mockQuery.mockReset().mockImplementation(() => new Promise(() => {})); // relays never answer
-            expect(reloaded.getDisplayNameForPubkey('pubkey-with-name')).toBe('Alice');
-            expect(mockQuery).toHaveBeenCalled(); // still refreshed once per session
+            expect(store.getDisplayNameForPubkey('pubkey-with-name')).toBe('Alice');
+            expect(mockQuery).toHaveBeenCalledWith({ kinds: [0], authors: ['pubkey-with-name'] }, { requireRelay: true });
         });
 
         it('a timed-out fetch is retried and not stored as "no profile"', async () => {

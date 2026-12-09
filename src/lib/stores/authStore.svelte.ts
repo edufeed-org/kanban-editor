@@ -57,33 +57,12 @@ export const NIP46_PERMISSIONS = [
 
 /** Newest kind 0 of a pubkey, parsed; undefined when none or malformed */
 const PROFILE_RETRY_MS = 15_000;
-const PROFILE_STORAGE_KEY = 'kanban-profiles';
-const PROFILE_STORAGE_MAX = 500;
-
-/** Profiles from earlier sessions (public kind 0 data): shown at once, refreshed by the first fetch of a session */
-function loadStoredProfiles(): Record<string, NostrProfile> {
-  try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(PROFILE_STORAGE_KEY) : null;
-    const parsed = raw ? JSON.parse(raw) : {};
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function saveStoredProfiles(profiles: Record<string, NostrProfile>): void {
-  try {
-    // the newest entries are last: keep the last PROFILE_STORAGE_MAX
-    const kept = Object.fromEntries(Object.entries(profiles).slice(-PROFILE_STORAGE_MAX));
-    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(kept));
-  } catch {
-    // storage full or unavailable: profiles still load from the relays
-  }
-}
+// profiles now come from the IndexedDB event cache; drop the localStorage copy 4.8.0-dev.3 wrote
+try { localStorage.removeItem('kanban-profiles'); } catch { /* no storage */ }
 const PROFILE_ATTEMPTS = 4;
 
-async function fetchProfile(pubkey: string, requireRelay = false): Promise<NostrProfile | undefined> {
-  const events = await query({ kinds: [0], authors: [pubkey] }, { requireRelay });
+async function fetchProfile(pubkey: string, requireRelay = false, cache?: 'only'): Promise<NostrProfile | undefined> {
+  const events = await query({ kinds: [0], authors: [pubkey] }, cache ? { cache } : { requireRelay });
   const newest = events.reduce<(typeof events)[number] | undefined>(
     (a, e) => (!a || e.created_at > a.created_at ? e : a),
     undefined
@@ -156,7 +135,7 @@ export class AuthStore {
   
   // pubkey → kind 0 profile (null: fetching or none); SvelteMap, so names and pictures re-render once loaded
   private userProfileCache = new SvelteMap<string, NostrProfile | null>();
-  private storedProfiles = loadStoredProfiles();
+  private cachedProfiles = new SvelteMap<string, NostrProfile>(); // from the event cache, until the relays answer
   private profileFetches = new Set<string>(); // pubkeys with a profile fetch running or done
 
   /** Cancels a pending nostrconnect (QR) wait */
@@ -963,7 +942,7 @@ export class AuthStore {
     }
     
     // 2. In cache? → return cached
-    // 3. Not fetched this session → fetch async (non-blocking); a stored profile shows meanwhile
+    // 3. Not fetched this session → fetch async (non-blocking); a cached profile shows meanwhile
     if (!this.userProfileCache.has(pubkey)) this.fetchUserProfile(pubkey);
     const p = this.profileOf(pubkey);
     const cachedName = p?.display_name || p?.displayName || p?.name;
@@ -973,9 +952,9 @@ export class AuthStore {
     return this.truncatePubkey(pubkey);
   }
 
-  /** This session's profile of a pubkey, else the one stored from an earlier session */
+  /** This session's profile of a pubkey, else the one in the event cache from an earlier session */
   private profileOf(pubkey: string): NostrProfile | undefined {
-    return this.userProfileCache.get(pubkey) ?? this.storedProfiles[pubkey];
+    return this.userProfileCache.get(pubkey) ?? this.cachedProfiles.get(pubkey);
   }
 
   /** Profile picture URL of any pubkey (starts a fetch like getDisplayNameForPubkey); undefined when none. */
@@ -999,15 +978,12 @@ export class AuthStore {
     // so the in-flight marker lives in a plain Set and the cache is written only after the await
     if (this.userProfileCache.has(pubkey) || (attempt === 1 && this.profileFetches.has(pubkey))) return;
     this.profileFetches.add(pubkey);
+    if (attempt === 1)
+      void fetchProfile(pubkey, false, 'only').then((p) => { if (p) this.cachedProfiles.set(pubkey, p); }).catch(() => {});
     try {
       // requireRelay: a timeout without any answer throws instead of looking like "no profile"
       const profile = (await fetchProfile(pubkey, true)) ?? null;
       this.userProfileCache.set(pubkey, profile); // null: none found, not fetched again
-      if (profile) {
-        delete this.storedProfiles[pubkey]; // re-insert: moves it to the newest end
-        this.storedProfiles[pubkey] = profile;
-        saveStoredProfiles(this.storedProfiles);
-      }
     } catch (error) {
       console.warn(`⚠️ Failed to fetch profile for ${pubkey}:`, error);
       // flaky connection: ask again after a pause; after the last attempt the next page load asks again

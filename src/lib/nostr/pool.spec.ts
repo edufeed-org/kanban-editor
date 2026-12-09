@@ -6,6 +6,9 @@ import { authOpts, hintRelays, outboxRelays, pool, publish, query, relayList, re
 import { setSigner, sign } from './signer.svelte';
 import { seal } from './sealed';
 
+const cacheMock = vi.hoisted(() => ({ readCache: vi.fn(async (_f: any): Promise<any[]> => []) }));
+vi.mock('./cache', () => cacheMock);
+
 const signer = PrivateKeySigner.fromKey(generateSecretKey());
 const tpl = { kind: 1, created_at: 100, tags: [], content: 'x' };
 
@@ -254,6 +257,27 @@ describe('query', () => {
 		await expect(query({ kinds: [1] }, { requireRelay: true })).rejects.toThrow('all failed');
 		setDefaultRelays([]);
 		await expect(query({ kinds: [1] }, { requireRelay: true })).rejects.toThrow();
+	});
+
+	it("cache 'only': cached events, no relay asked; no cache option: the cache is not read", async () => {
+		const request = vi.spyOn(pool, 'request').mockReturnValue(of() as any);
+		cacheMock.readCache.mockResolvedValueOnce([rep(500)]);
+		expect((await query({ kinds: [30301] }, { cache: 'only' })).map((e) => e.created_at)).toEqual([500]);
+		expect(request).not.toHaveBeenCalled();
+		await query({ kinds: [30301] });
+		expect(cacheMock.readCache).toHaveBeenCalledTimes(1);
+	});
+
+	it("cache 'also': cached events count when the relays fail, a newer relay version wins", async () => {
+		vi.spyOn(console, 'debug').mockImplementation(() => {});
+		const csk = generateSecretKey();
+		const ev = (created_at: number) => finalizeEvent({ kind: 30301, created_at, tags: [['d', 'c1']], content: '' }, csk);
+		cacheMock.readCache.mockResolvedValue([ev(10)]);
+		vi.spyOn(pool, 'request').mockReturnValue(throwError(() => new Error('all failed')) as any);
+		expect((await query({ kinds: [30301] }, { cache: 'also', requireRelay: true })).map((e) => e.created_at)).toEqual([10]);
+		vi.spyOn(pool, 'request').mockReturnValue(of(ev(20)) as any);
+		expect((await query({ kinds: [30301] }, { cache: 'also' })).map((e) => e.created_at)).toEqual([20]);
+		cacheMock.readCache.mockResolvedValue([]);
 	});
 
 	it('requireRelay: a request that completes empty resolves []', async () => {

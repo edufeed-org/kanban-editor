@@ -7,6 +7,7 @@
 | Modul | Zweck |
 |-------|-------|
 | `store.ts` | `eventStore` (applesauce `EventStore`): prueft Signaturen (`verifyEvent`), dedupliziert, behaelt nur die neueste Version ersetzbarer Events, wendet NIP-09 an. |
+| `cache.ts` | Event-Cache in IndexedDB (`nostr-idb`): `persistEventsToCache` kopiert jedes Event, das der `eventStore` annimmt (von Relays oder eigene Publishes), dorthin; nostr-idb behaelt die 10 000 zuletzt genutzten. `readCache(filters)` liest ihn (Events per `markFromCache` markiert). Ohne IndexedDB (SSR, Tests) kein Cache. |
 | `signer.svelte.ts` | `currentSigner()` / `setSigner()` (reaktiver `$state`) und `sign(template)`; wirft `Nicht angemeldet` ohne Signer. |
 | `pool.ts` | `pool` (`RelayPool`), `defaultRelays()` / `setDefaultRelays()`, `authOpts()`, `query()`, `publish()`, NIP-65: `relayList()`, `outboxRelays()`. |
 
@@ -19,6 +20,7 @@ AUTH bekommen nur konfigurierte Relays (`defaultRelays()`, URL-normalisiert) und
 ## query / publish
 
 - `query(filters, { relays?, timeoutMs? })`: `pool.request` -> `eventStore` -> zurueck kommt, was der Store haelt. Events, die nicht zu den Filtern passen (`matchFilters`), werden verworfen. Ein langsamer/fehlerhafter Relay ergibt `[]` statt eines Fehlers. `query` und `publish` brechen pro Relay nach 10 s ab (`RELAY_TIMEOUT_MS`, applesauce-Default waere 30 s). Die Default-Relays setzt `+layout.svelte` erst nach dem Merge von `config.json` (`settingsStore.configReady`) und danach bei jeder Aenderung der Relay-Settings. Einzelevent: `(await query(f))[0] ?? null`.
+- `query(..., { cache })`: `'only'` liest nur den Event-Cache, kein Relay (sofortige Anzeige); `'also'` nimmt die gecachten Events zur Relay-Antwort dazu (offline sichtbar; mit `requireRelay` wirft ein Relay-Fehler nur, wenn auch der Cache leer war). Ohne `cache` wird der Cache nicht gelesen. **Nur fuer Anzeige-Lesepfade** (Issue-Inbox, Profile): der Cache enthaelt eigene Publishes, er darf nie beantworten, ob etwas auf dem Relay liegt (z.B. Wiederherstellung offener Publishes in `boardstore/nostr.ts`).
 - `publish(eventOrTemplate, relays?)`: Templates werden via `sign` signiert; wirft, wenn kein Relay `ok` meldet; `{ event, acceptedBy }`.
 
 ## NIP-65 Outbox-Modell

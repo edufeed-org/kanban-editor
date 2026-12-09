@@ -8,7 +8,7 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
-- Issue-Inbox gecacht: Die Inbox-Spalte zeigt beim Board-Wechsel und nach dem Neuladen sofort die zuletzt geladenen Issues (im Browser gespeichert) und aktualisiert sie im Hintergrund; schlagen die Relays fehl, bleibt die alte Liste stehen statt leer zu werden. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-09---issue-inbox-gecacht).
+- Event-Cache im Browser: Nostr-Events werden in IndexedDB gespeichert (applesauce `persistEventsToCache` + `nostr-idb`). Die Issue-Inbox zeigt beim Board-Wechsel und nach dem Neuladen sofort die zuletzt geladenen Issues und bleibt auch ohne Relay-Verbindung gefüllt; Profile kommen ebenfalls aus diesem Cache (die eigene localStorage-Kopie der Profile entfällt). Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-09---event-cache-im-browser).
 
 - Konsole aufgeräumt: die App schreibt keine Ablauf-Logs (`console.log`/`info`/`debug`) mehr, nur noch Warnungen und Fehler. Zum Debuggen `localStorage.setItem('kanban-debug', '1')` oder `?debug` an die URL. Markdown-Beschreibungen, die schon beim Server-Rendern da waren, blieben nach dem Laden leer; behoben. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-09---konsole-aufgeräumt).
 

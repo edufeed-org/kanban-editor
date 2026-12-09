@@ -144,12 +144,13 @@ export function resolveStatus(
 	return latest ? STATUS_BY_KIND[latest.kind] : 'open';
 }
 
-export async function loadRepo(link: RepoLink, extraRelays: string[] = []): Promise<Repo | null> {
+/** `cache`: see `query`; display reads only. */
+export async function loadRepo(link: RepoLink, extraRelays: string[] = [], cache?: 'only' | 'also'): Promise<Repo | null> {
 	const parsed = splitCoord(link.coord);
 	if (!parsed) return null;
 	const events = await query(
 		{ kinds: [REPO_ANNOUNCEMENT], authors: [parsed.pubkey], '#d': [parsed.identifier] },
-		{ relays: hintRelays([...(link.relay ? [link.relay] : []), ...extraRelays]) }
+		{ relays: hintRelays([...(link.relay ? [link.relay] : []), ...extraRelays]), cache }
 	);
 	const announcement = events.sort((a, b) => b.created_at - a.created_at)[0];
 	if (!announcement) return null;
@@ -177,9 +178,9 @@ function toIssue(e: NostrEvent, repo: string, statusEvents: NostrEvent[], truste
 }
 
 // requireRelay: a failed query must not read as "no status events", which would make every issue open
-const loadStatusEvents = (ids: string[], relays: string[]) =>
+const loadStatusEvents = (ids: string[], relays: string[], cache?: 'only' | 'also') =>
 	ids.length
-		? query({ kinds: Object.keys(STATUS_BY_KIND).map(Number), '#e': ids }, { relays, requireRelay: true })
+		? query({ kinds: Object.keys(STATUS_BY_KIND).map(Number), '#e': ids }, { relays, requireRelay: true, cache })
 		: Promise.resolve([]);
 
 /** The repo's own coordinate plus the same identifier under every trusted pubkey. */
@@ -189,12 +190,13 @@ export function repoCoords(repo: Repo): string[] {
 }
 
 /** Rejects when the status events cannot be read. */
-export async function loadIssues(repo: Repo): Promise<Issue[]> {
+export async function loadIssues(repo: Repo, cache?: 'only' | 'also'): Promise<Issue[]> {
 	const { relays } = repo;
-	const events = await query({ kinds: [ISSUE], '#a': repoCoords(repo) }, { relays });
+	const events = await query({ kinds: [ISSUE], '#a': repoCoords(repo) }, { relays, cache });
 	const statusEvents = await loadStatusEvents(
 		events.map((e) => e.id),
-		relays
+		relays,
+		cache
 	);
 	return events.map((e) => toIssue(e, repo.coord, statusEvents, repo.trusted));
 }
