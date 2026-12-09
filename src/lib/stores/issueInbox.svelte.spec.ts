@@ -162,4 +162,11 @@ describe('issueInbox', () => {
 		await flush();
 		expect(issueInbox.issues.map((i) => i.id)).toEqual(['i-b']);
 	});
+
+	it('a coord named like an Object property does not read the cache prototype', async () => {
+		vi.mocked(loadRepo).mockImplementation(() => new Promise(() => {}));
+		issueInbox.watch([{ coord: 'constructor' }, { coord: '__proto__' }] as any);
+		expect(issueInbox.repos).toEqual([]);
+		expect(issueInbox.loading).toBe(true);
+	});
 });

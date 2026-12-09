@@ -11,26 +11,27 @@ type Cached = { repo: Repo; issues: Issue[] };
 
 // Last known repo and issues per linked coord, so a board switch or reload shows the inbox at once
 // and a failed relay lookup keeps the old list instead of emptying it.
-function readCache(): Record<string, Cached> {
+function readCache(): Map<string, Cached> {
 	try {
-		return JSON.parse(localStorage.getItem(CACHE_KEY) ?? '{}');
+		const saved: unknown = JSON.parse(localStorage.getItem(CACHE_KEY) ?? '[]');
+		// coords come from board tags anyone can publish: a Map, never a plain object keyed by them
+		return new Map(Array.isArray(saved) ? saved.filter((e) => Array.isArray(e?.[1]?.issues) && e[1].repo) : []);
 	} catch {
-		return {};
+		return new Map();
 	}
 }
 const cache = readCache();
 /** Forget all cached inbox data (tests). */
 export function clearIssueCache(): void {
-	Object.keys(cache).forEach((k) => delete cache[k]);
+	cache.clear();
 	try { localStorage.removeItem(CACHE_KEY); } catch { /* blocked */ }
 }
 function remember(coord: string, entry: Cached): void {
-	delete cache[coord]; // re-insert: newest last
-	cache[coord] = entry;
-	const keys = Object.keys(cache);
-	keys.slice(0, keys.length - CACHE_MAX).forEach((k) => delete cache[k]);
+	cache.delete(coord); // re-insert: newest last
+	cache.set(coord, entry);
+	for (const k of [...cache.keys()].slice(0, Math.max(0, cache.size - CACHE_MAX))) cache.delete(k);
 	try {
-		localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
+		localStorage.setItem(CACHE_KEY, JSON.stringify([...cache]));
 	} catch { /* storage full or blocked: memory cache still works */ }
 }
 
@@ -61,7 +62,7 @@ class IssueInbox {
 		this.key = key;
 		const run = ++this.run;
 		if (!links.length) return;
-		const cached = links.map((l) => cache[l.coord]).filter((c) => c !== undefined);
+		const cached = links.map((l) => cache.get(l.coord)).filter((c) => c !== undefined);
 		this.repos = cached.map((c) => c.repo);
 		this.issues = uniqueById(cached.flatMap((c) => c.issues));
 		this.loading = cached.length < links.length;
@@ -84,7 +85,7 @@ class IssueInbox {
 		const since = Math.floor(Date.now() / 1000); // before loading: nothing published meanwhile is missed
 		const loaded = await Promise.all(
 			links.map(async (link) => {
-				const old = cache[link.coord];
+				const old = cache.get(link.coord);
 				try {
 					const repo = await loadRepo(link);
 					if (!repo) return null;
