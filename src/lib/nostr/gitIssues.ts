@@ -13,6 +13,7 @@ export const STATUS_BY_KIND: Record<number, IssueStatus> = {
 	1632: 'closed',
 	1633: 'draft'
 };
+const LABEL = 1985; // NIP-32: labels added after the issue was opened
 
 export interface Repo {
 	coord: string;
@@ -164,13 +165,26 @@ export async function loadRepo(link: RepoLink, extraRelays: string[] = [], cache
 	};
 }
 
+/** Labels from kind 1985 events (`["l", <label>, "#t"]`) on the issue; same trust rule as the status. NIP-32 has no un-label, so they only add. */
+function laterLabels(issue: { id: string; pubkey: string }, events: NostrEvent[], trusted: string[]): string[] {
+	return events
+		.filter(
+			(e) =>
+				e.kind === LABEL &&
+				tagValues(e, 'e').includes(issue.id) &&
+				(e.pubkey === issue.pubkey || trusted.includes(e.pubkey))
+		)
+		.sort((a, b) => a.created_at - b.created_at)
+		.flatMap((e) => e.tags.filter((t) => t[0] === 'l' && t[2] === '#t' && t[1]).map((t) => t[1]));
+}
+
 function toIssue(e: NostrEvent, repo: string, statusEvents: NostrEvent[], trusted: string[]): Issue {
 	return {
 		id: e.id,
 		pubkey: e.pubkey,
 		subject: tagValue(e, 'subject') ?? '',
 		body: e.content,
-		labels: tagValues(e, 't'),
+		labels: [...new Set([...tagValues(e, 't'), ...laterLabels(e, statusEvents, trusted)])],
 		repo,
 		createdAt: e.created_at,
 		status: resolveStatus(e, statusEvents, trusted)
@@ -180,7 +194,7 @@ function toIssue(e: NostrEvent, repo: string, statusEvents: NostrEvent[], truste
 // requireRelay: a failed query must not read as "no status events", which would make every issue open
 const loadStatusEvents = (ids: string[], relays: string[], cache?: 'only' | 'also') =>
 	ids.length
-		? query({ kinds: Object.keys(STATUS_BY_KIND).map(Number), '#e': ids }, { relays, requireRelay: true, cache })
+		? query({ kinds: [...Object.keys(STATUS_BY_KIND).map(Number), LABEL], '#e': ids }, { relays, requireRelay: true, cache })
 		: Promise.resolve([]);
 
 /** The repo's own coordinate plus the same identifier under every trusted pubkey. */

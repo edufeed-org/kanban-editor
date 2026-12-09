@@ -83,6 +83,20 @@ describe('loadIssues', () => {
 	});
 });
 
+describe('loadIssues later labels', () => {
+	it('adds kind 1985 labels from the author and trusted pubkeys only', async () => {
+		const repo = { coord: `30617:${PK}:kb`, name: 'K', relays: ['wss://a'], trusted: [PK, 'm1'] };
+		const label = (pubkey: string, name: string, e = 'i1') => ev({ kind: 1985, pubkey, tags: [['L', '#t'], ['l', name, '#t'], ['e', e]] });
+		h.query
+			.mockResolvedValueOnce([ev({ kind: 1621, id: 'i1', tags: [['t', 'feature']] })])
+			.mockResolvedValueOnce([label('m1', 'in-progress'), label('m1', 'feature'), label('stranger', 'spam'), label('m1', 'other', 'i2')]);
+		const [issue] = await loadIssues(repo);
+		expect(h.query.mock.calls[1][0].kinds).toContain(1985);
+		expect(issue.labels).toEqual(['feature', 'in-progress']);
+		expect(issue.status).toBe('open');
+	});
+});
+
 describe('loadIssues status failure', () => {
 	it('rejects instead of reporting every issue open when the status query fails', async () => {
 		const repo = { coord: `30617:${PK}:kb`, name: 'K', relays: ['wss://a'], trusted: [PK] };
