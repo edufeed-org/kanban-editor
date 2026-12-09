@@ -1706,6 +1706,8 @@ export class BoardStore {
 
     private async publishCommentAsync(cardId: string, commentId: string): Promise<void> {
         await this.nostrIntegration.publishComment(this.board, cardId, commentId);
+        // publishComment sets syncStatus on a plain comment object; re-render so the spinner resolves
+        this.triggerUpdate();
     }
 
     // ============================================================================
