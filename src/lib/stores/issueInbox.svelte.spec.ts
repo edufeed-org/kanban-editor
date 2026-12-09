@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { loadRepo, loadIssues } from '$lib/nostr/gitIssues';
 import { liveEvents } from './boardstore/nostr/subscriptions';
 import { boardStore } from './kanbanStore.svelte';
-import { activeRepoFilter, issueInbox, unplaced } from './issueInbox.svelte';
+import { activeRepoFilter, clearIssueCache, issueInbox, unplaced } from './issueInbox.svelte';
 
 vi.mock('$lib/nostr/gitIssues', () => ({
 	loadRepo: vi.fn(),
@@ -43,6 +43,7 @@ describe('issueInbox', () => {
 	let unsub: ReturnType<typeof vi.fn>;
 	beforeEach(() => {
 		issueInbox.stop();
+		clearIssueCache();
 		vi.useRealTimers();
 		vi.clearAllMocks();
 		unsub = vi.fn();
@@ -143,5 +144,22 @@ describe('issueInbox', () => {
 		await vi.advanceTimersByTimeAsync(2000);
 		expect(loadIssues).toHaveBeenCalledTimes(1);
 		expect(unsub).toHaveBeenCalled();
+	});
+
+	it('shows the cached list at once on a board switch and keeps it while the relays fail', async () => {
+		issueInbox.watch([{ coord: 'a' }] as any);
+		await flush();
+		issueInbox.watch([{ coord: 'b' }] as any);
+		await flush();
+
+		vi.mocked(loadRepo).mockImplementation(() => new Promise(() => {})); // relays never answer
+		issueInbox.watch([{ coord: 'a' }] as any);
+		expect(issueInbox.issues.map((i) => i.id)).toEqual(['i-a']);
+		expect(issueInbox.loading).toBe(false);
+
+		vi.mocked(loadRepo).mockRejectedValue(new Error('Timeout'));
+		issueInbox.watch([{ coord: 'b' }] as any);
+		await flush();
+		expect(issueInbox.issues.map((i) => i.id)).toEqual(['i-b']);
 	});
 });
