@@ -1,6 +1,8 @@
 import type { Subscription } from 'rxjs';
 import type { Board, Card, Comment } from '$lib/classes/BoardModel.js';
-import { query } from '$lib/nostr/pool';
+import type { Filter } from 'nostr-tools';
+import { hintRelays, query } from '$lib/nostr/pool';
+import { GIT_FALLBACK_RELAY } from '$lib/nostr/gitIssues';
 
 import { EVENT_KINDS } from '$lib/utils/nostrEvents.js';
 import { generateDTag } from '$lib/utils/idGenerator.js';
@@ -140,11 +142,32 @@ export function buildCardRefs(board: Board, card: Card): string[] {
 	return [...pks].filter((pk): pk is string => !!pk && HEX_PK.test(pk)).map((pk) => `30302:${pk}:${card.id}`);
 }
 
-// kind 1111 (NIP-22, '#A') plus legacy kind 1 ('#a')
-const commentFilters = (refs: string[]) => [
-	{ kinds: [EVENT_KINDS.COMMENT], '#A': refs },
-	{ kinds: [EVENT_KINDS.LEGACY_COMMENT], '#a': refs }
-];
+/**
+ * The issue a tracker card's comments live on. Encrypted boards keep comments sealed on the card,
+ * so nothing written there leaks onto the public issue.
+ */
+export function commentIssue(board: Pick<Board, 'publishState'>, card: Pick<Card, 'tracked'>) {
+	return card.tracked && board.publishState !== 'encrypted' ? card.tracked : undefined;
+}
+
+/** Relays holding an issue's comments, on top of the board relays. */
+// shortcut: only the one stored repo relay hint plus the ngit fallback, not every repo relay; store repo.relays on the card if comments go missing.
+export const issueRelays = (issue: { relay?: string }) =>
+	hintRelays([...(issue.relay ? [issue.relay] : []), GIT_FALLBACK_RELAY]);
+
+// kind 1111 (NIP-22, '#A') plus legacy kind 1 ('#a'); for a tracker card also the issue's comments
+// (kind 1111 '#E', older NIP-34 replies as kind 1 '#e')
+export function commentFilters(refs: string[], issueId?: string): Filter[] {
+	const filters: Filter[] = refs.length
+		? [
+				{ kinds: [EVENT_KINDS.COMMENT], '#A': refs },
+				{ kinds: [EVENT_KINDS.LEGACY_COMMENT], '#a': refs }
+			]
+		: [];
+	if (issueId)
+		filters.push({ kinds: [EVENT_KINDS.COMMENT], '#E': [issueId] }, { kinds: [EVENT_KINDS.LEGACY_COMMENT], '#e': [issueId] });
+	return filters;
+}
 
 /**
  * Loads comments for a specific card from Nostr relays and merges with cached/local comments.
@@ -190,8 +213,10 @@ export async function loadComments(
 
 		console.debug(`[NostrIntegration] 📥 Loading comments for: ${card.heading}`);
 
-		// 4. Fetch comments: kind 1111 (#A) plus legacy kind 1 (#a) for all card addresses
-		const events = refs.length ? await query(commentFilters(refs)) : [];
+		// 4. Fetch comments: kind 1111 (#A) plus legacy kind 1 (#a) for all card addresses, plus the issue's
+		const issue = commentIssue(board, card);
+		const filters = commentFilters(refs, issue?.eventId);
+		const events = filters.length ? await query(filters, issue ? { relays: issueRelays(issue) } : {}) : [];
 
 		if (events.length === 0) {
 			console.debug('[NostrIntegration] 📭 No remote comments found');
@@ -302,8 +327,9 @@ export function subscribeToComments(
 
 	// 4. Build card reference für #a tag filter
 	const refs = buildCardRefs(board, card);
-	if (!refs.length) return () => {};
-	const cardRef = refs.join(',');
+	const issue = commentIssue(board, card);
+	if (!refs.length && !issue) return () => {};
+	const cardRef = [...refs, issue?.eventId ?? ''].join(',');
 
 	console.debug(`[NostrIntegration] 📡 Subscribing to comments for: ${cardId.substring(5, 12)}...`);
 
@@ -336,7 +362,7 @@ export function subscribeToComments(
 	}
 
 	// 7. Live-Subscription für Kommentare (Kind 1111 #A + Legacy Kind 1 #a)
-	const sub = liveEvents(commentFilters(refs), async (event) => {
+	const sub = liveEvents(commentFilters(refs, issue?.eventId), async (event) => {
 		try {
 			if (processedEvents.has(event.id)) {
 				return;
@@ -385,7 +411,7 @@ export function subscribeToComments(
 		} catch (error) {
 			console.error('[NostrIntegration] ❌ Error processing comment event:', error);
 		}
-	});
+	}, ...(issue ? [issueRelays(issue)] : []));
 
 	// 8. Store subscription entry in Map for later reuse/cleanup
 	const callbacks = new Set<() => void>();

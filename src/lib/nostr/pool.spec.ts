@@ -232,7 +232,7 @@ describe('query', () => {
 	});
 
 	it('keeps events received before a timeout', async () => {
-		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const warn = vi.spyOn(console, 'debug').mockImplementation(() => {});
 		vi.spyOn(pool, 'request').mockReturnValue(
 			concat(of(rep(400)), throwError(() => new Error('TimeoutError'))) as any
 		);
@@ -241,8 +241,8 @@ describe('query', () => {
 		expect(warn).toHaveBeenCalled();
 	});
 
-	it('resolves [] and warns when all relays fail', async () => {
-		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+	it('resolves [] and logs (debug) when all relays fail', async () => {
+		const warn = vi.spyOn(console, 'debug').mockImplementation(() => {});
 		vi.spyOn(pool, 'request').mockReturnValue(throwError(() => new Error('all failed')) as any);
 		expect(await query({ kinds: [1] })).toEqual([]);
 		expect(warn).toHaveBeenCalled();

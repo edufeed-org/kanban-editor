@@ -2,6 +2,7 @@ import { persisted } from "svelte-persisted-store";
 import { ExtensionMissingError, ExtensionSigner, NostrConnectSigner, PrivateKeySigner } from "applesauce-signers";
 import * as nip19 from "nostr-tools/nip19";
 import { get } from 'svelte/store'
+import { SvelteMap } from 'svelte/reactivity';
 
 import { settingsStore } from "./settingsStore.svelte.js";
 import { toast } from "svelte-sonner";
@@ -46,7 +47,8 @@ export const NIP46_PERMISSIONS = [
       ...Object.values(EVENT_KINDS),
       // signed outside nostrEvents.ts: profile, presence, relay auth, NIP-51 sets, long-form export, AMB, communities, snapshots,
       // gift-wrap seal and wrap for board keys (the wrap is signed by a throwaway key, listed for completeness)
-      0, 13, 1059, 20000, 22242, 30000, 30023, 30142, 30222, 30303,
+      // and git issues opened from the board (1621, NIP-34)
+      0, 13, 1059, 1621, 20000, 22242, 30000, 30023, 30142, 30222, 30303,
     ]),
   ]),
   'nip44_encrypt',
@@ -54,8 +56,34 @@ export const NIP46_PERMISSIONS = [
 ];
 
 /** Newest kind 0 of a pubkey, parsed; undefined when none or malformed */
-async function fetchProfile(pubkey: string): Promise<NostrProfile | undefined> {
-  const events = await query({ kinds: [0], authors: [pubkey] });
+const PROFILE_RETRY_MS = 15_000;
+const PROFILE_STORAGE_KEY = 'kanban-profiles';
+const PROFILE_STORAGE_MAX = 500;
+
+/** Profiles from earlier sessions (public kind 0 data): shown at once, refreshed by the first fetch of a session */
+function loadStoredProfiles(): Record<string, NostrProfile> {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(PROFILE_STORAGE_KEY) : null;
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveStoredProfiles(profiles: Record<string, NostrProfile>): void {
+  try {
+    // the newest entries are last: keep the last PROFILE_STORAGE_MAX
+    const kept = Object.fromEntries(Object.entries(profiles).slice(-PROFILE_STORAGE_MAX));
+    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(kept));
+  } catch {
+    // storage full or unavailable: profiles still load from the relays
+  }
+}
+const PROFILE_ATTEMPTS = 4;
+
+async function fetchProfile(pubkey: string, requireRelay = false): Promise<NostrProfile | undefined> {
+  const events = await query({ kinds: [0], authors: [pubkey] }, { requireRelay });
   const newest = events.reduce<(typeof events)[number] | undefined>(
     (a, e) => (!a || e.created_at > a.created_at ? e : a),
     undefined
@@ -126,8 +154,10 @@ export class AuthStore {
   public isLoading = $state(false);
   public errorMessage = $state<string | null>(null);
   
-  // 🚀 NEW: User Profile Cache (pubkey → profile.name)
-  private userProfileCache = $state<Map<string, string | null>>(new Map());
+  // pubkey → kind 0 profile (null: fetching or none); SvelteMap, so names and pictures re-render once loaded
+  private userProfileCache = new SvelteMap<string, NostrProfile | null>();
+  private storedProfiles = loadStoredProfiles();
+  private profileFetches = new Set<string>(); // pubkeys with a profile fetch running or done
 
   /** Cancels a pending nostrconnect (QR) wait */
   private qrAbort: AbortController | null = null;
@@ -425,7 +455,7 @@ export class AuthStore {
    */
   public async logout(): Promise<void> {
     this.currentUser = null;
-    this.userProfileCache.clear(); // Clear profile cache to prevent data leaks
+    this.userProfileCache.clear(); this.profileFetches.clear(); // Clear profile cache to prevent data leaks
     this.qrAbort?.abort();
     const signer = currentSigner();
     if (signer instanceof NostrConnectSigner) void signer.close();
@@ -525,7 +555,7 @@ export class AuthStore {
             // Clear session completely - both in-memory and persisted storage
             this.currentUser = null;
             setSigner(null);
-            this.userProfileCache.clear();
+            this.userProfileCache.clear(); this.profileFetches.clear();
             this.sessionStore.set(null);
             
             // Force clear localStorage to ensure persisted store syncs
@@ -933,16 +963,29 @@ export class AuthStore {
     }
     
     // 2. In cache? → return cached
-    if (this.userProfileCache.has(pubkey)) {
-      const cachedName = this.userProfileCache.get(pubkey);
-      if (cachedName) return cachedName;
-    }
-    
-    // 3. Not cached → fetch async (non-blocking)
-    this.fetchUserProfile(pubkey);
+    // 3. Not fetched this session → fetch async (non-blocking); a stored profile shows meanwhile
+    if (!this.userProfileCache.has(pubkey)) this.fetchUserProfile(pubkey);
+    const p = this.profileOf(pubkey);
+    const cachedName = p?.display_name || p?.displayName || p?.name;
+    if (cachedName) return String(cachedName);
     
     // 4. Meanwhile: return truncated pubkey
     return this.truncatePubkey(pubkey);
+  }
+
+  /** This session's profile of a pubkey, else the one stored from an earlier session */
+  private profileOf(pubkey: string): NostrProfile | undefined {
+    return this.userProfileCache.get(pubkey) ?? this.storedProfiles[pubkey];
+  }
+
+  /** Profile picture URL of any pubkey (starts a fetch like getDisplayNameForPubkey); undefined when none. */
+  public getPictureForPubkey(pubkey: string): string | undefined {
+    if (!pubkey) return undefined;
+    const own = this.currentUser?.pubkey === pubkey ? this.currentUser.profile : undefined;
+    if (!this.userProfileCache.has(pubkey)) this.fetchUserProfile(pubkey);
+    const p = own ?? this.profileOf(pubkey);
+    const url = p?.picture || p?.image;
+    return typeof url === 'string' && /^https?:\/\//.test(url) ? url : undefined;
   }
 
   /**
@@ -951,23 +994,24 @@ export class AuthStore {
    * 
    * @private
    */
-  private async fetchUserProfile(pubkey: string): Promise<void> {
+  private async fetchUserProfile(pubkey: string, attempt = 1): Promise<void> {
+    // Called from $derived/templates: a synchronous write to the SvelteMap there throws state_unsafe_mutation,
+    // so the in-flight marker lives in a plain Set and the cache is written only after the await
+    if (this.userProfileCache.has(pubkey) || (attempt === 1 && this.profileFetches.has(pubkey))) return;
+    this.profileFetches.add(pubkey);
     try {
-      // Prevent duplicate fetches
-      if (this.userProfileCache.has(pubkey)) return;
-      
-      // Mark as "fetching" (null = fetching in progress)
-      this.userProfileCache.set(pubkey, null);
-      
-      // Cache result (name or null if no profile)
-      const displayName = (await fetchProfile(pubkey))?.name || null;
-      this.userProfileCache.set(pubkey, displayName);
-      
-      console.log(`📇 Cached profile for ${this.truncatePubkey(pubkey)}: ${displayName || 'no name'}`);
-      
+      // requireRelay: a timeout without any answer throws instead of looking like "no profile"
+      const profile = (await fetchProfile(pubkey, true)) ?? null;
+      this.userProfileCache.set(pubkey, profile); // null: none found, not fetched again
+      if (profile) {
+        delete this.storedProfiles[pubkey]; // re-insert: moves it to the newest end
+        this.storedProfiles[pubkey] = profile;
+        saveStoredProfiles(this.storedProfiles);
+      }
     } catch (error) {
       console.warn(`⚠️ Failed to fetch profile for ${pubkey}:`, error);
-      // Keep null in cache to avoid re-fetching
+      // flaky connection: ask again after a pause; after the last attempt the next page load asks again
+      if (attempt < PROFILE_ATTEMPTS) setTimeout(() => this.fetchUserProfile(pubkey, attempt + 1), PROFILE_RETRY_MS);
     }
   }
 
@@ -1158,6 +1202,10 @@ class AuthStoreProxy {
   }
   getDisplayNameForPubkey(pubkey: string) {
     return AuthStoreWrapper.getInstance().getDisplayNameForPubkey(pubkey);
+  }
+
+  getPictureForPubkey(pubkey: string) {
+    return AuthStoreWrapper.getInstance().getPictureForPubkey(pubkey);
   }
   getUserInitials() {
     return AuthStoreWrapper.getInstance().getUserInitials();

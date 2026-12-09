@@ -102,6 +102,8 @@ Published by the owner or a maintainer.
 
 - A card has one address per maintainer who edited it. Readers query every address (`30302:<pk>:<d>` for each pubkey in owner, maintainers and card `author`): `{kinds:[1111], "#A":[...]}` plus legacy `{kinds:[1], "#a":[...]}`. Writers publish kind 1111 only.
 - Comments stay flat (no threaded replies). Deletion stays NIP-09 by the comment's author.
+- **Tracker cards** (not on encrypted boards): comments belong to the issue. Readers add `{kinds:[1111], "#E":[<issue id>]}` and legacy NIP-34 replies `{kinds:[1], "#e":[<issue id>]}`, also on the issue's git relay hint and `wss://relay.ngit.dev`. Writers publish a NIP-22 comment on the issue: `["E", <issue id>, <relay>, <issue author>]`, `["K","1621"]`, `["P", <issue author>]`, and the same as lowercase `e`/`k`/`p`; no `A` tag. It goes to the board relays plus those git relays (a local-only board publishes nothing), so git clients like gitworkshop show it. Deleting the card does not delete these comments. On encrypted boards tracker-card comments stay sealed on the card.
+- **Opening issues:** on a board with linked repos the client can open a new issue (kind 1621, NIP-34: `a` = repo coordinate, `p` = repo owner, `subject`, `alt`, body in `content`) on the repo's relays and place it as a tracker card right away.
 
 ### Encrypted boards (*ext*)
 

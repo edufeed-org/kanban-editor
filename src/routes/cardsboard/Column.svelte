@@ -2,8 +2,9 @@
 	import { safeColor } from '$lib/utils/nostrEvents.js';
 	import { broadcastCardDragState as broadcastDragState } from '$lib/utils/cardDragState.js';
 	import { flip } from 'svelte/animate';
-	import { dragHandleZone, dragHandle } from 'svelte-dnd-action';
+	import { dndzone, dragHandle } from 'svelte-dnd-action';
  	import Card from "./Card.svelte";
+	import NewCardDialog from "./NewCardDialog.svelte";
 	import * as Popover from "$lib/components/ui/popover/index.js";
 	import { Button } from "$lib/components/ui/button/index.js";
 	import { Input } from "$lib/components/ui/input/index.js";
@@ -400,6 +401,17 @@
 		popoverOpen = false;
 	}
 
+
+	let newCardDialogOpen = $state(false);
+	function addCard() {
+		if (!columnId) return;
+		const newCardId = boardStore.createCard(columnId, 'Neue Karte', '');
+		if (!newCardId) return;
+		// open the new card's dialog once it is rendered
+		setTimeout(() => {
+			window.dispatchEvent(new CustomEvent('openCardDialog', { detail: { cardId: String(newCardId) }, bubbles: true, composed: true }));
+		}, 150);
+	}
 </script>
 
 <style>
@@ -459,8 +471,9 @@
 		flex-direction: column;
 	}
 
+	/* fills the column, so a card can be dropped anywhere in it (the add button sits below, at the column's end) */
 	.cards-dnd-area {
-		flex: 0 0 auto;
+		flex: 1 0 auto;
 		border-radius: var(--radius-md);
 		transition: background-color 0.15s ease, outline-color 0.15s ease;
 	}
@@ -786,7 +799,7 @@
 			class:drag-active-empty={showEmptyDropHint}
 			tabindex="-1"
 			role="list"
-			use:dragHandleZone={{items, flipDurationMs, dropTargetStyle: {outline: '1px solid var(--accent)', 'outline-offset': '-2px'}, dragDisabled: readOnly, delayTouchStart: 300, zoneTabIndex: -1, zoneItemTabIndex: -1, centreDraggedOnCursor: true, autoAriaDisabled: true}}
+			use:dndzone={{items, flipDurationMs, dropTargetStyle: {outline: '1px solid var(--accent)', 'outline-offset': '-2px'}, dragDisabled: readOnly, delayTouchStart: 300, zoneTabIndex: -1, zoneItemTabIndex: -1, centreDraggedOnCursor: true, autoAriaDisabled: true}}
 			onconsider={handleDndConsiderCards}
 			onfinalize={handleDndFinalizeCards}
 		>
@@ -815,51 +828,17 @@
 			onclick={(e) => {
 				e.stopPropagation();
 				e.preventDefault();
-				console.log('🖱️ Add card button clicked');
-				if (columnId) {
-					const newCardId = boardStore.createCard(columnId, 'Neue Karte', '');
-					if (newCardId) {
-						// ✨ Neue Karte: Dialog öffnen
-						setTimeout(() => {
-							const event = new CustomEvent('openCardDialog', {
-								detail: { cardId: String(newCardId) },
-								bubbles: true,
-								composed: true
-							});
-							window.dispatchEvent(event);
-							console.log('✨ Neue Karte erstellt und Dialog-Event gesendet:', newCardId);
-						}, 150);
-					}
-				}
-			}}
-			onkeydown={(e) => {
-				console.log('⌨️  Key pressed on add button:', e.key);
-				// Create card with Enter or Space key
-				if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
-					e.preventDefault();
-					e.stopPropagation();
-					console.log('⌨️  Creating card via keyboard');
-					if (columnId) {
-						const newCardId = boardStore.createCard(columnId, 'Neue Karte', '');
-						if (newCardId) {
-							// ✨ Neue Karte: Dialog öffnen
-							setTimeout(() => {
-								const event = new CustomEvent('openCardDialog', {
-									detail: { cardId: String(newCardId) },
-									bubbles: true,
-									composed: true
-								});
-								window.dispatchEvent(event);
-								console.log('⌨️  Neue Karte per Tastatur erstellt:', newCardId);
-							}, 150);
-						}
-					}
-				}
+				// a board with linked repos asks: normal card or new issue
+				if ((boardStore.data?.repos?.length ?? 0) > 0) newCardDialogOpen = true;
+				else addCard();
 			}}
 		>
 			<SquarePlusIcon class="h-4.5 w-4.5" />
 			<span>Karte hinzufügen</span>
 		</Button>
+		{#if columnId}
+			<NewCardDialog bind:open={newCardDialogOpen} {columnId} onCard={addCard} />
+		{/if}
 		{/if}
 	</div>
 </div>

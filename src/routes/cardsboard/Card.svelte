@@ -7,10 +7,11 @@
 	import CardDetailsDialog from "./CardDetailsDialog.svelte";
 	import CardSidebar from "./CardSidebar.svelte";
 	import MarkdownRenderer from '$lib/components/ui/markdown-renderer/MarkdownRenderer.svelte';
-	import { dragHandle } from 'svelte-dnd-action';
+	import { authStore } from '$lib/stores/authStore.svelte.js';
+	import UserAvatar from '$lib/components/UserAvatar.svelte';
+	import { issueParticipants } from '$lib/nostr/gitIssues';
 	import MessageSquareIcon from "@lucide/svelte/icons/message-square";
 	import LinkIcon from "@lucide/svelte/icons/link";
-	import GripVerticalIcon from "@lucide/svelte/icons/grip-vertical";
 
 	let {
 		card,
@@ -107,6 +108,7 @@
 	}
 	let localLabels = $state(card.labels || []);
 	let localTracked = $state(card.tracked);
+	let participants = $derived(localTracked ? issueParticipants(localTracked.author, localComments.map((c) => c.author)) : []);
 	
 	// ✅ FIX: Lokale State für author-bezogene Felder (reaktiv!)
 	let localAuthor = $state(card.author);
@@ -202,6 +204,7 @@
 
 			isCardDragActive = isActive;
 			if (isActive) {
+				handleTouchEnd(); // a touch drag must not also fire the long-press AI-context action
 				suppressDialogClickUntil = Date.now() + DIALOG_CLICK_SUPPRESS_MS;
 			} else {
 				// Keep suppression briefly after drag end to swallow the synthetic click.
@@ -570,8 +573,8 @@
 		isDialogOpen = true;
 	}}
 	onkeydown={(e) => {
-		// Open card dialog with Enter or Space key
-		if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+		// Enter opens the dialog; Space bubbles to the dnd zone and picks the card up for keyboard dragging
+		if (e.key === 'Enter') {
 			// Check if we're not in an input/textarea
 			const target = e.target as HTMLElement;
 			const isInput = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA';
@@ -592,7 +595,9 @@
 				<!-- Card Title mit Comment Badge -->
 				{#if localTracked}
 					<div class="flex items-center gap-2 pb-1 text-xs text-muted-foreground">
-						<span class="truncate">{localTracked.repoName ?? ''}</span>
+						<span class="truncate">
+							{localTracked.repoName ?? ''}{#if localTracked.author}{' · ' + authStore.getDisplayNameForPubkey(localTracked.author)}{/if}
+						</span>
 						{#if localTracked.unreachable}
 							<span>Issue nicht erreichbar</span>
 						{:else if localTracked.status}
@@ -602,17 +607,6 @@
 				{/if}
 				<div class="flex items-center justify-between border-b pb-2">
 					<Card.Title class="text-sm flex-1">{localName}</Card.Title>
-					{#if !readOnly}
-						<div
-							class="card-drag-handle ml-2 inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-accent/40 hover:text-foreground transition-colors flex-shrink-0"
-							use:dragHandle
-							data-card-drag-handle
-							aria-label="Karte ziehen"
-							title="Karte ziehen und verschieben"
-						>
-							<GripVerticalIcon class="h-4 w-4" />
-						</div>
-					{/if}
 					
 					
 				</div>
@@ -641,6 +635,16 @@
 								<MessageSquareIcon class="h-3 w-3" />
 								{localComments.length}
 							</Badge>
+						{/if}
+					</div>
+				{/if}
+				{#if participants.length}
+					<div class="mt-2 flex items-center -space-x-2" aria-label="Beteiligte: {participants.length}">
+						{#each participants.slice(0, 5) as pk (pk)}
+							<UserAvatar pubkey={pk} class="h-6 w-6" />
+						{/each}
+						{#if participants.length > 5}
+							<span class="pl-3 text-xs text-muted-foreground">+{participants.length - 5}</span>
 						{/if}
 					</div>
 				{/if}

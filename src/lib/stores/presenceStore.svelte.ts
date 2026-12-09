@@ -100,7 +100,7 @@ export class PresenceStore {
     }
     
     if (!authStore.isAuthenticated) {
-      console.warn('⚠️ [PRESENCE] Cannot start tracking - User not authenticated');
+      console.debug('[PRESENCE] not logged in: no tracking');
       return;
     }
     

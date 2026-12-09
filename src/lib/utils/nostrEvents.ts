@@ -570,6 +570,22 @@ export function createCommentEvent(
 }
 
 /**
+ * NIP-22 comment on a git issue (kind 1621), so it shows up in git clients like gitworkshop.
+ * Top-level: root `E` and parent `e` both name the issue.
+ */
+export function createIssueCommentEvent(
+  text: string,
+  issue: { eventId: string; relay?: string; author?: string }
+): EventTemplate {
+  const ref = [issue.eventId, issue.relay ?? '', issue.author ?? ''];
+  const tags: string[][] = [['E', ...ref], ['K', '1621']];
+  if (issue.author) tags.push(['P', issue.author]);
+  tags.push(['e', ...ref], ['k', '1621']);
+  if (issue.author) tags.push(['p', issue.author]);
+  return { kind: EVENT_KINDS.COMMENT, created_at: Math.floor(Date.now() / 1000), tags, content: text };
+}
+
+/**
  * Erstellt einen Deletions-Event (Kind 5 - NIP-09)
  * Wird verwendet um Kommentare oder Cards zu löschen
  * 

@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Board, Card, Column } from '$lib/classes/BoardModel';
 import { query } from '$lib/nostr/pool';
-import { buildCardRef, buildCardRefs, loadComments } from './comments';
+import { buildCardRef, buildCardRefs, commentIssue, loadComments } from './comments';
 import { NostrIntegration } from '../nostr';
 
-vi.mock('$lib/nostr/pool', () => ({ query: vi.fn() }));
+vi.mock('$lib/nostr/pool', () => ({ query: vi.fn(), hintRelays: (h: string[] = []) => ['wss://default', ...h] }));
 const publishOrQueue = vi.fn();
 vi.mock('$lib/stores/syncManager.svelte.js', () => ({ getSyncManager: () => ({ publishOrQueue }) }));
 
@@ -97,5 +97,58 @@ describe('loadComments', () => {
 		await loadComments(b, 'c1');
 
 		expect(b.findCardAndColumn('c1')!.card.comments).toHaveLength(1);
+	});
+});
+
+describe('tracker card comments', () => {
+	const ISSUE_ID = 'f'.repeat(64);
+	const OPENER = 'c'.repeat(64);
+	const tracked = { kind: 1621, eventId: ISSUE_ID, relay: 'wss://git.example', author: OPENER };
+	const setup = (publishState?: 'encrypted') => {
+		const b = new Board({ id: 'b1', name: 'B', author: OWNER, ...(publishState ? { publishState } : {}) });
+		const col = new Column({ id: 'col', name: 'C' });
+		col.addCard({ id: 'c1', heading: 'H', author: OWNER, tracked });
+		b.addColumn(col);
+		return { b, card: b.findCardAndColumn('c1')!.card }; // addColumn copies the column
+	};
+
+	beforeEach(() => {
+		localStorage.clear();
+		vi.mocked(query).mockReset();
+		publishOrQueue.mockReset();
+	});
+
+	it('also reads the issue comments, on the git relays', async () => {
+		const { b } = setup();
+		vi.mocked(query).mockResolvedValue([{ id: 'e1', kind: 1111, pubkey: OPENER, created_at: 100, content: 'on issue', tags: [] }] as any);
+
+		await loadComments(b, 'c1');
+
+		const [filters, opts] = vi.mocked(query).mock.calls[0] as any[];
+		expect(filters).toContainEqual({ kinds: [1111], '#E': [ISSUE_ID] });
+		expect(filters).toContainEqual({ kinds: [1], '#e': [ISSUE_ID] });
+		expect(opts.relays).toEqual(expect.arrayContaining(['wss://git.example', 'wss://relay.ngit.dev']));
+		expect(b.findCardAndColumn('c1')!.card.comments!.map((c) => c.text)).toEqual(['on issue']);
+	});
+
+	it('publishes a new comment onto the issue, unsealed', async () => {
+		const { b, card } = setup();
+		card.comments = [{ id: 'cm1', text: 'hi', author: OWNER, createdAt: new Date().toISOString() } as any];
+		const nostr = new NostrIntegration();
+		nostr.ready = true;
+
+		await nostr.publishComment(b, 'c1', 'cm1');
+
+		const event = publishOrQueue.mock.calls[0][0];
+		expect(event.kind).toBe(1111);
+		expect(event.tags).toContainEqual(['E', ISSUE_ID, 'wss://git.example', OPENER]);
+		expect(event.tags).toContainEqual(['K', '1621']);
+		expect(event.tags).toContainEqual(['P', OPENER]);
+		expect(event.tags.some((t: string[]) => t[0] === 'A')).toBe(false);
+	});
+
+	it('keeps comments on an encrypted board on the card', () => {
+		const { b, card } = setup('encrypted');
+		expect(commentIssue(b, card)).toBeUndefined();
 	});
 });

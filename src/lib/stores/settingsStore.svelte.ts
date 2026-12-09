@@ -550,7 +550,7 @@ export class SettingsStore {
     this.applyTheme();
 
     console.log('✅ Config merged successfully');
-    console.log('   Current settings:', this.settings);
+    console.log('   Current settings:', $state.snapshot(this.settings));
   }
 
   /**
