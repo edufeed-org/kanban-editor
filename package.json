@@ -1,6 +1,6 @@
 {
   "name": "nostr-cli",
-  "version": "4.8.0-dev.2",
+  "version": "4.8.0-dev.3",
   "scripts": {
     "dev": "vite dev",
     "build:site": "vite build",
