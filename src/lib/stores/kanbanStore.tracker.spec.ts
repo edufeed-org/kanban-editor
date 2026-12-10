@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
-import { loadIssuesById } from '$lib/nostr/gitIssues';
+import { loadIssuesById, loadRepo, publishRole } from '$lib/nostr/gitIssues';
 import { pasteHandler } from '$lib/paste/PasteHandler.js';
 import { BoardOperations } from './boardstore/operations.js';
 import { BoardStore } from './kanbanStore.svelte';
@@ -10,7 +10,7 @@ import { isCardTombstoned } from './boardstore/deletedCards.js';
 import { ISSUE_BOARD_COLUMNS } from '$lib/classes/BoardModel';
 import { trackerCardId } from '$lib/utils/nostrEvents';
 
-vi.mock('$lib/nostr/gitIssues', () => ({ loadIssuesById: vi.fn(), ISSUE: 1621 }));
+vi.mock('$lib/nostr/gitIssues', () => ({ loadIssuesById: vi.fn(), loadRepo: vi.fn(), publishRole: vi.fn(), ISSUE: 1621 }));
 const inbox = vi.hoisted(() => ({ repos: [] as any[] }));
 vi.mock('./issueInbox.svelte', () => ({ issueInbox: inbox }));
 const publishOrQueue = vi.fn(async (e: any) => ({ ...e, id: 'ev' }));
@@ -21,7 +21,7 @@ vi.mock('./syncManager.svelte', async (orig) => ({
 
 const EID = 'a'.repeat(64);
 const issue = (over: object = {}) => ({
-	issue: { id: EID, pubkey: 'p', subject: 'New', body: 'Body', labels: ['bug'], repo: '30617:p:kb', createdAt: 1, status: 'closed', ...over },
+	issue: { id: EID, pubkey: 'p', subject: 'New', body: 'Body', labels: ['bug'], repo: '30617:p:kb', createdAt: 1, status: 'closed', kind: 1621, ...over },
 	repo: { coord: '30617:p:kb', name: 'Kanban', relays: [], trusted: [] },
 	statusKnown: true
 });
@@ -128,9 +128,67 @@ describe('BoardStore: tracker cards', () => {
 		expect(card().tracked).toMatchObject({ status: 'open', repoName: 'Kanban', unreachable: true, relay: 'wss://r' });
 	});
 
-	it('refreshTrackedCards(cardId) loads only that card', async () => {
+	describe('setTrackedRole', () => {
+		const ME = 'm'.repeat(64);
+		const A = 'b'.repeat(64);
+		const repo = { coord: '30617:p:kb', name: 'Kanban', relays: ['wss://git'], trusted: ['p', ME] };
+		beforeEach(() => {
+			card().update({ tracked: { ...card().tracked, repo: '30617:p:kb', maintainers: [] } });
+			vi.mocked(loadRepo).mockReset().mockResolvedValue(repo);
+			vi.mocked(publishRole).mockReset().mockResolvedValue(undefined);
+		});
+
+		it('a maintainer (by the fresh announcement) publishes the full list and the card copy follows', async () => {
+			vi.mocked(authStore.getPubkey).mockReturnValue(ME);
+			await store.setTrackedRole('t1', 'assignee', [A]);
+			expect(publishRole).toHaveBeenCalledWith(EID, 'assignee', repo, [A]);
+			expect(card().tracked.assignees).toEqual([A]);
+			expect(card().tracked.maintainers).toEqual(repo.trusted);
+			expect(publishOrQueue).not.toHaveBeenCalled();
+		});
+
+		it('refuses someone who is not a maintainer, and keeps the list when publishing fails', async () => {
+			vi.mocked(authStore.getPubkey).mockReturnValue('stranger');
+			await store.setTrackedRole('t1', 'assignee', [A]);
+			expect(publishRole).not.toHaveBeenCalled();
+			vi.mocked(authStore.getPubkey).mockReturnValue(ME);
+			vi.mocked(publishRole).mockRejectedValueOnce(new Error('no relay'));
+			await store.setTrackedRole('t1', 'assignee', [A]);
+			expect(card().tracked.assignees).toBeUndefined();
+		});
+
+		it('author sets reviewers on own PR', async () => {
+			card().update({ tracked: { ...card().tracked, kind: 1618, author: 'author' } });
+			vi.mocked(authStore.getPubkey).mockReturnValue('author');
+			await store.setTrackedRole('t1', 'reviewer', [A]);
+			expect(publishRole).toHaveBeenCalledWith(EID, 'reviewer', repo, [A]);
+			expect(card().tracked.reviewers).toEqual([A]);
+		});
+
+		it('stranger refused', async () => {
+			card().update({ tracked: { ...card().tracked, kind: 1618, author: 'author' } });
+			vi.mocked(authStore.getPubkey).mockReturnValue('stranger');
+			await store.setTrackedRole('t1', 'reviewer', [A]);
+			expect(publishRole).not.toHaveBeenCalled();
+		});
+
+		it('author cannot assign', async () => {
+			card().update({ tracked: { ...card().tracked, kind: 1618, author: 'author' } });
+			vi.mocked(authStore.getPubkey).mockReturnValue('author');
+			await store.setTrackedRole('t1', 'assignee', [A]);
+			expect(publishRole).not.toHaveBeenCalled();
+		});
+
+		it('no reviewers on an issue card', async () => {
+			vi.mocked(authStore.getPubkey).mockReturnValue(ME);
+			await store.setTrackedRole('t1', 'reviewer', [A]);
+			expect(publishRole).not.toHaveBeenCalled();
+		});
+	});
+
+	it('refreshTrackedCards(cardIds) loads only those cards', async () => {
 		(store as any).board.findColumn(colId).addCard({ id: 't2', heading: 'Two', tracked: { kind: 1621, eventId: 'b'.repeat(64) } });
-		await store.refreshTrackedCards('t2');
+		await store.refreshTrackedCards(['t2']);
 		expect(loadIssuesById).toHaveBeenCalledTimes(1);
 		expect(vi.mocked(loadIssuesById).mock.calls[0][0]).toEqual(['b'.repeat(64)]);
 	});
@@ -204,7 +262,7 @@ describe('BoardStore: tracker cards', () => {
 	describe('repo links and placeIssue', () => {
 		const OWNER = 'a'.repeat(64);
 		const OTHER = 'b'.repeat(64);
-		const iss = (over: object = {}) => ({ id: 'c'.repeat(64), pubkey: 'p', subject: 'Bug', body: 'Text', labels: ['bug'], repo: '30617:p:kb', createdAt: 5, status: 'open' as const, ...over });
+		const iss = (over: object = {}) => ({ id: 'c'.repeat(64), pubkey: 'p', subject: 'Bug', body: 'Text', labels: ['bug'], repo: '30617:p:kb', createdAt: 5, status: 'open' as const, kind: 1621, ...over });
 		let publishCard: any;
 		const cardIds = () => (store as any).board.columns.flatMap((c: any) => c.cards.map((k: any) => k.id));
 

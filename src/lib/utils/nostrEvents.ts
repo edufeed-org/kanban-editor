@@ -303,7 +303,7 @@ export function cardToNostrEvent(
     ['d', card.id],
     ['a', boardRef],
     ['title', card.heading],
-    ['alt', `${card.tracked ? 'Git issue' : 'Kanban card'}: ${card.heading}`],
+    ['alt', `${card.tracked ? TRACKER_ALT[card.tracked.kind] ?? 'Git issue' : 'Kanban card'}: ${card.heading}`],
     ['s', columnName],
     ['rank', String(rank)],
     ['ts', String(updatedAtMs)], // Milliseconds timestamp for deterministic LWW (client-side)
@@ -452,7 +452,7 @@ export function visibleCardEvents(
 ): { visible: NostrEvent[]; archived: NostrEvent[] } {
   const winners = foldCardEvents(events.filter(e => isAllowedAuthor(e.pubkey)));
   return {
-    // tracker cards: only kind-1621 ones with an issue id are shown
+    // tracker cards: only issue/PR/patch ones (k 1621/1618/1617) with an event id are shown
     visible: winners.filter(e => !isArchivedCardEvent(e) && (!e.tags.some(t => t[0] === 'k') || !!nostrEventToCard(e).tracked)),
     archived: winners.filter(isArchivedCardEvent),
   };
@@ -490,7 +490,7 @@ export function nostrEventToCard(event: NostrEvent): ParsedCard {
 
   const eTag = tags.find(t => t[0] === 'e' && t[1]);
   const tracked: TrackedRef | undefined =
-    tag('k') === '1621' && eTag && /^[0-9a-f]{64}$/.test(eTag[1]) ? { kind: Number(tag('k')), eventId: eTag[1], ...(eTag[2] ? { relay: eTag[2] } : {}) } : undefined;
+    ['1621', '1618', '1617'].includes(tag('k') ?? '') && eTag && /^[0-9a-f]{64}$/.test(eTag[1]) ? { kind: Number(tag('k')), eventId: eTag[1], ...(eTag[2] ? { relay: eTag[2] } : {}) } : undefined;
 
   const rankRaw = tag('rank');
   const rank = rankRaw !== undefined ? parseInt(rankRaw, 10) : undefined;
@@ -570,17 +570,20 @@ export function createCommentEvent(
 }
 
 /**
- * NIP-22 comment on a git issue (kind 1621), so it shows up in git clients like gitworkshop.
+ * NIP-22 comment on a git issue, PR or patch (kind 1621/1618/1617), so it shows up in git clients like gitworkshop.
  * Top-level: root `E` and parent `e` both name the issue.
  */
+const TRACKER_ALT: Record<number, string> = { 1621: 'Git issue', 1618: 'Pull request', 1617: 'Patch' };
+
 export function createIssueCommentEvent(
   text: string,
-  issue: { eventId: string; relay?: string; author?: string }
+  issue: { eventId: string; relay?: string; author?: string; kind?: number }
 ): EventTemplate {
   const ref = [issue.eventId, issue.relay ?? '', issue.author ?? ''];
-  const tags: string[][] = [['E', ...ref], ['K', '1621']];
+  const kind = String(issue.kind ?? 1621);
+  const tags: string[][] = [['E', ...ref], ['K', kind]];
   if (issue.author) tags.push(['P', issue.author]);
-  tags.push(['e', ...ref], ['k', '1621']);
+  tags.push(['e', ...ref], ['k', kind]);
   if (issue.author) tags.push(['p', issue.author]);
   return { kind: EVENT_KINDS.COMMENT, created_at: Math.floor(Date.now() / 1000), tags, content: text };
 }

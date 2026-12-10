@@ -12,7 +12,8 @@
 	import * as Avatar from '$lib/components/ui/avatar/index.js';
 	import MarkdownRenderer from '$lib/components/ui/markdown-renderer/MarkdownRenderer.svelte';
 	import MarkdownEditor from '$lib/components/ui/markdown-editor/MarkdownEditor.svelte';
-	import { issueParticipants, issueUrl } from '$lib/nostr/gitIssues';
+	import { issueParticipants, issueUrl, ISSUE, type Role } from '$lib/nostr/gitIssues';
+	import EyeIcon from '@lucide/svelte/icons/eye';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import SendIcon from '@lucide/svelte/icons/send';
 	import LoaderIcon from '@lucide/svelte/icons/loader';
@@ -25,6 +26,9 @@
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import XIcon from '@lucide/svelte/icons/x';
+	import UserCheckIcon from '@lucide/svelte/icons/user-check';
+	import { Checkbox } from '$lib/components/ui/checkbox/index.js';
+	import { Label } from '$lib/components/ui/label/index.js';
 	import LinkIcon from '@lucide/svelte/icons/link';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import BrainIcon from '@lucide/svelte/icons/brain';
@@ -171,7 +175,7 @@
 		authorName: ''
 	});
 
-	const trackedUrl = $derived(card.tracked?.repo ? issueUrl({ id: card.tracked.eventId, repo: card.tracked.repo }) : '');
+	const trackedUrl = $derived(card.tracked?.repo ? issueUrl({ id: card.tracked.eventId, repo: card.tracked.repo, kind: card.tracked.kind }) : '');
 
 	// The text of a tracker card belongs to its issue
 	const textLocked = $derived(readOnly || !!card.tracked);
@@ -241,6 +245,28 @@
 				? [card.authorName]
 				: []
 	);
+
+	// Assignees and reviewers (tracker cards): the store re-checks permissions against a fresh announcement
+	const assignees = $derived(card.tracked?.assignees ?? []);
+	const reviewers = $derived(card.tracked?.reviewers ?? []);
+	const isMaintainer = $derived.by(() => {
+		const me = authStore.getPubkey();
+		return !!me && !!card.tracked?.repo && (card.tracked.maintainers ?? []).includes(me);
+	});
+	const canAssign = $derived(isMaintainer);
+	const isPr = $derived(!!card.tracked && card.tracked.kind !== ISSUE);
+	const canReview = $derived(isPr && !!card.tracked?.repo && (isMaintainer || authStore.getPubkey() === card.tracked?.author));
+	const roleCandidates = (current: string[]) =>
+		[...new Set([...current, ...(card.tracked?.maintainers ?? []), ...attendees])].filter((pk): pk is string => typeof pk === 'string' && /^[0-9a-f]{64}$/.test(pk));
+	let assigning = $state(false);
+	async function toggleRole(role: Role, current: string[], pk: string, on: boolean) {
+		assigning = true;
+		try {
+			await boardStore.setTrackedRole(String(cardId), role, on ? [...current, pk] : current.filter((p) => p !== pk));
+		} finally {
+			assigning = false;
+		}
+	}
 
 	/**
 	 * Handles comment submission.
@@ -484,6 +510,49 @@
 	}
 </script>
 
+{#snippet roleLine(role: Role, label: string, action: string, Icon: typeof UserCheckIcon, current: string[], canEdit: boolean)}
+	<div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+		<Icon class="h-4 w-4" />
+		<span>{label}</span>
+		{#each current as pk (pk)}
+			<span class="flex items-center gap-1">
+				<UserAvatar pubkey={pk} class="h-5 w-5" />
+				{formatAuthorName(pk)}
+			</span>
+		{:else}
+			<span>niemand</span>
+		{/each}
+		{#if canEdit}
+			<Popover.Root>
+				<Popover.Trigger>
+					{#snippet child({ props })}
+						<Button {...props} variant="ghost" size="sm" class="h-7 px-2" disabled={assigning}>
+							{#if assigning}<LoaderIcon class="mr-2 h-4 w-4 animate-spin" />{:else}<PencilIcon class="mr-2 h-4 w-4" />{/if}
+							{action}
+						</Button>
+					{/snippet}
+				</Popover.Trigger>
+				<Popover.Content align="start" class="w-64">
+					<div class="space-y-1" role="group" aria-label={action}>
+						{#each roleCandidates(current) as pk (pk)}
+							<div class="flex items-center gap-2 text-sm">
+								<Checkbox
+									id={`${role}-${pk}`}
+									checked={current.includes(pk)}
+									disabled={assigning}
+									onCheckedChange={(v) => toggleRole(role, current, pk, v === true)}
+								/>
+								<UserAvatar pubkey={pk} class="h-5 w-5" />
+								<Label for={`${role}-${pk}`} class="font-normal truncate">{formatAuthorName(pk)}</Label>
+							</div>
+						{/each}
+					</div>
+				</Popover.Content>
+			</Popover.Root>
+		{/if}
+	</div>
+{/snippet}
+
 <Dialog.Root bind:open>
 	<Dialog.Content 
 		class="w-full max-w-3xl sm:max-w-3xl max-h-[90vh] flex flex-col overflow-hidden p-0"
@@ -592,10 +661,16 @@
 					{#if trackedUrl}
 						<Button variant="secondary" size="sm" href={trackedUrl} target="_blank" rel="noopener noreferrer">
 							<ExternalLinkIcon class="mr-2 h-4 w-4" />
-							Issue öffnen
+							{card.tracked.kind === ISSUE ? 'Issue' : 'PR'} öffnen
 						</Button>
 					{/if}
 				</div>
+				{#if assignees.length || canAssign}
+					{@render roleLine('assignee', 'Zugewiesen:', 'Zuweisen', UserCheckIcon, assignees, canAssign)}
+				{/if}
+				{#if isPr && (reviewers.length || canReview)}
+					{@render roleLine('reviewer', 'Review:', 'Reviewer wählen', EyeIcon, reviewers, canReview)}
+				{/if}
 			{/if}
 
 			<!-- Zeile 2: Labels (links) | ColorPicker (rechts) -->

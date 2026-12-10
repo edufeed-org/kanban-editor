@@ -8,13 +8,14 @@ vi.mock('$lib/nostr/gitIssues', () => ({
 	loadRepo: vi.fn(),
 	loadIssues: vi.fn(),
 	ISSUE: 1621,
+	TRACKER_KINDS: [1621, 1618, 1617],
 	repoCoords: (r: any) => [r.coord, ...r.trusted.map((pk: string) => `t:${pk}`)],
 	STATUS_BY_KIND: { 1630: 'open', 1631: 'resolved', 1632: 'closed', 1633: 'draft' }
 }));
 vi.mock('./boardstore/nostr/subscriptions', () => ({ liveEvents: vi.fn() }));
 vi.mock('./kanbanStore.svelte', () => ({ boardStore: { refreshTrackedCards: vi.fn(async () => {}) } }));
 
-const issue = (id: string, over: object = {}) => ({ id, pubkey: 'p', subject: id, body: '', labels: [], repo: 'r', createdAt: 1, status: 'open', ...over }) as any;
+const issue = (id: string, over: object = {}) => ({ id, pubkey: 'p', subject: id, body: '', labels: [], repo: 'r', createdAt: 1, status: 'open', kind: 1621, ...over }) as any;
 const repo = (coord: string) => ({ coord, name: coord, relays: [`wss://${coord}`], trusted: [] });
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
@@ -28,7 +29,20 @@ describe('unplaced', () => {
 			issue('c', { status: 'closed' }),
 			issue('placed', { createdAt: 9 })
 		];
-		expect(unplaced(list, new Set(['placed'])).map((i) => i.id)).toEqual(['new', 'old']);
+		expect(unplaced(list, new Set(['placed']), 'issues').map((i) => i.id)).toEqual(['new', 'old']);
+	});
+	it('unplaced issues tab excludes PRs', () => {
+		const list = [issue('i'), issue('pr', { kind: 1618 }), issue('p', { kind: 1617 })];
+		expect(unplaced(list, new Set(), 'issues').map((i) => i.id)).toEqual(['i']);
+	});
+	it('unplaced prs tab includes drafts but not merged', () => {
+		const list = [
+			issue('i'),
+			issue('pr', { kind: 1618, createdAt: 3 }),
+			issue('draft', { kind: 1617, status: 'draft', createdAt: 2 }),
+			issue('merged', { kind: 1618, status: 'resolved' })
+		];
+		expect(unplaced(list, new Set(), 'prs').map((i) => i.id)).toEqual(['pr', 'draft']);
 	});
 });
 
@@ -96,7 +110,7 @@ describe('issueInbox', () => {
 		const [filters, onEvent, relays] = vi.mocked(liveEvents).mock.calls[0] as any;
 		expect(relays).toEqual(['wss://a']);
 		expect(filters).toEqual([
-			expect.objectContaining({ kinds: [1621], '#a': ['a'] }),
+			expect.objectContaining({ kinds: [1621, 1618, 1617], '#a': ['a'] }),
 			expect.objectContaining({ kinds: [1630, 1631, 1632, 1633], '#a': ['a'] })
 		]);
 		vi.useFakeTimers();
@@ -105,7 +119,8 @@ describe('issueInbox', () => {
 		await vi.advanceTimersByTimeAsync(1000);
 		expect(loadIssues).toHaveBeenCalledTimes(2);
 		expect(issueInbox.issues.map((i) => i.id)).toEqual(['fresh']);
-		expect(boardStore.refreshTrackedCards).toHaveBeenCalledTimes(1);
+		// cards follow through trackerLive (#e, only the affected cards), not a refresh of every card
+		expect(boardStore.refreshTrackedCards).not.toHaveBeenCalled();
 	});
 
 	it('keeps a repo whose status query fails, without its issues', async () => {

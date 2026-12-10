@@ -10,9 +10,12 @@
 	import MarkdownRenderer from '$lib/components/ui/markdown-renderer/MarkdownRenderer.svelte';
 	import { authStore } from '$lib/stores/authStore.svelte.js';
 	import UserAvatar from '$lib/components/UserAvatar.svelte';
-	import { issueParticipants } from '$lib/nostr/gitIssues';
+	import { issueParticipants, statusLabel, ISSUE } from '$lib/nostr/gitIssues';
+	import GitPullRequestIcon from "@lucide/svelte/icons/git-pull-request";
 	import MessageSquareIcon from "@lucide/svelte/icons/message-square";
 	import LinkIcon from "@lucide/svelte/icons/link";
+	import UserCheckIcon from "@lucide/svelte/icons/user-check";
+	import EyeIcon from "@lucide/svelte/icons/eye";
 
 	let {
 		card,
@@ -26,7 +29,6 @@
 		readOnly?: boolean;
 	} = $props();
 
-	const STATUS_LABEL = { open: 'offen', draft: 'Entwurf', resolved: 'erledigt', closed: 'geschlossen' } as const;
 
 	let showModal = $state(false);
 	let showSidebar = $state(false);
@@ -533,6 +535,22 @@
 
 </script>
 
+{#snippet people(list: string[], label: string, Icon: typeof UserCheckIcon)}
+	{#if list.length}
+		<div class="flex items-center gap-1" aria-label="{label}: {list.length}" title={label}>
+			<Icon class="h-3 w-3 text-muted-foreground" />
+			<div class="flex items-center -space-x-2">
+				{#each list.slice(0, 3) as pk (pk)}
+					<UserAvatar pubkey={pk} class="h-6 w-6" />
+				{/each}
+			</div>
+			{#if list.length > 3}
+				<span class="pl-1 text-xs text-muted-foreground">+{list.length - 3}</span>
+			{/if}
+		</div>
+	{/if}
+{/snippet}
+
 <!-- Wichtig: Äußerer Container mit dndzone-kompatiblem Markup -->
 <Card.Root
 	class="card p-1 transition-all duration-200 cursor-pointer border border-border shadow-[3px_3px_5px_rgba(0,0,0,0.12)] hover:shadow-[3px_3px_7px_rgba(0,0,0,0.24)] {isLongPress ? 'ring-2 ring-primary scale-[1.02]' : ''}"
@@ -597,13 +615,16 @@
 				<!-- Card Title mit Comment Badge -->
 				{#if localTracked}
 					<div class="flex items-center gap-2 pb-1 text-xs text-muted-foreground">
+						{#if localTracked.kind !== ISSUE}
+							<GitPullRequestIcon class="h-3 w-3 shrink-0" aria-label="Pull Request" />
+						{/if}
 						<span class="truncate">
 							{localTracked.repoName ?? ''}{#if localTracked.author}{' · ' + authStore.getDisplayNameForPubkey(localTracked.author)}{/if}
 						</span>
 						{#if localTracked.unreachable}
-							<span>Issue nicht erreichbar</span>
+							<span>{localTracked.kind === ISSUE ? 'Issue' : 'PR'} nicht erreichbar</span>
 						{:else if localTracked.status}
-							<Badge variant="outline" class="text-xs px-1.5 py-0">{STATUS_LABEL[localTracked.status]}</Badge>
+							<Badge variant="outline" class="text-xs px-1.5 py-0">{statusLabel(localTracked.status, localTracked.kind)}</Badge>
 						{/if}
 					</div>
 				{/if}
@@ -648,6 +669,12 @@
 						{#if participants.length > 5}
 							<span class="pl-3 text-xs text-muted-foreground">+{participants.length - 5}</span>
 						{/if}
+					</div>
+				{/if}
+				{#if localTracked?.assignees?.length || localTracked?.reviewers?.length}
+					<div class="mt-2 flex items-center gap-3">
+						{@render people(localTracked.assignees ?? [], 'Zugewiesen', UserCheckIcon)}
+						{@render people(localTracked.reviewers ?? [], 'Review', EyeIcon)}
 					</div>
 				{/if}
 			</div>

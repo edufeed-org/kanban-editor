@@ -1,4 +1,4 @@
-import { ISSUE, loadIssuesById, type Issue, type Repo } from '$lib/nostr/gitIssues';
+import { loadIssuesById, loadRepo, publishRole, ISSUE, type Issue, type Repo, type Role } from '$lib/nostr/gitIssues';
 import { issueInbox } from './issueInbox.svelte';
 import { trackerCardId } from '$lib/utils/nostrEvents';
 import { Board, type RepoLink, type Column, type CardProps, type ColumnProps, type BoardProps } from '../classes/BoardModel.js';
@@ -1765,7 +1765,7 @@ export class BoardStore {
         const relay = repo?.relays.find(r => !defaultRelays().includes(r));
         column.addCard({
             id, heading: issue.subject, content: issue.body, labels: issue.labels, author, authorName: authorName || undefined,
-            tracked: { kind: ISSUE, eventId: issue.id, relay, repo: issue.repo, repoName: repo?.name, author: issue.pubkey, status: issue.status }
+            tracked: { kind: issue.kind, eventId: issue.id, relay, repo: issue.repo, repoName: repo?.name, author: issue.pubkey, status: issue.status, assignees: issue.assignees, reviewers: issue.reviewers, maintainers: repo?.trusted }
         });
         this.board.updateLastAccessed();
         this.triggerUpdate();
@@ -1798,10 +1798,10 @@ export class BoardStore {
      * Re-reads the issue of every tracker card into its local copy. Local only: no publish, `updatedAt` stays.
      * One issue and one status query per relay hint; a later-started refresh of a card wins.
      */
-    public async refreshTrackedCards(cardId?: string): Promise<void> {
+    public async refreshTrackedCards(cardIds?: string[]): Promise<void> {
         const boardId = this.board.id;
         const run = ++this.refreshRun;
-        const cards = this.board.columns.flatMap(c => c.cards).filter(c => c.tracked && (!cardId || c.id === cardId));
+        const cards = this.board.columns.flatMap(c => c.cards).filter(c => c.tracked && (!cardIds || cardIds.includes(c.id)));
         const linked = issueInbox.repos;
         const repoCache = new Map<string, Promise<Repo | null>>();
         const idsByRelay = new Map<string, string[]>();
@@ -1837,6 +1837,9 @@ export class BoardStore {
                         repoName: hit.repo?.name,
                         author: hit.issue.pubkey,
                         status: hit.statusKnown ? hit.issue.status : tracked.status,
+                        assignees: hit.statusKnown ? hit.issue.assignees : tracked.assignees,
+                        reviewers: hit.statusKnown ? hit.issue.reviewers : tracked.reviewers,
+                        maintainers: hit.repo?.trusted ?? tracked.maintainers,
                         unreachable: false,
                     },
                     updatedAt: card.updatedAt
@@ -1845,6 +1848,38 @@ export class BoardStore {
             applied = true;
         }
         if (applied) this.triggerUpdate({ publish: false });
+    }
+
+    /**
+     * Sets the full assignee or reviewer list of a tracker card's issue/PR (kind 1985 role event, wiki `edufeed-git-assignees-reviewers`).
+     * Assignees: repo maintainers only. Reviewers: PRs and patches only, maintainers or the author. The card copy changes once a relay accepted the event.
+     */
+    public async setTrackedRole(cardId: string, role: Role, pubkeys: string[]): Promise<void> {
+        const tracked = this.board.findCardAndColumn(cardId)?.card.tracked;
+        if (!tracked?.repo || (role === 'reviewer' && tracked.kind === ISSUE)) return;
+        const me = authStore.getPubkey();
+        // fresh announcement: the maintainer list may have changed since the card was read
+        const repo = await loadRepo({ coord: tracked.repo, ...(tracked.relay ? { relay: tracked.relay } : {}) }).catch(() => null);
+        if (!repo) {
+            toast.error('Repository nicht erreichbar, Änderung nicht gesendet.');
+            return;
+        }
+        const allowed = !!me && (repo.trusted.includes(me) || (role === 'reviewer' && me === tracked.author));
+        if (!allowed) {
+            toast.error(role === 'reviewer' ? 'Nur Maintainer oder der Autor können Reviewer setzen.' : 'Nur Maintainer des Repositorys können zuweisen.');
+            return;
+        }
+        try {
+            await publishRole(tracked.eventId, role, repo, pubkeys);
+        } catch {
+            toast.error('Änderung konnte nicht gesendet werden.');
+            return;
+        }
+        const card = this.board.findCardAndColumn(cardId)?.card;
+        if (!card?.tracked) return;
+        const list = role === 'reviewer' ? { reviewers: pubkeys } : { assignees: pubkeys };
+        card.update({ tracked: { ...card.tracked, ...list, maintainers: repo.trusted }, updatedAt: card.updatedAt });
+        this.triggerUpdate({ publish: false });
     }
 
     /**

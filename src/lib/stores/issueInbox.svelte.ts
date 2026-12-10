@@ -1,13 +1,21 @@
-import { loadIssues, loadRepo, repoCoords, ISSUE, STATUS_BY_KIND, type Issue, type Repo } from '$lib/nostr/gitIssues';
+import { loadIssues, loadRepo, repoCoords, ISSUE, TRACKER_KINDS, STATUS_BY_KIND, type Issue, type Repo } from '$lib/nostr/gitIssues';
 import type { RepoLink } from '$lib/classes/BoardModel';
 import { liveEvents } from './boardstore/nostr/subscriptions';
-import { boardStore } from './kanbanStore.svelte';
 
 const DEBOUNCE_MS = 1000;
 
-/** Open issues that are not on the board yet, newest first. */
-export const unplaced = (issues: Issue[], placedIds: Set<string>): Issue[] =>
-	issues.filter((i) => i.status === 'open' && !placedIds.has(i.id)).sort((a, b) => b.createdAt - a.createdAt);
+export type InboxTab = 'issues' | 'prs';
+
+/** Items of a tab that are not on the board yet, newest first: open issues, or open and draft PRs/patches. */
+export const unplaced = (issues: Issue[], placedIds: Set<string>, tab: InboxTab): Issue[] =>
+	issues
+		.filter((i) =>
+			tab === 'issues'
+				? i.kind === ISSUE && i.status === 'open'
+				: i.kind !== ISSUE && (i.status === 'open' || i.status === 'draft')
+		)
+		.filter((i) => !placedIds.has(i.id))
+		.sort((a, b) => b.createdAt - a.createdAt);
 
 /** The repo filter, or '' once its repo is no longer linked (board switch, repo removed). */
 export const activeRepoFilter = (filter: string, repos: Repo[]): string =>
@@ -82,7 +90,7 @@ class IssueInbox {
 			if (!l) continue;
 			const { repo } = l;
 			const filters = [
-				{ kinds: [ISSUE], '#a': repoCoords(repo), since },
+				{ kinds: TRACKER_KINDS, '#a': repoCoords(repo), since },
 				{ kinds: Object.keys(STATUS_BY_KIND).map(Number), '#a': repoCoords(repo), since }
 			];
 			this.subs.push(liveEvents(filters, () => this.reloadSoon(repo, run), repo.relays));
@@ -105,7 +113,7 @@ class IssueInbox {
 				if (run !== this.run) return;
 				this.issues = uniqueById([...this.issues.filter((i) => i.repo !== repo.coord), ...issues]);
 			} catch { /* keep the old list */ }
-			void boardStore.refreshTrackedCards();
+			// placed cards follow through trackerLive (#e, only the affected cards)
 		}, DEBOUNCE_MS);
 		this.timers.set(repo.coord, timer);
 	}

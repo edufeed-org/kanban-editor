@@ -22,6 +22,8 @@ import { aiContextStore, type ContextCard } from '$lib/stores/aiContextStore.sve
 import { presenceStore } from '$lib/stores/presenceStore.svelte.js';
 import { trackPresence } from '$lib/stores/presenceTracking.svelte.js';
 import { issueInbox } from '$lib/stores/issueInbox.svelte.js';
+import { trackerLive } from '$lib/stores/trackerLive';
+import { notificationStore } from '$lib/stores/notificationStore.svelte';
 import { showEditorPermissionToast } from '$lib/utils/permissionToast';
 import { toast } from "svelte-sonner";
 import MenuIcon from '@lucide/svelte/icons/menu';
@@ -169,6 +171,23 @@ let repoLinks = $derived(JSON.stringify(boardStore.data?.repos ?? []));
 $effect(() => {
 	issueInbox.watch(JSON.parse(repoLinks));
 	return () => issueInbox.stop();
+});
+
+// live status/role updates of the tracker cards on the shown board (a string: only a changed id set reruns)
+let trackedRefs = $derived(JSON.stringify(
+	(boardStore.data?.columns ?? []).flatMap((c) => c.cards.flatMap((k) => k.tracked ? [{ cardId: k.id, eventId: k.tracked.eventId, relay: k.tracked.relay }] : []))
+));
+$effect(() => {
+	// no stop here: watch() keeps the subscription when board, ids and relays are unchanged
+	trackerLive.watch(currentBoardId ?? '', JSON.parse(trackedRefs), issueInbox.repos.flatMap((r) => r.relays));
+});
+onDestroy(() => trackerLive.stop());
+
+// notification bell: runs per login, independent of the shown board
+let bellUser = $derived(authStore.currentUser?.pubkey ?? '');
+$effect(() => {
+	if (bellUser) void notificationStore.start(bellUser);
+	return () => notificationStore.stop();
 });
 
 // Debounce-State für Toast-Benachrichtigungen

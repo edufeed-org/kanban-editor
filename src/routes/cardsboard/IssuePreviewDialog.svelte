@@ -9,7 +9,7 @@
 	import { boardStore } from '$lib/stores/kanbanStore.svelte.js';
 	import { commentFilters } from '$lib/stores/boardstore/nostr/comments.js';
 	import { hintRelays, query } from '$lib/nostr/pool';
-	import { GIT_FALLBACK_RELAY, issueParticipants, issueUrl, type Issue, type Repo } from '$lib/nostr/gitIssues';
+	import { GIT_FALLBACK_RELAY, ISSUE, issueParticipants, issueUrl, statusLabel, type Issue, type Repo } from '$lib/nostr/gitIssues';
 	import UserAvatar from '$lib/components/UserAvatar.svelte';
 	import ColumnsIcon from '@lucide/svelte/icons/columns-3';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
@@ -60,7 +60,7 @@
 					<Dialog.Title class="text-xl">{issue.subject}</Dialog.Title>
 				</div>
 				<Dialog.Description>
-					{repo?.name ?? ''} · eröffnet von {name(issue.pubkey)} am {date(issue.createdAt)}
+					{repo?.name ?? ''} · eröffnet von {name(issue.pubkey)} am {date(issue.createdAt)} · {statusLabel(issue.status, issue.kind)}
 				</Dialog.Description>
 			</Dialog.Header>
 			<div class="flex-1 space-y-4 overflow-y-auto pr-1">
@@ -111,7 +111,7 @@
 				{#if url}
 					<Button variant="ghost" href={url} target="_blank" rel="noopener noreferrer">
 						<ExternalLinkIcon class="mr-2 h-4 w-4" />
-						Issue öffnen
+						{issue.kind === ISSUE ? 'Issue' : 'PR'} öffnen
 					</Button>
 				{/if}
 				<DropdownMenu.Root>
