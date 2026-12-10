@@ -1,7 +1,6 @@
 import { loadIssues, loadRepo, repoCoords, ISSUE, TRACKER_KINDS, STATUS_BY_KIND, type Issue, type Repo } from '$lib/nostr/gitIssues';
 import type { RepoLink } from '$lib/classes/BoardModel';
 import { liveEvents } from './boardstore/nostr/subscriptions';
-import { boardStore } from './kanbanStore.svelte';
 
 const DEBOUNCE_MS = 1000;
 
@@ -114,7 +113,7 @@ class IssueInbox {
 				if (run !== this.run) return;
 				this.issues = uniqueById([...this.issues.filter((i) => i.repo !== repo.coord), ...issues]);
 			} catch { /* keep the old list */ }
-			void boardStore.refreshTrackedCards();
+			// placed cards follow through trackerLive (#e, only the affected cards)
 		}, DEBOUNCE_MS);
 		this.timers.set(repo.coord, timer);
 	}

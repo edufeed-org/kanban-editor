@@ -113,7 +113,11 @@ export const markRead = (s: ReadState, entry: Entry): ReadState => ({
 	ri: [...new Set([...s.ri, ...entry.events.filter((x) => x.at > s.rb).map((x) => x.id)])].slice(-500)
 });
 
-export const markAllRead = (_s: ReadState, now: number): ReadState => ({ rb: now, ri: [] });
+/** Up to now, and up to the newest shown event in case a relay sent one dated ahead of this clock. */
+export const markAllRead = (_s: ReadState, now: number, entries: Entry[] = []): ReadState => ({
+	rb: Math.max(now, ...entries.flatMap((e) => e.events.map((x) => x.at))),
+	ri: []
+});
 
 const storageKey = (pubkey: string) => `kanban-notifications:${pubkey}`;
 const EMPTY: ReadState = { rb: 0, ri: [] };

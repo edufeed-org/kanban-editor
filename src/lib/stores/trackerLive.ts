@@ -15,25 +15,30 @@ export interface TrackedCardRef {
 /** Live refresh of the open board's tracker cards: status, labels, roles and PR updates name the tracked event by `#e`. */
 export class TrackerLive {
 	private key = '';
+	private board = '';
+	private since = 0;
 	private run = 0;
 	private sub: { unsubscribe(): void } | null = null;
 	private timer: ReturnType<typeof setTimeout> | null = null;
 	private pending = new Set<string>();
 
 	watch(boardId: string, tracked: TrackedCardRef[], repoRelays: string[]): void {
-		const key = JSON.stringify([boardId, tracked.map((t) => t.eventId).sort()]);
+		const relays = hintRelays([...tracked.flatMap((t) => (t.relay ? [t.relay] : [])), ...repoRelays]);
+		const key = JSON.stringify([boardId, tracked.map((t) => t.eventId).sort(), [...relays].sort()]);
 		if (key === this.key) return;
+		// same board: keep `since`, so a resubscribe (new ids or relays) leaves no gap
+		const since = boardId === this.board && this.since ? this.since : Math.floor(Date.now() / 1000);
 		this.stop();
 		this.key = key;
+		this.board = boardId;
+		this.since = since;
 		if (!tracked.length) return;
 		const run = this.run;
 		const cardsOf = new Map<string, string[]>();
 		for (const t of tracked) cardsOf.set(t.eventId, [...(cardsOf.get(t.eventId) ?? []), t.cardId]);
 		const ids = [...cardsOf.keys()];
-		const since = Math.floor(Date.now() / 1000);
 		const filters = [];
 		for (let i = 0; i < ids.length; i += IDS_PER_FILTER) filters.push(trackedFilter(ids.slice(i, i + IDS_PER_FILTER), since));
-		const relays = hintRelays([...tracked.flatMap((t) => (t.relay ? [t.relay] : [])), ...repoRelays]);
 		this.sub = liveEvents(
 			filters,
 			(event) => {
@@ -48,6 +53,8 @@ export class TrackerLive {
 	stop(): void {
 		this.run++;
 		this.key = '';
+		this.board = '';
+		this.since = 0;
 		this.sub?.unsubscribe();
 		this.sub = null;
 		if (this.timer) clearTimeout(this.timer);

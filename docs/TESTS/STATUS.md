@@ -1,17 +1,17 @@
 # 📊 Test Suite Status Report
 
-**Letzte Aktualisierung:** 07.12.2026 (Einladungen fuer geteilte Boards: `board-sharing.spec.ts` nimmt die Einladung an, neu Annehmen uebersteht Reload und gilt auf zweitem Geraet, Ablehnen bleibt nach Reload weg; neu `sharing.acceptedBoards.spec.ts`, `nostr.adoptCardVersions.spec.ts`, e2e "Owner entfernt Editor"; 43 Playwright-Tests, alle bestanden; Vitest 74 Dateien, 861 bestanden, 1 uebersprungen. Davor 01.12.2026: Issue-Tracker-Karten, Review-Fixes und Drop-Payload `dropPayload.spec.ts`: neue Unit-Tests in `gitIssues.spec.ts`, `issueInbox.svelte.spec.ts`, `kanbanStore.tracker.spec.ts`, `snapshot.spec.ts`, `toolExecutor.spec.ts`; 40 Playwright-Tests, alle bestanden; Board-Art-Dialog: `loadUserRepos` in `gitIssues.spec.ts`, `createBoard`-Optionen in `kanbanStore.tracker.spec.ts`; Vitest 72 Dateien, 848 bestanden, 1 uebersprungen; neu `toolSystemPrompt.spec.ts` (Tracker-Text nicht im KI-Prompt), `oerContextTool.spec.ts`; Review-Fixes Board-Dialog: `gitIssues.spec.ts` (unsicheres Grasp-Relay), neu `kanbanStore.createBoard.svelte.spec.ts`)
+**Letzte Aktualisierung:** 10.12.2026 (Git-Tracker: Live-Updates, PR-/Patch-Karten, Reviewer, Benachrichtigungs-Glocke: neu `trackerLive.spec.ts`, `notifications.spec.ts`, `notificationStore.svelte.spec.ts`; erweitert `gitIssues.spec.ts`, `nostrEvents.spec.ts`, `issueInbox.svelte.spec.ts`, `kanbanStore.tracker.spec.ts`; Vitest 84 Dateien, 1005 bestanden, 1 uebersprungen; svelte-check 0 Fehler; kein Playwright-Lauf. Davor 07.12.2026: Einladungen fuer geteilte Boards: `board-sharing.spec.ts` nimmt die Einladung an, neu Annehmen uebersteht Reload und gilt auf zweitem Geraet, Ablehnen bleibt nach Reload weg; neu `sharing.acceptedBoards.spec.ts`, `nostr.adoptCardVersions.spec.ts`, e2e "Owner entfernt Editor"; 43 Playwright-Tests, alle bestanden; Vitest 74 Dateien, 861 bestanden, 1 uebersprungen. Davor 01.12.2026: Issue-Tracker-Karten, Review-Fixes und Drop-Payload `dropPayload.spec.ts`: neue Unit-Tests in `gitIssues.spec.ts`, `issueInbox.svelte.spec.ts`, `kanbanStore.tracker.spec.ts`, `snapshot.spec.ts`, `toolExecutor.spec.ts`; 40 Playwright-Tests, alle bestanden; Board-Art-Dialog: `loadUserRepos` in `gitIssues.spec.ts`, `createBoard`-Optionen in `kanbanStore.tracker.spec.ts`; Vitest 72 Dateien, 848 bestanden, 1 uebersprungen; neu `toolSystemPrompt.spec.ts` (Tracker-Text nicht im KI-Prompt), `oerContextTool.spec.ts`; Review-Fixes Board-Dialog: `gitIssues.spec.ts` (unsicheres Grasp-Relay), neu `kanbanStore.createBoard.svelte.spec.ts`)
 **Status:** Vollstaendig funktional (voller Playwright-Lauf einmal gruen am 01.12.2026 + svelte-check gruen)
 
 ## 🎯 Test-Übersicht
 
 | Kategorie | Status | Tests | Tool |
 |-----------|--------|--------|------|
-| **Vitest (Unit+Integration)** | ✅ Aktiv | 849 (848 passed, 1 skipped) | Vitest |
+| **Vitest (Unit+Integration)** | ✅ Aktiv | 1006 (1005 passed, 1 skipped) | Vitest |
 | **E2E Tests** | ✅ Aktiv | 43 (43 passed) | Playwright |
 | **Coverage** | ✅ 95% | - | Phase 1.5 Complete |
 
-**Letzter Vitest-Lauf:** `pnpm vitest run` → `Test Files 72 passed (72)`, `Tests 848 passed | 1 skipped (849)`
+**Letzter Vitest-Lauf:** `npx vitest run` → `Test Files 84 passed (84)`, `Tests 1005 passed | 1 skipped (1006)` (10.12.2026)
 **Letzter E2E-Lauf:** `pnpm run test:e2e` → `43 passed` (1 voller Lauf am 07.12.2026)
 
 > Voller Projektlauf ist historisch weiter in diesem Dokument referenziert; fuer den aktuellen Fix wurde zusaetzlich ein gezielter Regressionstest fuer Markdown/TipTap-Zeilenumbrueche aufgenommen.

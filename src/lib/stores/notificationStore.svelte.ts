@@ -28,6 +28,8 @@ export class NotificationStore {
 	private read = $state<ReadState>({ rb: 0, ri: [] });
 	unread = $derived(this.entries.filter((e) => isUnread(e, this.read)).length);
 
+	/** Events kept for the bell; the oldest go first. */
+	maxEvents = 1000;
 	private me = '';
 	private run = 0;
 	private relays: string[] = [];
@@ -84,7 +86,7 @@ export class NotificationStore {
 	}
 
 	markAllRead(): void {
-		this.read = markAllRead(this.read, now());
+		this.read = markAllRead(this.read, now(), this.entries);
 		saveReadState(this.me, this.read);
 	}
 
@@ -92,8 +94,10 @@ export class NotificationStore {
 		const roots = this.roleRoots();
 		const key = roots.join(',');
 		if (this.sub && key === this.roleKey) return;
-		this.sub?.unsubscribe();
 		this.roleKey = key;
+		// a resubscribe starts a minute back, not at login: events seen before are deduped anyway
+		if (this.sub) this.since = now() - 60;
+		this.sub?.unsubscribe();
 		this.sub = liveEvents(bellFilters(this.me, roots, this.since), (e) => this.onLive(e, run), this.relays);
 	}
 
@@ -155,7 +159,15 @@ export class NotificationStore {
 			const list = this.roleEvents.get(root) ?? [];
 			if (!list.some((x) => x.id === e.id)) this.roleEvents.set(root, [...list, e]);
 		}
+		this.prune();
 		this.regroup();
+	}
+
+	private prune(): void {
+		const over = this.events.size - this.maxEvents;
+		if (over <= 0) return;
+		const oldest = [...this.events.values()].sort((a, b) => a.created_at - b.created_at).slice(0, over);
+		for (const e of oldest) this.events.delete(e.id);
 	}
 
 	private regroup(): void {

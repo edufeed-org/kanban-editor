@@ -104,6 +104,31 @@ describe('notificationStore', () => {
 		expect(store.entries).toEqual([]);
 	});
 
+	it('keeps at most maxEvents events, dropping the oldest', async () => {
+		expect(store.maxEvents).toBe(1000);
+		store.maxEvents = 5;
+		relays([]);
+		await store.start(ME);
+		const onEvent = (vi.mocked(liveEvents).mock.calls.at(-1) as any)[1];
+		relays([], [issue], []);
+		for (let i = 0; i < 8; i++) await onEvent(ev({ kind: 1111, created_at: 100 + i, tags: [['E', ROOT], ['p', ME]] }));
+		expect((store as any).events.size).toBe(5);
+		expect(Math.min(...[...(store as any).events.values()].map((e: NostrEvent) => e.created_at))).toBe(103);
+	});
+
+	it('a resubscribe asks only for events since shortly before it', async () => {
+		relays([]);
+		await store.start(ME);
+		const first = vi.mocked(liveEvents).mock.calls[0] as any;
+		const since0 = first[0][0].since;
+		vi.spyOn(Date, 'now').mockReturnValue((since0 + 3600) * 1000);
+		relays([], [issue], [assign]);
+		await first[1](assign);
+		const last = vi.mocked(liveEvents).mock.calls.at(-1) as any;
+		expect(last[0][0].since).toBeGreaterThan(since0 + 3000);
+		vi.mocked(Date.now).mockRestore();
+	});
+
 	it('an entry whose root cannot be loaded is hidden', async () => {
 		relays([assign], []);
 		await store.start(ME);

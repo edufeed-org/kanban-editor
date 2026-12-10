@@ -120,6 +120,10 @@ describe('groupEntries and read state', () => {
 		const [later] = groupEntries([item(5, 'comment'), item(8, 'comment')]);
 		expect(isUnread(later, read)).toBe(true);
 	});
+	it('markAllRead also clears events dated ahead of the clock', () => {
+		const [entry] = groupEntries([item(50, 'comment')]);
+		expect(isUnread(entry, markAllRead({ rb: 0, ri: [] }, 6, [entry]))).toBe(false);
+	});
 	it('markAllRead clears', () => {
 		const [entry] = groupEntries([item(5, 'comment')]);
 		expect(isUnread(entry, markAllRead({ rb: 0, ri: ['x'] }, 6))).toBe(false);

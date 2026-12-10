@@ -178,9 +178,10 @@ let trackedRefs = $derived(JSON.stringify(
 	(boardStore.data?.columns ?? []).flatMap((c) => c.cards.flatMap((k) => k.tracked ? [{ cardId: k.id, eventId: k.tracked.eventId, relay: k.tracked.relay }] : []))
 ));
 $effect(() => {
+	// no stop here: watch() keeps the subscription when board, ids and relays are unchanged
 	trackerLive.watch(currentBoardId ?? '', JSON.parse(trackedRefs), issueInbox.repos.flatMap((r) => r.relays));
-	return () => trackerLive.stop();
 });
+onDestroy(() => trackerLive.stop());
 
 // notification bell: runs per login, independent of the shown board
 let bellUser = $derived(authStore.currentUser?.pubkey ?? '');

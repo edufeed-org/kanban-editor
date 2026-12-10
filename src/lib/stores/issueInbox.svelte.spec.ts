@@ -119,7 +119,8 @@ describe('issueInbox', () => {
 		await vi.advanceTimersByTimeAsync(1000);
 		expect(loadIssues).toHaveBeenCalledTimes(2);
 		expect(issueInbox.issues.map((i) => i.id)).toEqual(['fresh']);
-		expect(boardStore.refreshTrackedCards).toHaveBeenCalledTimes(1);
+		// cards follow through trackerLive (#e, only the affected cards), not a refresh of every card
+		expect(boardStore.refreshTrackedCards).not.toHaveBeenCalled();
 	});
 
 	it('keeps a repo whose status query fails, without its issues', async () => {

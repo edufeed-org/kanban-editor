@@ -54,6 +54,17 @@ describe('trackerLive', () => {
 		expect(liveEvents).toHaveBeenCalledTimes(1);
 	});
 
+	it('new repo relays resubscribe once, keeping since for the same board', () => {
+		vi.setSystemTime(1_000_000);
+		live.watch('b1', [{ cardId: 'A', eventId: A }], []);
+		vi.setSystemTime(2_000_000);
+		live.watch('b1', [{ cardId: 'A', eventId: A }], ['wss://r/']);
+		live.watch('b1', [{ cardId: 'A', eventId: A }], ['wss://r/']);
+		expect(liveEvents).toHaveBeenCalledTimes(2);
+		const [filters] = vi.mocked(liveEvents).mock.calls[1] as any;
+		expect(filters[0].since).toBe(1000);
+	});
+
 	it('trackerLive ignores events after rewatch', () => {
 		live.watch('b1', [{ cardId: 'A', eventId: A }], []);
 		const old = (vi.mocked(liveEvents).mock.calls[0] as any)[1];
