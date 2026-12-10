@@ -23,6 +23,7 @@ import { presenceStore } from '$lib/stores/presenceStore.svelte.js';
 import { trackPresence } from '$lib/stores/presenceTracking.svelte.js';
 import { issueInbox } from '$lib/stores/issueInbox.svelte.js';
 import { trackerLive } from '$lib/stores/trackerLive';
+import { notificationStore } from '$lib/stores/notificationStore.svelte';
 import { showEditorPermissionToast } from '$lib/utils/permissionToast';
 import { toast } from "svelte-sonner";
 import MenuIcon from '@lucide/svelte/icons/menu';
@@ -179,6 +180,13 @@ let trackedRefs = $derived(JSON.stringify(
 $effect(() => {
 	trackerLive.watch(currentBoardId ?? '', JSON.parse(trackedRefs), issueInbox.repos.flatMap((r) => r.relays));
 	return () => trackerLive.stop();
+});
+
+// notification bell: runs per login, independent of the shown board
+let bellUser = $derived(authStore.currentUser?.pubkey ?? '');
+$effect(() => {
+	if (bellUser) void notificationStore.start(bellUser);
+	return () => notificationStore.stop();
 });
 
 // Debounce-State für Toast-Benachrichtigungen

@@ -21,6 +21,7 @@
     import { requestEditorDialogStore } from '$lib/stores/requestEditorDialog.svelte';
     import RequestEditorRoleDialog from '$lib/components/board/RequestEditorRoleDialog.svelte';
     import PresenceAvatars from './PresenceAvatars.svelte';
+    import NotificationBell from './NotificationBell.svelte';
     
     // State für Edufeed-Dialog
     let showEdufeedDialog = $state(false);
@@ -319,6 +320,10 @@
             </Button> -->
             
             <Separator orientation="vertical" class="min-w-0.5 sm:min-w-3" />
+
+            {#if authStore.isAuthenticated}
+                <NotificationBell />
+            {/if}
 
             {#if isOwner && editorRequestCount > 0}
                 <Button
