@@ -7,6 +7,9 @@ const REPO_ANNOUNCEMENT = 30617;
 const GRASP_LIST = 10317; // NIP-34 user grasp list
 const GIT_REPOS_LIST = 10018; // NIP-51 followed git repositories
 export const ISSUE = 1621;
+export const PR = 1618;
+export const PATCH = 1617; // only root patches (`["t","root"]`) are tracked
+export const TRACKER_KINDS = [ISSUE, PR, PATCH];
 export const STATUS_BY_KIND: Record<number, IssueStatus> = {
 	1630: 'open',
 	1631: 'resolved',
@@ -39,6 +42,7 @@ export interface Issue {
 	repo: string;
 	createdAt: number;
 	status: IssueStatus;
+	kind: number; // ISSUE, PR or PATCH
 }
 
 const tagValues = (e: NostrEvent, name: string): string[] =>
@@ -217,17 +221,45 @@ export async function publishAssignees(issueId: string, repo: Repo, pubkeys: str
 	await publish({ kind: LABEL, created_at, tags, content: '' }, hintRelays(repo.relays));
 }
 
+/** Issues, PRs and root patches; a follow-up patch belongs to its root. */
+export const isTrackable = (e: NostrEvent): boolean =>
+	e.kind === ISSUE || e.kind === PR || (e.kind === PATCH && e.tags.some((t) => t[0] === 't' && t[1] === 'root'));
+
+/** The `subject` tag; for a patch without one the `Subject:` line of the format-patch, without its `[PATCH …]` prefix. */
+export function subjectOf(e: NostrEvent): string {
+	const tagged = tagValue(e, 'subject');
+	if (tagged || e.kind !== PATCH) return tagged ?? '';
+	const line = e.content.match(/^Subject:\s*(.*)$/m)?.[1];
+	return line?.replace(/^\[[^\]]*\]\s*/, '').trim() || 'Patch';
+}
+
+/** The content; for a patch the commit message between the header block and the diff. */
+export function bodyOf(e: NostrEvent): string {
+	if (e.kind !== PATCH) return e.content;
+	const lines = e.content.split('\n');
+	const start = lines.findIndex((l) => l.trim() === '') + 1;
+	if (start <= 0) return '';
+	const end = lines.findIndex((l, i) => i >= start && (l.startsWith('---') || l.startsWith('diff --git')));
+	return lines.slice(start, end < 0 ? undefined : end).join('\n').trim();
+}
+
+const STATUS_LABEL: Record<IssueStatus, string> = { open: 'offen', draft: 'Entwurf', resolved: 'erledigt', closed: 'geschlossen' };
+/** German status label; a resolved PR or patch was merged. */
+export const statusLabel = (status: IssueStatus, kind: number): string =>
+	status === 'resolved' && (kind === PR || kind === PATCH) ? 'gemergt' : STATUS_LABEL[status];
+
 function toIssue(e: NostrEvent, repo: string, statusEvents: NostrEvent[], trusted: string[]): Issue {
 	return {
 		id: e.id,
 		pubkey: e.pubkey,
-		subject: tagValue(e, 'subject') ?? '',
-		body: e.content,
+		subject: subjectOf(e),
+		body: bodyOf(e),
 		labels: [...new Set([...tagValues(e, 't'), ...laterLabels(e, statusEvents, trusted)])],
 		assignees: resolveAssignees(e.id, statusEvents, trusted),
 		repo,
 		createdAt: e.created_at,
-		status: resolveStatus(e, statusEvents, trusted)
+		status: resolveStatus(e, statusEvents, trusted),
+		kind: e.kind
 	};
 }
 
@@ -246,7 +278,7 @@ export function repoCoords(repo: Repo): string[] {
 /** Rejects when the status events cannot be read. */
 export async function loadIssues(repo: Repo, cache?: 'only' | 'also'): Promise<Issue[]> {
 	const { relays } = repo;
-	const events = await query({ kinds: [ISSUE], '#a': repoCoords(repo) }, { relays, cache });
+	const events = (await query({ kinds: TRACKER_KINDS, '#a': repoCoords(repo) }, { relays, cache })).filter(isTrackable);
 	const statusEvents = await loadStatusEvents(
 		events.map((e) => e.id),
 		relays,
@@ -279,7 +311,7 @@ export async function loadIssuesById(
 	repoCache = new Map<string, Promise<Repo | null>>()
 ): Promise<Map<string, { issue: Issue; repo: Repo | null; statusKnown: boolean }>> {
 	// shortcut: requireRelay throws only if the query failed AND returned nothing, so after a partial failure ids that did not arrive count as missing; upgrade when per-relay results are needed.
-	const events = await query({ kinds: [ISSUE], ids }, { relays: hintRelays(relays), requireRelay: true });
+	const events = (await query({ kinds: TRACKER_KINDS, ids }, { relays: hintRelays(relays), requireRelay: true })).filter(isTrackable);
 	const withRepo = await Promise.all(
 		events.map(async (e) => {
 			const coords = tagValues(e, 'a').filter((a) => splitCoord(a));
@@ -307,7 +339,8 @@ export function issueUrl(issue: Pick<Issue, 'id' | 'repo'> & Partial<Issue>): st
 	const coord = splitCoord(issue.repo);
 	if (!coord || !/^[0-9a-f]{64}$/.test(issue.id)) return '';
 	const { pubkey, identifier } = coord;
-	return `https://gitworkshop.dev/${nip19.npubEncode(pubkey)}/${encodeURIComponent(identifier)}/issues/${nip19.neventEncode({ id: issue.id, author: issue.pubkey })}`;
+	const path = issue.kind === PR || issue.kind === PATCH ? 'prs' : 'issues';
+	return `https://gitworkshop.dev/${nip19.npubEncode(pubkey)}/${encodeURIComponent(identifier)}/${path}/${nip19.neventEncode({ id: issue.id, author: issue.pubkey })}`;
 }
 
 /** Opens a new issue (kind 1621) on `repo`, on its relays; rejects when no relay accepts it. */

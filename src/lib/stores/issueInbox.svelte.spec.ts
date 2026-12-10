@@ -7,7 +7,7 @@ import { activeRepoFilter, issueInbox, unplaced } from './issueInbox.svelte';
 vi.mock('$lib/nostr/gitIssues', () => ({
 	loadRepo: vi.fn(),
 	loadIssues: vi.fn(),
-	ISSUE: 1621,
+	TRACKER_KINDS: [1621, 1618, 1617],
 	repoCoords: (r: any) => [r.coord, ...r.trusted.map((pk: string) => `t:${pk}`)],
 	STATUS_BY_KIND: { 1630: 'open', 1631: 'resolved', 1632: 'closed', 1633: 'draft' }
 }));
@@ -96,7 +96,7 @@ describe('issueInbox', () => {
 		const [filters, onEvent, relays] = vi.mocked(liveEvents).mock.calls[0] as any;
 		expect(relays).toEqual(['wss://a']);
 		expect(filters).toEqual([
-			expect.objectContaining({ kinds: [1621], '#a': ['a'] }),
+			expect.objectContaining({ kinds: [1621, 1618, 1617], '#a': ['a'] }),
 			expect.objectContaining({ kinds: [1630, 1631, 1632, 1633], '#a': ['a'] })
 		]);
 		vi.useFakeTimers();

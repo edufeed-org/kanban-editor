@@ -8,7 +8,7 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
-- Git-Tracker: Tracker-Karten aktualisieren sich live (Status, Labels, Zuweisungen). Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-10---git-tracker-live-prs-reviewer-glocke).
+- Git-Tracker: Tracker-Karten aktualisieren sich live (Status, Labels, Zuweisungen). Pull Requests und Root-Patches lassen sich wie Issues als Karten aufs Board legen. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-10---git-tracker-live-prs-reviewer-glocke).
 
 - Issue-Zuweisungen: Issue-Karten zeigen, wem das Issue zugewiesen ist; Repo-Maintainer weisen im Karten-Dialog zu ("Zuweisen"). Gespeichert als NIP-32-Rollen-Event (Kind 1985, `L role`) nach dem Wiki-Artikel `edufeed-git-assignees-reviewers`. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-09---issue-zuweisungen).
 

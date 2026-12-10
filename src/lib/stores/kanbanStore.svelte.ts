@@ -1,4 +1,4 @@
-import { ISSUE, loadIssuesById, loadRepo, publishAssignees, type Issue, type Repo } from '$lib/nostr/gitIssues';
+import { loadIssuesById, loadRepo, publishAssignees, type Issue, type Repo } from '$lib/nostr/gitIssues';
 import { issueInbox } from './issueInbox.svelte';
 import { trackerCardId } from '$lib/utils/nostrEvents';
 import { Board, type RepoLink, type Column, type CardProps, type ColumnProps, type BoardProps } from '../classes/BoardModel.js';
@@ -1765,7 +1765,7 @@ export class BoardStore {
         const relay = repo?.relays.find(r => !defaultRelays().includes(r));
         column.addCard({
             id, heading: issue.subject, content: issue.body, labels: issue.labels, author, authorName: authorName || undefined,
-            tracked: { kind: ISSUE, eventId: issue.id, relay, repo: issue.repo, repoName: repo?.name, author: issue.pubkey, status: issue.status, assignees: issue.assignees, maintainers: repo?.trusted }
+            tracked: { kind: issue.kind, eventId: issue.id, relay, repo: issue.repo, repoName: repo?.name, author: issue.pubkey, status: issue.status, assignees: issue.assignees, maintainers: repo?.trusted }
         });
         this.board.updateLastAccessed();
         this.triggerUpdate();

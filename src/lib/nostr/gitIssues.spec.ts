@@ -8,7 +8,7 @@ vi.mock('./pool', async () => ({
 	hintRelays: (await vi.importActual<typeof import('./pool')>('./pool')).hintRelays
 }));
 
-import { parseRepoRef, resolveStatus, loadRepo, loadIssues, loadIssuesById, issueUrl, loadUserRepos, GIT_FALLBACK_RELAY, publishIssue, issueParticipants, resolveAssignees, publishAssignees } from './gitIssues';
+import { parseRepoRef, resolveStatus, loadRepo, loadIssues, loadIssuesById, issueUrl, loadUserRepos, GIT_FALLBACK_RELAY, publishIssue, issueParticipants, resolveAssignees, publishAssignees, subjectOf, bodyOf, statusLabel } from './gitIssues';
 
 const PK = 'a'.repeat(64);
 const NPUB = nip19.npubEncode(PK);
@@ -79,8 +79,37 @@ describe('loadIssues', () => {
 		const issue = ev({ kind: 1621, id: 'i1', content: 'body', tags: [['subject', 'Bug'], ['t', 'ui'], ['t', 'x']] });
 		h.query.mockResolvedValueOnce([issue]).mockResolvedValueOnce([ev({ kind: 1631, pubkey: 'm1', tags: [['e', 'i1']] })]);
 		const issues = await loadIssues(repo);
-		expect(h.query.mock.calls[0]).toEqual([{ kinds: [1621], '#a': [`30617:${PK}:kb`, '30617:m1:kb'] }, { relays: ['wss://a'] }]);
-		expect(issues).toEqual([{ id: 'i1', pubkey: PK, subject: 'Bug', body: 'body', labels: ['ui', 'x'], assignees: [], repo: repo.coord, createdAt: 1, status: 'resolved' }]);
+		expect(h.query.mock.calls[0]).toEqual([{ kinds: [1621, 1618, 1617], '#a': [`30617:${PK}:kb`, '30617:m1:kb'] }, { relays: ['wss://a'] }]);
+		expect(issues).toEqual([{ id: 'i1', pubkey: PK, subject: 'Bug', body: 'body', labels: ['ui', 'x'], assignees: [], repo: repo.coord, createdAt: 1, status: 'resolved', kind: 1621 }]);
+	});
+	it('loadIssues ignores non-root patches and reads PRs', async () => {
+		const repo = { coord: `30617:${PK}:kb`, name: 'K', relays: ['wss://a'], trusted: [PK] };
+		h.query
+			.mockResolvedValueOnce([
+				ev({ kind: 1618, id: 'pr', tags: [['subject', 'Add X']], content: 'desc' }),
+				ev({ kind: 1617, id: 'root', tags: [['t', 'root']], content: 'Subject: [PATCH] Fix\n\nwhy\n---\n f | 1 +' }),
+				ev({ kind: 1617, id: 'follow', content: 'Subject: [PATCH 2/2] More' })
+			])
+			.mockResolvedValueOnce([]);
+		const issues = await loadIssues(repo);
+		expect(issues.map((i) => [i.id, i.kind, i.subject])).toEqual([['pr', 1618, 'Add X'], ['root', 1617, 'Fix']]);
+	});
+});
+
+describe('subjectOf / bodyOf', () => {
+	const patch = ev({ kind: 1617, content: 'From abc\nSubject: [PATCH 1/3] Fix the thing\n\nBody text\n---\n file | 1 +' });
+	it('subjectOf reads Subject: of a format-patch', () => expect(subjectOf(patch)).toBe('Fix the thing'));
+	it('bodyOf gives the commit message, not the diff', () => expect(bodyOf(patch)).toBe('Body text'));
+	it('a patch without Subject: is "Patch"', () => expect(subjectOf(ev({ kind: 1617, content: 'diff --git a b' }))).toBe('Patch'));
+	it('the subject tag wins', () => expect(subjectOf(ev({ kind: 1617, tags: [['subject', 'S']], content: 'Subject: x' }))).toBe('S'));
+});
+
+describe('statusLabel', () => {
+	it('says gemergt for a resolved PR or patch, erledigt for an issue', () => {
+		expect(statusLabel('resolved', 1618)).toBe('gemergt');
+		expect(statusLabel('resolved', 1617)).toBe('gemergt');
+		expect(statusLabel('resolved', 1621)).toBe('erledigt');
+		expect(statusLabel('closed', 1618)).toBe('geschlossen');
 	});
 });
 
@@ -175,13 +204,19 @@ describe('loadIssuesById', () => {
 	// answers by kind, so the order of parallel queries does not matter
 	const relay = (r: { issues?: NostrEvent[]; repos?: NostrEvent[]; status?: NostrEvent[] | Error }) =>
 		h.query.mockImplementation(async (f: any) => {
-			if (f.kinds[0] === 1621) return r.issues ?? [];
+			if (f.kinds[0] === 1621) return (r.issues ?? []).filter((e) => f.kinds.includes(e.kind));
 			if (f.kinds[0] === 30617) return (r.repos ?? []).filter((e) => e.pubkey === f.authors[0]);
 			if (r.status instanceof Error) throw r.status;
 			return r.status ?? [];
 		});
 	const st = (kind: number, pubkey: string, created_at = 2) => ev({ kind, pubkey, created_at, id: `${kind}${pubkey}`, tags: [['e', 'i1']] });
 
+	it('loadIssuesById reads PRs', async () => {
+		relay({ issues: [ev({ kind: 1618, id: 'i1', tags: [['a', coord], ['subject', 'P']] })], repos: [ev({ kind: 30617, tags: [['d', 'kb']] })] });
+		const r = (await loadIssuesById(['i1'], ['wss://a'])).get('i1');
+		expect(r?.issue).toMatchObject({ kind: 1618, subject: 'P' });
+		expect(h.query.mock.calls.find((c: any) => c[0].ids)?.[0].kinds).toEqual([1621, 1618, 1617]);
+	});
 	it('returns an empty map when not found', async () => {
 		relay({});
 		expect((await loadIssuesById(['i1'], ['wss://a'])).size).toBe(0);
@@ -244,6 +279,10 @@ describe('issueUrl', () => {
 	it('builds a gitworkshop link', () => {
 		const url = issueUrl({ id: 'b'.repeat(64), pubkey: PK, subject: '', body: '', labels: [], repo: `30617:${PK}:kb`, createdAt: 1, status: 'open' });
 		expect(url).toMatch(new RegExp(`^https://gitworkshop.dev/${NPUB}/kb/issues/nevent1`));
+	});
+	it('issueUrl of a PR uses /prs/', () => {
+		expect(issueUrl({ id: 'b'.repeat(64), repo: `30617:${PK}:kb`, kind: 1618 })).toMatch(new RegExp(`/kb/prs/nevent1`));
+		expect(issueUrl({ id: 'b'.repeat(64), repo: `30617:${PK}:kb`, kind: 1617 })).toMatch(new RegExp(`/kb/prs/nevent1`));
 	});
 	it('returns an empty string for an invalid coordinate or id and encodes the identifier', () => {
 		const base = { pubkey: PK, subject: '', body: '', labels: [], createdAt: 1, status: 'open' as const };

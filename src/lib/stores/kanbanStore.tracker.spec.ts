@@ -21,7 +21,7 @@ vi.mock('./syncManager.svelte', async (orig) => ({
 
 const EID = 'a'.repeat(64);
 const issue = (over: object = {}) => ({
-	issue: { id: EID, pubkey: 'p', subject: 'New', body: 'Body', labels: ['bug'], repo: '30617:p:kb', createdAt: 1, status: 'closed', ...over },
+	issue: { id: EID, pubkey: 'p', subject: 'New', body: 'Body', labels: ['bug'], repo: '30617:p:kb', createdAt: 1, status: 'closed', kind: 1621, ...over },
 	repo: { coord: '30617:p:kb', name: 'Kanban', relays: [], trusted: [] },
 	statusKnown: true
 });
@@ -234,7 +234,7 @@ describe('BoardStore: tracker cards', () => {
 	describe('repo links and placeIssue', () => {
 		const OWNER = 'a'.repeat(64);
 		const OTHER = 'b'.repeat(64);
-		const iss = (over: object = {}) => ({ id: 'c'.repeat(64), pubkey: 'p', subject: 'Bug', body: 'Text', labels: ['bug'], repo: '30617:p:kb', createdAt: 5, status: 'open' as const, ...over });
+		const iss = (over: object = {}) => ({ id: 'c'.repeat(64), pubkey: 'p', subject: 'Bug', body: 'Text', labels: ['bug'], repo: '30617:p:kb', createdAt: 5, status: 'open' as const, kind: 1621, ...over });
 		let publishCard: any;
 		const cardIds = () => (store as any).board.columns.flatMap((c: any) => c.cards.map((k: any) => k.id));
 

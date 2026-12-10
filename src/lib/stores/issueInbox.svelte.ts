@@ -1,4 +1,4 @@
-import { loadIssues, loadRepo, repoCoords, ISSUE, STATUS_BY_KIND, type Issue, type Repo } from '$lib/nostr/gitIssues';
+import { loadIssues, loadRepo, repoCoords, TRACKER_KINDS, STATUS_BY_KIND, type Issue, type Repo } from '$lib/nostr/gitIssues';
 import type { RepoLink } from '$lib/classes/BoardModel';
 import { liveEvents } from './boardstore/nostr/subscriptions';
 import { boardStore } from './kanbanStore.svelte';
@@ -82,7 +82,7 @@ class IssueInbox {
 			if (!l) continue;
 			const { repo } = l;
 			const filters = [
-				{ kinds: [ISSUE], '#a': repoCoords(repo), since },
+				{ kinds: TRACKER_KINDS, '#a': repoCoords(repo), since },
 				{ kinds: Object.keys(STATUS_BY_KIND).map(Number), '#a': repoCoords(repo), since }
 			];
 			this.subs.push(liveEvents(filters, () => this.reloadSoon(repo, run), repo.relays));

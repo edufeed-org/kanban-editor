@@ -5,7 +5,8 @@ import {
     boardToNostrEvent,
     nostrEventToBoard,
     cardToNostrEvent, 
-    createCommentEvent, 
+    createCommentEvent,
+    createIssueCommentEvent, 
     nostrEventToCard,
     createBoardNaddr,
     resolveAuthorIdentifier,
@@ -727,6 +728,25 @@ describe('issue tracker cards', () => {
         expect(other.isTracker).toBe(true);
         expect(noE.tracked).toBeUndefined();
         expect(noE.isTracker).toBe(true);
+    });
+    it('parses k=1618 and k=1617 tracker cards', () => {
+        const base = { id: 'x', pubkey: 'pk', kind: 30302, created_at: 1, content: '', sig: '' };
+        expect(nostrEventToCard({ ...base, tags: [['d', 'c'], ['k', '1618'], ['e', HEX]] }).tracked).toEqual({ kind: 1618, eventId: HEX });
+        expect(nostrEventToCard({ ...base, tags: [['d', 'c'], ['k', '1617'], ['e', HEX]] }).tracked).toEqual({ kind: 1617, eventId: HEX });
+    });
+    it('ignores k=30023 cards as trackers', () => {
+        const base = { id: 'x', pubkey: 'pk', kind: 30302, created_at: 1, content: '', sig: '' };
+        expect(nostrEventToCard({ ...base, tags: [['d', 'c'], ['k', '30023'], ['e', HEX]] }).tracked).toBeUndefined();
+    });
+    it('alt says Pull request for a 1618 card', () => {
+        const card = new Card({ id: 'c1', heading: 'Add', tracked: { kind: 1618, eventId: HEX } });
+        expect(cardToNostrEvent(card, 'Todo', 0, '30301:pk:b1').tags).toContainEqual(['alt', 'Pull request: Add']);
+    });
+    it('createIssueCommentEvent sets K/k to the tracked kind', () => {
+        const e = createIssueCommentEvent('hi', { eventId: HEX, kind: 1618 });
+        expect(e.tags).toContainEqual(['K', '1618']);
+        expect(e.tags).toContainEqual(['k', '1618']);
+        expect(createIssueCommentEvent('hi', { eventId: HEX }).tags).toContainEqual(['K', '1621']);
     });
     it('no tracked for a non-hex e value', () => {
         const base = { id: 'x', pubkey: 'pk', kind: 30302, created_at: 1, content: '', sig: '' };
