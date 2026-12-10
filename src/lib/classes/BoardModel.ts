@@ -20,6 +20,7 @@ export interface TrackedRef {
     author?: string; // hex pubkey of the issue opener, filled when the issue was read
     status?: IssueStatus;
     assignees?: string[]; // hex pubkeys, filled when the issue was read (local only, like status)
+    reviewers?: string[]; // hex pubkeys, PRs and patches only (local only)
     maintainers?: string[]; // repo owner + maintainers, who may change the assignees
     unreachable?: boolean;
 }

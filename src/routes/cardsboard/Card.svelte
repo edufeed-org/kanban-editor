@@ -14,6 +14,7 @@
 	import MessageSquareIcon from "@lucide/svelte/icons/message-square";
 	import LinkIcon from "@lucide/svelte/icons/link";
 	import UserCheckIcon from "@lucide/svelte/icons/user-check";
+	import EyeIcon from "@lucide/svelte/icons/eye";
 
 	let {
 		card,
@@ -532,6 +533,22 @@
 
 </script>
 
+{#snippet people(list: string[], label: string, Icon: typeof UserCheckIcon)}
+	{#if list.length}
+		<div class="flex items-center gap-1" aria-label="{label}: {list.length}" title={label}>
+			<Icon class="h-3 w-3 text-muted-foreground" />
+			<div class="flex items-center -space-x-2">
+				{#each list.slice(0, 3) as pk (pk)}
+					<UserAvatar pubkey={pk} class="h-6 w-6" />
+				{/each}
+			</div>
+			{#if list.length > 3}
+				<span class="pl-1 text-xs text-muted-foreground">+{list.length - 3}</span>
+			{/if}
+		</div>
+	{/if}
+{/snippet}
+
 <!-- Wichtig: Äußerer Container mit dndzone-kompatiblem Markup -->
 <Card.Root
 	class="card p-1 transition-all duration-200 cursor-pointer border border-border shadow-[3px_3px_5px_rgba(0,0,0,0.12)] hover:shadow-[3px_3px_7px_rgba(0,0,0,0.24)] {isLongPress ? 'ring-2 ring-primary scale-[1.02]' : ''}"
@@ -652,17 +669,10 @@
 						{/if}
 					</div>
 				{/if}
-				{#if localTracked?.assignees?.length}
-					<div class="mt-2 flex items-center gap-1" aria-label="Zugewiesen: {localTracked.assignees.length}" title="Zugewiesen">
-						<UserCheckIcon class="h-3 w-3 text-muted-foreground" />
-						<div class="flex items-center -space-x-2">
-							{#each localTracked.assignees.slice(0, 3) as pk (pk)}
-								<UserAvatar pubkey={pk} class="h-6 w-6" />
-							{/each}
-						</div>
-						{#if localTracked.assignees.length > 3}
-							<span class="pl-1 text-xs text-muted-foreground">+{localTracked.assignees.length - 3}</span>
-						{/if}
+				{#if localTracked?.assignees?.length || localTracked?.reviewers?.length}
+					<div class="mt-2 flex items-center gap-3">
+						{@render people(localTracked.assignees ?? [], 'Zugewiesen', UserCheckIcon)}
+						{@render people(localTracked.reviewers ?? [], 'Review', EyeIcon)}
 					</div>
 				{/if}
 			</div>
