@@ -39,8 +39,8 @@ describe('bellFilters', () => {
 	it('bellFilters adds #E and #e filters for role roots', () => {
 		const f = bellFilters(ME, [ROOT], 99);
 		expect(f).toHaveLength(5);
-		expect(f[3]).toEqual({ kinds: [1111], '#E': [ROOT], since: 99 });
-		expect(f[4]).toEqual({ kinds: [1619, 1630, 1631, 1632, 1633], '#e': [ROOT], since: 99 });
+		expect(f[3]).toEqual({ kinds: [1111, 1619], '#E': [ROOT], since: 99 });
+		expect(f[4]).toEqual({ kinds: [1985, 1630, 1631, 1632, 1633], '#e': [ROOT], since: 99 });
 		expect(f[0]).toMatchObject({ since: 99 });
 		expect(f[0]).not.toHaveProperty('limit');
 	});
@@ -51,6 +51,9 @@ describe('rootIdOf', () => {
 		expect(rootIdOf(ev({ kind: 1111, tags: [['E', ROOT], ['e', 'x']] }))).toBe(ROOT);
 		expect(rootIdOf(ev({ kind: 1631, tags: [['e', ROOT]] }))).toBe(ROOT);
 		expect(rootIdOf(pr)).toBe(ROOT);
+	});
+	it('reads E of a PR update (ngit tags 1619 with E/P only)', () => {
+		expect(rootIdOf(ev({ kind: 1619, tags: [['E', ROOT], ['P', ME]] }))).toBe(ROOT);
 	});
 });
 
@@ -77,7 +80,15 @@ describe('classify', () => {
 		expect(classify(newPr, ctx({ root: newPr, repo: null }))).toBeNull();
 	});
 	it("classify: 1619 is 'commits'", () => {
-		expect(classify(ev({ kind: 1619, tags: [['e', ROOT]] }), ctx())).toBe('commits');
+		expect(classify(ev({ kind: 1619, pubkey: M, tags: [['E', ROOT]] }), ctx())).toBe('commits');
+	});
+	it('classify: 1619 from a stranger is null', () => {
+		expect(classify(ev({ kind: 1619, pubkey: X, tags: [['E', ROOT]] }), ctx())).toBeNull();
+	});
+	it('classify drops a stranger role event even while I am in the current list', () => {
+		const valid = role(M, 'assignee', [ME], 10);
+		const spam = role(X, 'assignee', [ME], 20);
+		expect(classify(spam, ctx({ roleEvents: [valid, spam] }))).toBeNull();
 	});
 	it("classify: 1631 by the author on a PR is 'merged'", () => {
 		const other = ev({ id: ROOT, kind: 1618, pubkey: X, tags: [['a', COORD]] });

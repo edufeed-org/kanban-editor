@@ -40,7 +40,8 @@ export function bellFilters(me: string, roleRoots: string[], since?: number): Fi
 		{ kinds: [ISSUE, PR, PATCH, PR_UPDATE, ...STATUS_KINDS], '#p': [me] },
 		{ kinds: [LABEL], '#p': [me], '#L': ['role'] }
 	];
-	if (roleRoots.length) filters.push({ kinds: [COMMENT], '#E': roleRoots }, { kinds: [PR_UPDATE, ...STATUS_KINDS], '#e': roleRoots });
+	// ngit tags PR updates with E/P only; role events in #e also bring the list that removes me
+	if (roleRoots.length) filters.push({ kinds: [COMMENT, PR_UPDATE], '#E': roleRoots }, { kinds: [LABEL, ...STATUS_KINDS], '#e': roleRoots });
 	return filters.map((f) => (since === undefined ? { ...f, limit: INITIAL_LIMIT } : { ...f, since }));
 }
 
@@ -48,7 +49,7 @@ const first = (e: NostrEvent, name: string) => e.tags.find((t) => t[0] === name 
 
 /** The issue/PR/patch an event belongs to. */
 export function rootIdOf(e: NostrEvent): string | undefined {
-	if (e.kind === COMMENT) return first(e, 'E');
+	if (e.kind === COMMENT || e.kind === PR_UPDATE) return first(e, 'E');
 	if (isTrackable(e)) return e.id;
 	return first(e, 'e');
 }
@@ -60,15 +61,16 @@ export function classify(e: NostrEvent, { me, root, repo, roleEvents }: Ctx): Re
 	if (e.pubkey === me) return null;
 	const trusted = repo?.trusted ?? [];
 	const roles = (events: NostrEvent[]) => resolveRoles(root, events, trusted);
-	if (e.kind in STATUS_REASON) return e.pubkey === root.pubkey || trusted.includes(e.pubkey) ? STATUS_REASON[e.kind] : null;
-	if (e.kind === PR_UPDATE) return 'commits';
+	const authorOrMaintainer = e.pubkey === root.pubkey || trusted.includes(e.pubkey);
+	if (e.kind in STATUS_REASON) return authorOrMaintainer ? STATUS_REASON[e.kind] : null;
+	if (e.kind === PR_UPDATE) return authorOrMaintainer ? 'commits' : null;
 	if (e.kind === LABEL) {
 		const role = e.tags.find((t) => t[0] === 'l' && t[2] === 'role')?.[1] as Role | undefined;
 		if (role !== 'assignee' && role !== 'reviewer') return null;
-		const current = roles([...roleEvents.filter((r) => r.id !== e.id), e]);
-		const list = role === 'assignee' ? current.assignees : current.reviewers;
-		const tagsMe = e.tags.some((t) => t[0] === 'p' && t[1] === me);
-		return tagsMe && list.includes(me) ? (role === 'assignee' ? 'assigned' : 'review') : null;
+		const pick = (r: { assignees: string[]; reviewers: string[] }) => (role === 'assignee' ? r.assignees : r.reviewers);
+		// e itself must be a valid list naming me (a stranger's copy is not), and still be current
+		const valid = pick(roles([e])).includes(me);
+		return valid && pick(roles([...roleEvents.filter((r) => r.id !== e.id), e])).includes(me) ? (role === 'assignee' ? 'assigned' : 'review') : null;
 	}
 	// anyone can tag me in an issue with a made-up repo: only repos I own or maintain count
 	if (e.id === root.id) return repo && trusted.includes(me) ? 'new' : null;

@@ -22,8 +22,8 @@ describe('trackerLive', () => {
 	});
 	afterEach(() => vi.useRealTimers());
 
-	it('trackedFilter has status, label and PR-update kinds', () => {
-		expect(trackedFilter([A], 5)).toEqual({ kinds: [1630, 1631, 1632, 1633, 1985, 1619], '#e': [A], since: 5 });
+	it('trackedFilter has status and label kinds', () => {
+		expect(trackedFilter([A], 5)).toEqual({ kinds: [1630, 1631, 1632, 1633, 1985], '#e': [A], since: 5 });
 	});
 
 	it('subscribes once per watch with #e of all tracked ids on card relays plus repo relays', () => {

@@ -82,6 +82,28 @@ describe('notificationStore', () => {
 		expect(unsub).toHaveBeenCalled();
 	});
 
+	it('a new issue in my repo that arrives as a bell event shows as new', async () => {
+		vi.mocked(loadRepo).mockResolvedValue({ ...repo, trusted: [M, ME] });
+		const fresh = ev({ kind: 1621, pubkey: 'c'.repeat(64), tags: [['a', COORD], ['p', ME], ['subject', 'Neu']] });
+		relays([fresh], []);
+		await store.start(ME);
+		expect(store.entries).toHaveLength(1);
+		expect(store.entries[0]).toMatchObject({ rootId: fresh.id, reason: 'new', repoName: 'KB' });
+	});
+
+	it('unassignment drops the role thread', async () => {
+		relays([assign]);
+		await store.start(ME);
+		const sub = vi.mocked(liveEvents).mock.calls.at(-1) as any;
+		expect(sub[0]).toEqual(expect.arrayContaining([expect.objectContaining({ '#E': [ROOT] })]));
+		const cleared = ev({ kind: 1985, created_at: 20, tags: [['L', 'role'], ['l', 'assignee', 'role'], ['e', ROOT]] });
+		await sub[1](cleared);
+		await flush();
+		const last = vi.mocked(liveEvents).mock.calls.at(-1) as any;
+		expect(last[0].some((f: any) => f['#E'])).toBe(false);
+		expect(store.entries).toEqual([]);
+	});
+
 	it('an entry whose root cannot be loaded is hidden', async () => {
 		relays([assign], []);
 		await store.start(ME);

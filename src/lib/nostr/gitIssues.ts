@@ -17,11 +17,10 @@ export const STATUS_BY_KIND: Record<number, IssueStatus> = {
 	1633: 'draft'
 };
 const LABEL = 1985; // NIP-32: labels added after the issue was opened
-const PR_UPDATE = 1619;
 
-/** Live filter for everything that changes a tracker card after it was read: status, labels and roles, PR updates. */
+/** Live filter for everything that changes a tracker card after it was read: status, labels and roles. */
 export const trackedFilter = (ids: string[], since: number) => ({
-	kinds: [...Object.keys(STATUS_BY_KIND).map(Number), LABEL, PR_UPDATE],
+	kinds: [...Object.keys(STATUS_BY_KIND).map(Number), LABEL],
 	'#e': ids,
 	since
 });

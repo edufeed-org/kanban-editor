@@ -122,9 +122,13 @@ export class NotificationStore {
 	private async ingest(incoming: NostrEvent[], run: number): Promise<void> {
 		const fresh = incoming.filter((e) => !this.events.has(e.id));
 		if (!fresh.length) return;
+		const arrived: string[] = []; // roots that came in as events themselves: they need their repo and roles too
 		for (const e of fresh) {
 			this.events.set(e.id, e);
-			if (isTrackable(e)) this.roots.set(e.id, e);
+			if (isTrackable(e) && !this.roots.has(e.id)) {
+				this.roots.set(e.id, e);
+				arrived.push(e.id);
+			}
 		}
 		const missing = [...new Set(fresh.map(rootIdOf).filter((id): id is string => !!id && !this.roots.has(id)))];
 		if (missing.length) {
@@ -135,14 +139,14 @@ export class NotificationStore {
 				this.roots.set(id, root ?? null);
 			}
 		}
-		const coords = [...new Set(missing.map((id) => this.roots.get(id)).flatMap((r) => (r ? [repoCoordOf(r)] : [])))].filter(
+		const newRoots = [...arrived, ...missing].filter((id) => this.roots.get(id));
+		const coords = [...new Set(newRoots.map((id) => this.roots.get(id)).flatMap((r) => (r ? [repoCoordOf(r)] : [])))].filter(
 			(c): c is string => !!c && !this.repos.has(c)
 		);
 		const loaded = await Promise.all(coords.map((coord) => loadRepo({ coord }, this.relays).catch(() => null)));
 		if (run !== this.run) return;
 		coords.forEach((c, i) => this.repos.set(c, loaded[i]));
 		// role lists of new roots, so an assignment is judged against the newest list, not just the one that tagged me
-		const newRoots = missing.filter((id) => this.roots.get(id));
 		const roles = newRoots.length ? await query({ kinds: [1985], '#e': newRoots }, { relays: this.relays }).catch(() => []) : [];
 		if (run !== this.run) return;
 		for (const e of [...roles, ...fresh.filter((x) => x.kind === 1985)]) {
