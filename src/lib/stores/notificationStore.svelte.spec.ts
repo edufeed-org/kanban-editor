@@ -104,7 +104,7 @@ describe('notificationStore', () => {
 		expect(store.entries).toEqual([]);
 	});
 
-	it('keeps at most maxEvents events, dropping the oldest', async () => {
+	it('keeps at most maxEvents events, dropping the earliest arrivals', async () => {
 		expect(store.maxEvents).toBe(1000);
 		store.maxEvents = 5;
 		relays([]);
@@ -114,6 +114,23 @@ describe('notificationStore', () => {
 		for (let i = 0; i < 8; i++) await onEvent(ev({ kind: 1111, created_at: 100 + i, tags: [['E', ROOT], ['p', ME]] }));
 		expect((store as any).events.size).toBe(5);
 		expect(Math.min(...[...(store as any).events.values()].map((e: NostrEvent) => e.created_at))).toBe(103);
+	});
+
+	it('spam cannot evict an accepted event', async () => {
+		store.maxEvents = 3;
+		relays([assign]);
+		await store.start(ME);
+		const onEvent = (vi.mocked(liveEvents).mock.calls.at(-1) as any)[1];
+		const theirs = ev({ id: 'f'.repeat(64), kind: 1621, pubkey: 'c'.repeat(64), tags: [['a', COORD]] });
+		relays([], [theirs], []);
+		for (let i = 0; i < 6; i++) await onEvent(ev({ kind: 1111, pubkey: 'c'.repeat(64), created_at: 9_999_999 + i, tags: [['E', theirs.id]] }));
+		expect(store.entries.map((e) => e.reason)).toEqual(['assigned']);
+	});
+
+	it('drops events dated far in the future', async () => {
+		relays([ev({ kind: 1111, created_at: Math.floor(Date.now() / 1000) + 86400, tags: [['E', ROOT], ['p', ME]] })]);
+		await store.start(ME);
+		expect(store.entries).toEqual([]);
 	});
 
 	it('a resubscribe asks only for events since shortly before it', async () => {

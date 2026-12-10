@@ -113,11 +113,18 @@ export const markRead = (s: ReadState, entry: Entry): ReadState => ({
 	ri: [...new Set([...s.ri, ...entry.events.filter((x) => x.at > s.rb).map((x) => x.id)])].slice(-500)
 });
 
-/** Up to now, and up to the newest shown event in case a relay sent one dated ahead of this clock. */
-export const markAllRead = (_s: ReadState, now: number, entries: Entry[] = []): ReadState => ({
-	rb: Math.max(now, ...entries.flatMap((e) => e.events.map((x) => x.at))),
-	ri: []
-});
+/** Events may be dated at most this far ahead of the local clock (created_at is set by the author). */
+export const MAX_SKEW = 600;
+
+/**
+ * Everything shown is read. The cursor moves to now (at most MAX_SKEW ahead for a slightly fast sender); events dated
+ * further ahead are marked read by id, so a forged far-future timestamp cannot hide later real activity.
+ */
+export const markAllRead = (_s: ReadState, now: number, entries: Entry[] = []): ReadState => {
+	const ats = entries.flatMap((e) => e.events);
+	const rb = Math.min(now + MAX_SKEW, Math.max(now, ...ats.map((x) => x.at)));
+	return { rb, ri: ats.filter((x) => x.at > rb).map((x) => x.id) };
+};
 
 const storageKey = (pubkey: string) => `kanban-notifications:${pubkey}`;
 const EMPTY: ReadState = { rb: 0, ri: [] };

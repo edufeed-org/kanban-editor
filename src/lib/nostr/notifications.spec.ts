@@ -124,6 +124,14 @@ describe('groupEntries and read state', () => {
 		const [entry] = groupEntries([item(50, 'comment')]);
 		expect(isUnread(entry, markAllRead({ rb: 0, ri: [] }, 6, [entry]))).toBe(false);
 	});
+	it('a far-future event cannot push the read cursor past the clock skew', () => {
+		const [forged] = groupEntries([item(10_000_000, 'comment', 'forged')]);
+		const s = markAllRead({ rb: 0, ri: [] }, 1000, [forged]);
+		expect(s.rb).toBeLessThanOrEqual(1600);
+		expect(isUnread(forged, s)).toBe(false);
+		const [later] = groupEntries([item(2000, 'comment', 'real')]);
+		expect(isUnread(later, s)).toBe(true);
+	});
 	it('markAllRead clears', () => {
 		const [entry] = groupEntries([item(5, 'comment')]);
 		expect(isUnread(entry, markAllRead({ rb: 0, ri: ['x'] }, 6))).toBe(false);

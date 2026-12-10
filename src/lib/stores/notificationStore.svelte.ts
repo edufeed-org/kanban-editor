@@ -11,6 +11,7 @@ import {
 	markRead,
 	rootIdOf,
 	saveReadState,
+	MAX_SKEW,
 	type Entry,
 	type ReadState
 } from '$lib/nostr/notifications';
@@ -124,7 +125,7 @@ export class NotificationStore {
 	}
 
 	private async ingest(incoming: NostrEvent[], run: number): Promise<void> {
-		const fresh = incoming.filter((e) => !this.events.has(e.id));
+		const fresh = incoming.filter((e) => !this.events.has(e.id) && e.created_at <= now() + MAX_SKEW);
 		if (!fresh.length) return;
 		const arrived: string[] = []; // roots that came in as events themselves: they need their repo and roles too
 		for (const e of fresh) {
@@ -160,17 +161,20 @@ export class NotificationStore {
 			if (!list.some((x) => x.id === e.id)) this.roleEvents.set(root, [...list, e]);
 		}
 		this.prune();
-		this.regroup();
 	}
 
+	/** Regroups, then evicts over maxEvents in arrival order, events the bell rejected first (spam cannot push out real entries). */
 	private prune(): void {
+		const accepted = this.regroup();
 		const over = this.events.size - this.maxEvents;
 		if (over <= 0) return;
-		const oldest = [...this.events.values()].sort((a, b) => a.created_at - b.created_at).slice(0, over);
-		for (const e of oldest) this.events.delete(e.id);
+		const ids = [...this.events.keys()]; // Map order = arrival order, not the author-set created_at
+		const victims = [...ids.filter((id) => !accepted.has(id)), ...ids.filter((id) => accepted.has(id))].slice(0, over);
+		for (const id of victims) this.events.delete(id);
+		if (victims.some((id) => accepted.has(id))) this.regroup();
 	}
 
-	private regroup(): void {
+	private regroup(): Set<string> {
 		const items = [...this.events.values()].flatMap((e) => {
 			const id = rootIdOf(e);
 			const root = id ? this.roots.get(id) : null;
@@ -180,6 +184,7 @@ export class NotificationStore {
 			return reason ? [{ e, reason, root, repo }] : [];
 		});
 		this.entries = groupEntries(items);
+		return new Set(items.map((i) => i.e.id));
 	}
 }
 
