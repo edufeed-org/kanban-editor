@@ -9,7 +9,8 @@
 	import MarkdownRenderer from '$lib/components/ui/markdown-renderer/MarkdownRenderer.svelte';
 	import { authStore } from '$lib/stores/authStore.svelte.js';
 	import UserAvatar from '$lib/components/UserAvatar.svelte';
-	import { issueParticipants } from '$lib/nostr/gitIssues';
+	import { issueParticipants, statusLabel, ISSUE } from '$lib/nostr/gitIssues';
+	import GitPullRequestIcon from "@lucide/svelte/icons/git-pull-request";
 	import MessageSquareIcon from "@lucide/svelte/icons/message-square";
 	import LinkIcon from "@lucide/svelte/icons/link";
 	import UserCheckIcon from "@lucide/svelte/icons/user-check";
@@ -26,7 +27,6 @@
 		readOnly?: boolean;
 	} = $props();
 
-	const STATUS_LABEL = { open: 'offen', draft: 'Entwurf', resolved: 'erledigt', closed: 'geschlossen' } as const;
 
 	let showModal = $state(false);
 	let showSidebar = $state(false);
@@ -596,13 +596,16 @@
 				<!-- Card Title mit Comment Badge -->
 				{#if localTracked}
 					<div class="flex items-center gap-2 pb-1 text-xs text-muted-foreground">
+						{#if localTracked.kind !== ISSUE}
+							<GitPullRequestIcon class="h-3 w-3 shrink-0" aria-label="Pull Request" />
+						{/if}
 						<span class="truncate">
 							{localTracked.repoName ?? ''}{#if localTracked.author}{' · ' + authStore.getDisplayNameForPubkey(localTracked.author)}{/if}
 						</span>
 						{#if localTracked.unreachable}
-							<span>Issue nicht erreichbar</span>
+							<span>{localTracked.kind === ISSUE ? 'Issue' : 'PR'} nicht erreichbar</span>
 						{:else if localTracked.status}
-							<Badge variant="outline" class="text-xs px-1.5 py-0">{STATUS_LABEL[localTracked.status]}</Badge>
+							<Badge variant="outline" class="text-xs px-1.5 py-0">{statusLabel(localTracked.status, localTracked.kind)}</Badge>
 						{/if}
 					</div>
 				{/if}

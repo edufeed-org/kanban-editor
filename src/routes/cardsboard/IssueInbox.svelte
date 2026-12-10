@@ -3,7 +3,9 @@
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
 	import { buttonVariants } from '$lib/components/ui/button/index.js';
 	import { boardStore } from '$lib/stores/kanbanStore.svelte.js';
-	import { activeRepoFilter, issueInbox, unplaced } from '$lib/stores/issueInbox.svelte.js';
+	import { activeRepoFilter, issueInbox, unplaced, type InboxTab } from '$lib/stores/issueInbox.svelte.js';
+	import * as Tabs from '$lib/components/ui/tabs/index.js';
+	import { Badge } from '$lib/components/ui/badge/index.js';
 	import { issueUrl, type Issue, type Repo } from '$lib/nostr/gitIssues';
 	import { trackerCardId } from '$lib/utils/nostrEvents.js';
 	import { broadcastCardDragState } from '$lib/utils/cardDragState.js';
@@ -15,6 +17,7 @@
 	type InboxItem = CardItem & { issue: Issue; repo?: Repo };
 
 	let repoFilter = $state('');
+	let tab = $state<InboxTab>('issues');
 
 	let placedIds = $derived(
 		new Set(
@@ -29,7 +32,7 @@
 		if (repoFilter !== filter) repoFilter = filter;
 	});
 	let entries = $derived(
-		unplaced(issueInbox.issues, placedIds).filter((i) => !filter || i.repo === filter)
+		unplaced(issueInbox.issues, placedIds, tab).filter((i) => !filter || i.repo === filter)
 	);
 	let repoName = (coord: string) =>
 		issueInbox.repos.find((r) => r.coord === coord)?.name ?? coord.split(':').slice(2).join(':');
@@ -73,6 +76,12 @@
 	aria-label="Inbox"
 >
 	<h2 class="px-1 text-sm font-semibold">Inbox ({entries.length})</h2>
+	<Tabs.Root bind:value={tab}>
+		<Tabs.List class="w-full">
+			<Tabs.Trigger value="issues">Issues</Tabs.Trigger>
+			<Tabs.Trigger value="prs">PRs</Tabs.Trigger>
+		</Tabs.List>
+	</Tabs.Root>
 	{#if issueInbox.repos.length > 1}
 		<select
 			bind:value={repoFilter}
@@ -86,7 +95,7 @@
 		</select>
 	{/if}
 	{#if issueInbox.loading}
-		<p class="px-1 text-xs text-muted-foreground">Lade Issues …</p>
+		<p class="px-1 text-xs text-muted-foreground">Lade …</p>
 	{/if}
 	<ul
 		class="flex min-h-10 flex-1 flex-col gap-2 overflow-y-auto"
@@ -108,11 +117,14 @@
 						role="button"
 						tabindex="0"
 						class="cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-						aria-label="Issue ansehen: {item.issue.subject}"
+						aria-label="Ansehen: {item.issue.subject}"
 						onclick={(e) => openPreview(item, e)}
 						onkeydown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); openPreview(item, e); } }}
 					>
-						<p class="break-words font-medium">{item.issue.subject}</p>
+						<p class="break-words font-medium">
+							{item.issue.subject}
+							{#if item.issue.status === 'draft'}<Badge variant="outline" class="ml-1 px-1.5 py-0 text-xs">Entwurf</Badge>{/if}
+						</p>
 						<p class="truncate text-xs text-muted-foreground">{repoName(item.issue.repo)}</p>
 					</div>
 					<div class="mt-1 flex items-center gap-1">
@@ -133,8 +145,8 @@
 								target="_blank"
 								rel="noopener noreferrer"
 								class={buttonVariants({ variant: 'ghost', size: 'icon' }) + ' h-7 w-7'}
-								aria-label="Issue öffnen"
-								title="Issue öffnen"
+								aria-label="Auf gitworkshop öffnen"
+								title="Auf gitworkshop öffnen"
 							>
 								<ExternalLinkIcon class="h-3.5 w-3.5" />
 							</a>

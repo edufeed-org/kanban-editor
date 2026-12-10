@@ -334,7 +334,7 @@ export async function loadIssuesById(
 	);
 }
 
-// shortcut: URL shape unverified (gitworkshop.dev is a client-rendered app), check against a live issue page.
+// gitworkshop routes /:npub/:repoId/issues/:nevent and …/prs/:nevent (checked against its AppRouter, 2026-12)
 export function issueUrl(issue: Pick<Issue, 'id' | 'repo'> & Partial<Issue>): string {
 	const coord = splitCoord(issue.repo);
 	if (!coord || !/^[0-9a-f]{64}$/.test(issue.id)) return '';

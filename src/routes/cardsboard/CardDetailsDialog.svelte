@@ -11,7 +11,7 @@
 	import * as Avatar from '$lib/components/ui/avatar/index.js';
 	import MarkdownRenderer from '$lib/components/ui/markdown-renderer/MarkdownRenderer.svelte';
 	import MarkdownEditor from '$lib/components/ui/markdown-editor/MarkdownEditor.svelte';
-	import { issueParticipants, issueUrl } from '$lib/nostr/gitIssues';
+	import { issueParticipants, issueUrl, ISSUE } from '$lib/nostr/gitIssues';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import SendIcon from '@lucide/svelte/icons/send';
 	import LoaderIcon from '@lucide/svelte/icons/loader';
@@ -173,7 +173,7 @@
 		authorName: ''
 	});
 
-	const trackedUrl = $derived(card.tracked?.repo ? issueUrl({ id: card.tracked.eventId, repo: card.tracked.repo }) : '');
+	const trackedUrl = $derived(card.tracked?.repo ? issueUrl({ id: card.tracked.eventId, repo: card.tracked.repo, kind: card.tracked.kind }) : '');
 
 	// The text of a tracker card belongs to its issue
 	const textLocked = $derived(readOnly || !!card.tracked);
@@ -611,7 +611,7 @@
 					{#if trackedUrl}
 						<Button variant="secondary" size="sm" href={trackedUrl} target="_blank" rel="noopener noreferrer">
 							<ExternalLinkIcon class="mr-2 h-4 w-4" />
-							Issue öffnen
+							{card.tracked.kind === ISSUE ? 'Issue' : 'PR'} öffnen
 						</Button>
 					{/if}
 				</div>
