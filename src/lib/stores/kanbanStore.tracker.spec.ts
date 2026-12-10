@@ -158,9 +158,9 @@ describe('BoardStore: tracker cards', () => {
 		});
 	});
 
-	it('refreshTrackedCards(cardId) loads only that card', async () => {
+	it('refreshTrackedCards(cardIds) loads only those cards', async () => {
 		(store as any).board.findColumn(colId).addCard({ id: 't2', heading: 'Two', tracked: { kind: 1621, eventId: 'b'.repeat(64) } });
-		await store.refreshTrackedCards('t2');
+		await store.refreshTrackedCards(['t2']);
 		expect(loadIssuesById).toHaveBeenCalledTimes(1);
 		expect(vi.mocked(loadIssuesById).mock.calls[0][0]).toEqual(['b'.repeat(64)]);
 	});

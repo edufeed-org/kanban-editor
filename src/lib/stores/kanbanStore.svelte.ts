@@ -1798,10 +1798,10 @@ export class BoardStore {
      * Re-reads the issue of every tracker card into its local copy. Local only: no publish, `updatedAt` stays.
      * One issue and one status query per relay hint; a later-started refresh of a card wins.
      */
-    public async refreshTrackedCards(cardId?: string): Promise<void> {
+    public async refreshTrackedCards(cardIds?: string[]): Promise<void> {
         const boardId = this.board.id;
         const run = ++this.refreshRun;
-        const cards = this.board.columns.flatMap(c => c.cards).filter(c => c.tracked && (!cardId || c.id === cardId));
+        const cards = this.board.columns.flatMap(c => c.cards).filter(c => c.tracked && (!cardIds || cardIds.includes(c.id)));
         const linked = issueInbox.repos;
         const repoCache = new Map<string, Promise<Repo | null>>();
         const idsByRelay = new Map<string, string[]>();
