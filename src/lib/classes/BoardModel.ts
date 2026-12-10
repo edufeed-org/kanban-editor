@@ -22,7 +22,7 @@ export interface TrackedRef {
     assignees?: string[]; // hex pubkeys, filled when the issue was read (local only, like status)
     reviewers?: string[]; // hex pubkeys, PRs and patches only (local only)
     maintainers?: string[]; // repo owner + maintainers, who may change the assignees
-    prs?: { id: string; pubkey: string; kind: number; subject: string; status: IssueStatus }[]; // issues only: linked PRs (local only)
+    links?: { id: string; pubkey: string; kind: number; subject: string; status: IssueStatus }[]; // issue: linked PRs, PR: linked issues (local only)
     unreachable?: boolean;
 }
 

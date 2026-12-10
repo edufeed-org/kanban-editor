@@ -1840,7 +1840,7 @@ export class BoardStore {
                         assignees: hit.statusKnown ? hit.issue.assignees : tracked.assignees,
                         reviewers: hit.statusKnown ? hit.issue.reviewers : tracked.reviewers,
                         maintainers: hit.repo?.trusted ?? tracked.maintainers,
-                        prs: hit.prs ?? tracked.prs,
+                        links: hit.links ?? tracked.links,
                         unreachable: false,
                     },
                     updatedAt: card.updatedAt

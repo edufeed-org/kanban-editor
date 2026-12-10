@@ -6,8 +6,8 @@
 	import { activeRepoFilter, issueInbox, unplaced, type InboxTab } from '$lib/stores/issueInbox.svelte.js';
 	import * as Tabs from '$lib/components/ui/tabs/index.js';
 	import { Badge } from '$lib/components/ui/badge/index.js';
-	import { issueUrl, statusLabel, type Issue, type Repo } from '$lib/nostr/gitIssues';
-	import PrStatusIcon from './PrStatusIcon.svelte';
+	import { issueUrl, statusLabel, ISSUE, type Issue, type Repo } from '$lib/nostr/gitIssues';
+	import GitStatusIcon from './GitStatusIcon.svelte';
 	import { trackerCardId } from '$lib/utils/nostrEvents.js';
 	import { broadcastCardDragState } from '$lib/utils/cardDragState.js';
 	import type { CardItem } from './types.js';
@@ -127,12 +127,12 @@
 							{#if item.issue.status === 'draft'}<Badge variant="outline" class="ml-1 px-1.5 py-0 text-xs">Entwurf</Badge>{/if}
 						</p>
 						<p class="truncate text-xs text-muted-foreground">{repoName(item.issue.repo)}</p>
-						{#if item.issue.prs?.length}
+						{#if item.issue.links?.length}
 							<div class="mt-1 flex flex-wrap gap-1">
-								{#each item.issue.prs as pr (pr.id)}
+								{#each item.issue.links as pr (pr.id)}
 									<Badge variant="outline" class="gap-1 px-1.5 py-0 text-xs max-w-full" title={pr.subject}>
-										<PrStatusIcon status={pr.status} />
-										<span class="sr-only">Verknüpfter PR:</span>
+										<GitStatusIcon status={pr.status} kind={pr.kind} />
+										<span class="sr-only">{pr.kind === ISSUE ? 'Verknüpftes Issue:' : 'Verknüpfter PR:'}</span>
 										<span class="truncate">{pr.subject}</span>
 										<span class="sr-only">({statusLabel(pr.status, pr.kind)})</span>
 									</Badge>

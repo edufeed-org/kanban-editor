@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { nip19, type NostrEvent } from 'nostr-tools';
+import { matchFilter, nip19, type NostrEvent } from 'nostr-tools';
 
 const h = vi.hoisted(() => ({ query: vi.fn(), publish: vi.fn() }));
 vi.mock('./pool', async () => ({
@@ -311,7 +311,7 @@ describe('loadIssuesById', () => {
 	});
 });
 
-describe('loadIssuesById linked PRs', () => {
+describe('issue/PR links', () => {
 	const M = 'd'.repeat(64);
 	const STRANGER = 'e'.repeat(64);
 	const I = '1'.repeat(64);
@@ -320,54 +320,52 @@ describe('loadIssuesById linked PRs', () => {
 	const P3 = '4'.repeat(64);
 	const coord = `30617:${PK}:kb`;
 	const repo = { coord, name: 'K', relays: ['wss://r/'], trusted: [PK, M] };
+	const issue = (id = I, o: Partial<NostrEvent> = {}) => ev({ kind: 1621, id, ...o, tags: [['a', coord], ['subject', `I${id[0]}`], ...(o.tags ?? [])] });
 	const pr = (id: string, o: Partial<NostrEvent> = {}) =>
 		ev({ kind: 1618, id, pubkey: STRANGER, ...o, tags: [['a', coord], ['subject', `S${id[0]}`], ...(o.tags ?? [])] });
-	const comment = (pubkey: string, q: string) => ev({ kind: 1111, pubkey, id: `c${pubkey}${q}`, tags: [['E', I], ['q', q]] });
-	function relay(r: { quoting?: NostrEvent[]; comments?: NostrEvent[]; byId?: NostrEvent[]; status?: NostrEvent[]; fail?: boolean }) {
+	const comment = (pubkey: string, q: string, on = I) => ev({ kind: 1111, pubkey, id: `c${pubkey}${q}`, tags: [['E', on], ['q', q]] });
+	/** an in-memory relay holding `events`; `fail`: link queries (#q) time out */
+	const relay = (events: NostrEvent[], fail = false) =>
 		h.query.mockImplementation(async (f: any) => {
-			if (f.kinds[0] === 1621) return f.ids?.includes(I) ? [ev({ kind: 1621, id: I, tags: [['a', coord]] })] : [];
-			if (f['#q']) {
-				if (r.fail) throw new Error('timeout');
-				return r.quoting ?? [];
-			}
-			if (f['#E']) return r.comments ?? [];
-			if (f.ids) return (r.byId ?? []).filter((e) => f.ids.includes(e.id));
-			return (r.status ?? []).filter((e) => e.tags.some((t) => f['#e'].includes(t[1])));
+			if (fail && f['#q']) throw new Error('timeout');
+			return events.filter((e) => matchFilter(f, e));
 		});
-	}
-	const load = async () => (await loadIssuesById([I], ['wss://a'], [repo])).get(I)?.prs;
+	const linksOf = async (id: string) => (await loadIssuesById([id], ['wss://a'], [repo])).get(id)?.links;
 
-	it('links a PR that quotes the issue, with its status', async () => {
-		relay({ quoting: [pr(P1, { tags: [['q', I]] })], status: [ev({ kind: 1631, pubkey: M, tags: [['e', P1]] })] });
-		expect(await load()).toEqual([{ id: P1, pubkey: STRANGER, kind: 1618, subject: 'S2', status: 'resolved' }]);
+	it('issue: links a PR that quotes it, with the PR status', async () => {
+		relay([issue(), pr(P1, { tags: [['q', I]] }), ev({ kind: 1631, id: 's1', pubkey: M, tags: [['e', P1]] })]);
+		expect(await linksOf(I)).toEqual([{ id: P1, pubkey: STRANGER, kind: 1618, subject: 'S2', status: 'resolved' }]);
 	});
-	it("links a PR quoted in a maintainer's or the PR author's comment, not a stranger's", async () => {
-		relay({ comments: [comment(M, P1), comment(STRANGER, P2), comment(STRANGER, P3)], byId: [pr(P1), pr(P2, { pubkey: M }), pr(P3)] });
-		expect((await load())?.map((p) => p.id)).toEqual([P1, P3]);
+	it("issue: links a PR quoted in a maintainer's or the PR author's comment, not a stranger's", async () => {
+		relay([issue(), pr(P1), pr(P2, { pubkey: M }), pr(P3), comment(M, P1), comment(STRANGER, P2), comment(STRANGER, P3)]);
+		expect((await linksOf(I))?.map((p) => p.id)).toEqual([P1, P3]);
 	});
-	it('ignores a quoting PR of another repo', async () => {
-		relay({ quoting: [ev({ kind: 1618, id: P1, tags: [['a', `30617:${STRANGER}:kb`], ['q', I]] })] });
-		expect(await load()).toEqual([]);
+	it('issue: ignores a quoting PR of another repo', async () => {
+		relay([issue(), ev({ kind: 1618, id: P1, tags: [['a', `30617:${STRANGER}:kb`], ['q', I]] })]);
+		expect(await linksOf(I)).toEqual([]);
 	});
-	it('loadIssues attaches linked PRs to open issues only, and not from the cache alone', async () => {
+	it('PR: shows the issue it quotes, with the issue status', async () => {
+		relay([issue(), pr(P1, { tags: [['q', I]] }), ev({ kind: 1632, id: 's1', pubkey: M, tags: [['e', I]] })]);
+		expect(await linksOf(P1)).toEqual([{ id: I, pubkey: PK, kind: 1621, subject: 'I1', status: 'closed' }]);
+	});
+	it("PR: shows the issue whose maintainer comment quotes it; a stranger's comment or a quoted PR does not count", async () => {
+		relay([issue(), issue(P3), pr(P1), pr(P2, { tags: [['q', P1]] }), comment(M, P1), comment('f'.repeat(64), P1, P3)]);
+		expect((await linksOf(P1))?.map((p) => p.id)).toEqual([I]);
+	});
+	it('loadIssues: links for shown items only (open issues, open PRs), not from the cache alone', async () => {
 		const closed = '5'.repeat(64);
-		h.query.mockImplementation(async (f: any) => {
-			if (f['#a']) return [ev({ kind: 1621, id: I, tags: [['a', coord]] }), ev({ kind: 1621, id: closed, tags: [['a', coord]] })];
-			if (f['#q']) return [pr(P1, { tags: [['q', I]] })];
-			if (f['#E']) return [];
-			return f['#e']?.includes(closed) && !f['#e'].includes(P1) ? [ev({ kind: 1632, pubkey: M, tags: [['e', closed]] })] : [];
-		});
-		const issues = await loadIssues(repo);
-		expect(issues.find((i) => i.id === I)?.prs?.map((p) => p.id)).toEqual([P1]);
-		expect(issues.find((i) => i.id === closed)?.prs).toBeUndefined();
-		expect(h.query.mock.calls.find(([f]) => f['#q'])?.[0]['#q']).toEqual([I]);
+		relay([issue(), issue(closed), pr(P1, { tags: [['q', I], ['q', closed]] }), ev({ kind: 1632, id: 's1', pubkey: M, tags: [['e', closed]] })]);
+		const items = await loadIssues(repo);
+		expect(items.find((i) => i.id === I)?.links?.map((p) => p.id)).toEqual([P1]);
+		expect(items.find((i) => i.id === closed)?.links).toBeUndefined();
+		expect(items.find((i) => i.id === P1)?.links?.map((p) => [p.id, p.status])).toEqual([[I, 'open'], [closed, 'closed']]);
 		h.query.mockClear();
-		expect((await loadIssues(repo, 'only')).every((i) => !i.prs)).toBe(true);
+		expect((await loadIssues(repo, 'only')).every((i) => !i.links)).toBe(true);
 		expect(h.query.mock.calls.some(([f]) => f['#q'])).toBe(false);
 	});
-	it('reports unknown (undefined) when the lookup fails, so the card keeps its PRs', async () => {
-		relay({ fail: true });
-		expect(await load()).toBeUndefined();
+	it('reports unknown (undefined) when the lookup fails, so the card keeps its links', async () => {
+		relay([issue()], true);
+		expect(await linksOf(I)).toBeUndefined();
 	});
 });
 

@@ -1,6 +1,6 @@
 import type { Filter } from 'nostr-tools';
 import { hintRelays } from '$lib/nostr/pool';
-import { ISSUE, linkFilters, trackedFilter } from '$lib/nostr/gitIssues';
+import { ISSUE, PATCH, PR, linkFilters, trackedFilter } from '$lib/nostr/gitIssues';
 import { liveEvents } from './boardstore/nostr/subscriptions';
 import { boardStore } from './kanbanStore.svelte';
 
@@ -11,7 +11,8 @@ export interface TrackedCardRef {
 	cardId: string;
 	eventId: string;
 	relay?: string;
-	kind?: number; // ISSUE: also watch for new linked PRs
+	kind?: number; // the card's issue or PR: also watch for new links
+	linked?: boolean; // a linked item of the card: only its status counts
 }
 
 /**
@@ -42,10 +43,13 @@ export class TrackerLive {
 		const cardsOf = new Map<string, string[]>();
 		for (const t of tracked) cardsOf.set(t.eventId, [...(cardsOf.get(t.eventId) ?? []), t.cardId]);
 		const ids = [...cardsOf.keys()];
-		const issueIds = [...new Set(tracked.filter((t) => t.kind === ISSUE).map((t) => t.eventId))];
+		const own = (pick: (k: number | undefined) => boolean) => [...new Set(tracked.filter((t) => !t.linked && pick(t.kind)).map((t) => t.eventId))];
+		const issueIds = own((k) => k === ISSUE);
+		const prIds = own((k) => k === PR || k === PATCH);
 		const filters: Filter[] = [];
 		for (let i = 0; i < ids.length; i += IDS_PER_FILTER) filters.push(trackedFilter(ids.slice(i, i + IDS_PER_FILTER), since));
-		for (let i = 0; i < issueIds.length; i += IDS_PER_FILTER) filters.push(...linkFilters(issueIds.slice(i, i + IDS_PER_FILTER), since));
+		for (let i = 0; i < Math.max(issueIds.length, prIds.length); i += IDS_PER_FILTER)
+			filters.push(...linkFilters(issueIds.slice(i, i + IDS_PER_FILTER), prIds.slice(i, i + IDS_PER_FILTER), since));
 		this.sub = liveEvents(
 			filters,
 			(event) => {

@@ -43,7 +43,7 @@ export interface Issue {
 	createdAt: number;
 	status: IssueStatus;
 	kind: number; // ISSUE, PR or PATCH
-	prs?: LinkedPr[]; // open issues from loadIssues: linked PRs
+	links?: LinkedItem[]; // from loadIssues, inbox items only: linked PRs of an issue, linked issues of a PR
 }
 
 const tagValues = (e: NostrEvent, name: string): string[] =>
@@ -293,7 +293,7 @@ export function repoCoords(repo: Repo): string[] {
 	return [...new Set([repo.coord, ...repo.trusted.map((pk) => coordOf(pk, identifier))])];
 }
 
-/** Rejects when the status events cannot be read. Open issues carry their linked PRs, except from the cache alone. */
+/** Rejects when the status events cannot be read. What the inbox shows (open issues, open and draft PRs) carries its links, except from the cache alone. */
 export async function loadIssues(repo: Repo, cache?: 'only' | 'also'): Promise<Issue[]> {
 	const { relays } = repo;
 	const events = (await query({ kinds: TRACKER_KINDS, '#a': repoCoords(repo) }, { relays, cache, paginate: true })).filter(isTrackable);
@@ -303,10 +303,10 @@ export async function loadIssues(repo: Repo, cache?: 'only' | 'also'): Promise<I
 		cache
 	);
 	const issues = events.map((e) => toIssue(e, repo.coord, statusEvents, repo.trusted));
-	const open = issues.filter((i) => i.kind === ISSUE && i.status === 'open');
-	if (cache === 'only' || !open.length) return issues;
-	const prs = await loadLinkedPrs(open.map((i) => ({ id: i.id, repo })), relays).catch(() => null);
-	return prs ? issues.map((i) => (prs.has(i.id) ? { ...i, prs: prs.get(i.id) } : i)) : issues;
+	const shown = new Set(issues.filter((i) => i.status === 'open' || (i.kind !== ISSUE && i.status === 'draft')).map((i) => i.id));
+	if (cache === 'only' || !shown.size) return issues;
+	const links = await loadLinks(events.filter((e) => shown.has(e.id)).map((event) => ({ event, repo })), relays).catch(() => null);
+	return links ? issues.map((i) => (links.has(i.id) ? { ...i, links: links.get(i.id) } : i)) : issues;
 }
 
 /** A linked repo named by any of the coordinates, else the first coordinate whose announcement loads (once per cache). */
@@ -331,7 +331,7 @@ export async function loadIssuesById(
 	relays: string[],
 	linked: Repo[] = [],
 	repoCache = new Map<string, Promise<Repo | null>>()
-): Promise<Map<string, { issue: Issue; repo: Repo | null; statusKnown: boolean; prs?: LinkedPr[] }>> {
+): Promise<Map<string, { issue: Issue; repo: Repo | null; statusKnown: boolean; links?: LinkedItem[] }>> {
 	// shortcut: requireRelay throws only if the query failed AND returned nothing, so after a partial failure ids that did not arrive count as missing; upgrade when per-relay results are needed.
 	const events = (await query({ kinds: TRACKER_KINDS, ids }, { relays: hintRelays(relays), requireRelay: true })).filter(isTrackable);
 	const withRepo = await Promise.all(
@@ -348,8 +348,8 @@ export async function loadIssuesById(
 	} catch {
 		statusKnown = false;
 	}
-	const issuesWithRepo = withRepo.flatMap(({ e, repo }) => (e.kind === ISSUE && repo ? [{ id: e.id, repo }] : []));
-	const prs = await loadLinkedPrs(issuesWithRepo, hintRelays([...relays, ...withRepo.flatMap((r) => r.repo?.relays ?? [])])).catch(() => null);
+	const withKnownRepo = withRepo.flatMap(({ e, repo }) => (repo ? [{ event: e, repo }] : []));
+	const links = await loadLinks(withKnownRepo, hintRelays([...relays, ...withRepo.flatMap((r) => r.repo?.relays ?? [])])).catch(() => null);
 	return new Map(
 		withRepo.map(({ e, coords, repo }) => [
 			e.id,
@@ -358,78 +358,93 @@ export async function loadIssuesById(
 				repo,
 				statusKnown,
 				// undefined: not looked up or the lookup failed, keep what the card had
-				prs: prs && e.kind === ISSUE && repo ? (prs.get(e.id) ?? []) : undefined
+				links: links && repo ? (links.get(e.id) ?? []) : undefined
 			}
 		])
 	);
 }
 
-export interface LinkedPr {
+/** An issue linked to a PR, or a PR (root patch) linked to an issue. */
+export interface LinkedItem {
 	id: string;
 	pubkey: string;
-	kind: number; // PR or PATCH
+	kind: number; // ISSUE on a PR, PR or PATCH on an issue
 	subject: string;
 	status: IssueStatus;
 }
 
 const COMMENT = 1111;
 const quotes = (e: NostrEvent): string[] => tagValues(e, 'q').filter((v) => /^[0-9a-f]{64}$/.test(v));
+const isPr = (e: NostrEvent) => e.kind !== ISSUE && isTrackable(e);
 
 /**
- * PRs and root patches linked to issues, like GitHub's "Development": a PR of the issue's repo that quotes the issue
- * (`q`, from `nostr:nevent…` in its text), or a PR quoted in a comment on the issue by a maintainer or the PR's author.
- * Rejects when a lookup fails.
+ * Issue↔PR links, like GitHub's "Development" and "closes": a PR quotes the issue (`q`, from `nostr:nevent…` in its
+ * text), or a comment on the issue quotes the PR and comes from a maintainer or the PR's author. Both must belong to
+ * the item's repo. Per item (issue or PR/patch) the linked items of the other side. Rejects when a lookup fails.
  */
-async function loadLinkedPrs(issues: { id: string; repo: Repo }[], relays: string[]): Promise<Map<string, LinkedPr[]>> {
-	const result = new Map<string, LinkedPr[]>();
-	if (!issues.length) return result;
-	const ids = issues.map((i) => i.id);
-	const repoOfIssue = new Map(issues.map((i) => [i.id, i.repo]));
+async function loadLinks(items: { event: NostrEvent; repo: Repo }[], relays: string[]): Promise<Map<string, LinkedItem[]>> {
+	const result = new Map<string, LinkedItem[]>();
+	if (!items.length) return result;
+	const repoOf = new Map(items.map((i) => [i.event.id, i.repo]));
+	const issueIds = items.filter((i) => i.event.kind === ISSUE).map((i) => i.event.id);
+	const prIds = items.filter((i) => isPr(i.event)).map((i) => i.event.id);
 	const opts = { relays, requireRelay: true, paginate: true };
-	const [quoting, comments] = await Promise.all([
-		query({ kinds: [PR, PATCH], '#q': ids }, opts),
-		query({ kinds: [COMMENT], '#E': ids }, opts)
+	const none = Promise.resolve([] as NostrEvent[]);
+	const [quoting, onIssues, quotingPrs] = await Promise.all([
+		issueIds.length ? query({ kinds: [PR, PATCH], '#q': issueIds }, opts) : none,
+		issueIds.length ? query({ kinds: [COMMENT], '#E': issueIds }, opts) : none,
+		prIds.length ? query({ kinds: [COMMENT], '#q': prIds }, opts) : none
 	]);
-	const prsById = new Map(quoting.filter(isTrackable).map((e) => [e.id, e]));
-	const missing = [...new Set(comments.flatMap(quotes))].filter((id) => !prsById.has(id));
-	if (missing.length) for (const e of (await query({ kinds: [PR, PATCH], ids: missing }, opts)).filter(isTrackable)) prsById.set(e.id, e);
+	const byId = new Map([...items.map((i) => i.event), ...quoting.filter(isPr)].map((e) => [e.id, e]));
+	const comments = [...new Map([...onIssues, ...quotingPrs].map((c) => [c.id, c])).values()];
+	const prs = [...byId.values()].filter(isPr);
+	const wanted = [...prs.flatMap(quotes), ...comments.flatMap((c) => [...quotes(c), ...tagValues(c, 'E')])];
+	const missing = [...new Set(wanted)].filter((id) => /^[0-9a-f]{64}$/.test(id) && !byId.has(id));
+	if (missing.length) for (const e of await query({ kinds: TRACKER_KINDS, ids: missing }, opts)) byId.set(e.id, e);
 
-	const links = new Map<string, Set<string>>(); // issue id → PR ids
-	const inRepo = (pr: NostrEvent, repo: Repo) => tagValues(pr, 'a').some((a) => repoCoords(repo).includes(a));
-	const link = (issueId: string, pr: NostrEvent | undefined) => {
-		const repo = repoOfIssue.get(issueId);
-		if (repo && pr && inRepo(pr, repo)) links.set(issueId, (links.get(issueId) ?? new Set()).add(pr.id));
-	};
-	for (const pr of quoting) for (const id of quotes(pr)) link(id, prsById.get(pr.id));
-	for (const c of comments) {
-		const issueId = tagValues(c, 'E').find((id) => repoOfIssue.has(id));
-		const repo = issueId ? repoOfIssue.get(issueId) : undefined;
-		if (!issueId || !repo) continue;
-		for (const id of quotes(c)) {
-			const pr = prsById.get(id);
-			if (pr && (repo.trusted.includes(c.pubkey) || c.pubkey === pr.pubkey)) link(issueId, pr);
+	// edges issue id → PR ids; a comment counts from a maintainer of the item's repo or the PR's author
+	const edges = new Map<string, Set<string>>();
+	const add = (issueId: string, prId: string) => edges.set(issueId, (edges.get(issueId) ?? new Set()).add(prId));
+	for (const pr of [...byId.values()].filter(isPr)) for (const id of quotes(pr)) add(id, pr.id);
+	for (const c of comments)
+		for (const issueId of tagValues(c, 'E'))
+			for (const prId of quotes(c)) {
+				const repo = repoOf.get(issueId) ?? repoOf.get(prId);
+				const pr = byId.get(prId);
+				if (repo && pr && (repo.trusted.includes(c.pubkey) || c.pubkey === pr.pubkey)) add(issueId, prId);
+			}
+
+	const inRepo = (e: NostrEvent, repo: Repo) => tagValues(e, 'a').some((a) => repoCoords(repo).includes(a));
+	const pairs: [string, NostrEvent][] = []; // item id → linked event
+	for (const [issueId, prSet] of edges)
+		for (const prId of prSet) {
+			const issue = byId.get(issueId);
+			const pr = byId.get(prId);
+			if (!issue || issue.kind !== ISSUE || !pr || !isPr(pr)) continue;
+			for (const [item, other] of [[issue, pr], [pr, issue]]) {
+				const repo = repoOf.get(item.id);
+				if (repo && inRepo(other, repo)) pairs.push([item.id, other]);
+			}
 		}
-	}
 
-	const linkedIds = [...new Set([...links.values()].flatMap((s) => [...s]))];
-	const statusEvents = await loadStatusEvents(linkedIds, relays);
-	for (const [issueId, prIds] of links) {
-		const repo = repoOfIssue.get(issueId)!;
+	const statusEvents = await loadStatusEvents([...new Set(pairs.map(([, o]) => o.id))], relays);
+	for (const item of items) {
+		const linked = pairs.filter(([id]) => id === item.event.id).map(([, o]) => o);
+		if (!linked.length) continue;
 		result.set(
-			issueId,
-			[...prIds]
-				.map((id) => prsById.get(id)!)
+			item.event.id,
+			[...new Map(linked.map((o) => [o.id, o])).values()]
 				.sort((a, b) => a.created_at - b.created_at)
-				.map((pr) => ({ id: pr.id, pubkey: pr.pubkey, kind: pr.kind, subject: subjectOf(pr), status: resolveStatus(pr, statusEvents, repo.trusted) }))
+				.map((o) => ({ id: o.id, pubkey: o.pubkey, kind: o.kind, subject: subjectOf(o), status: resolveStatus(o, statusEvents, item.repo.trusted) }))
 		);
 	}
 	return result;
 }
 
-/** Live filters for new links to the given issues: PRs quoting them and comments on them. */
-export const linkFilters = (ids: string[], since: number) => [
-	{ kinds: [PR, PATCH], '#q': ids, since },
-	{ kinds: [COMMENT], '#E': ids, since }
+/** Live filters for new links: PRs quoting the issues, comments on the issues, comments quoting the PRs. */
+export const linkFilters = (issueIds: string[], prIds: string[], since: number) => [
+	...(issueIds.length ? [{ kinds: [PR, PATCH], '#q': issueIds, since }, { kinds: [COMMENT], '#E': issueIds, since }] : []),
+	...(prIds.length ? [{ kinds: [COMMENT], '#q': prIds, since }] : [])
 ];
 
 // gitworkshop routes /:npub/:repoId/issues/:nevent and …/prs/:nevent (checked against its AppRouter, 2026-12)

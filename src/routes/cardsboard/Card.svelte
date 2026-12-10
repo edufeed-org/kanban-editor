@@ -12,7 +12,7 @@
 	import UserAvatar from '$lib/components/UserAvatar.svelte';
 	import { issueParticipants, statusLabel, ISSUE } from '$lib/nostr/gitIssues';
 	import GitPullRequestIcon from "@lucide/svelte/icons/git-pull-request";
-	import PrStatusIcon from "./PrStatusIcon.svelte";
+	import GitStatusIcon from "./GitStatusIcon.svelte";
 	import MessageSquareIcon from "@lucide/svelte/icons/message-square";
 	import LinkIcon from "@lucide/svelte/icons/link";
 	import UserCheckIcon from "@lucide/svelte/icons/user-check";
@@ -672,12 +672,12 @@
 						{/if}
 					</div>
 				{/if}
-				{#if localTracked?.prs?.length}
+				{#if localTracked?.links?.length}
 					<div class="mt-2 flex flex-wrap items-center gap-1">
-						{#each localTracked.prs as pr (pr.id)}
+						{#each localTracked.links as pr (pr.id)}
 							<Badge variant="outline" class="gap-1 text-xs px-1.5 py-0 max-w-full" title={pr.subject}>
-								<PrStatusIcon status={pr.status} />
-								<span class="sr-only">Verknüpfter PR:</span>
+								<GitStatusIcon status={pr.status} kind={pr.kind} />
+								<span class="sr-only">{pr.kind === ISSUE ? 'Verknüpftes Issue:' : 'Verknüpfter PR:'}</span>
 								<span class="truncate max-w-[10rem]">{pr.subject}</span>
 								<span class="sr-only">({statusLabel(pr.status, pr.kind)})</span>
 							</Badge>

@@ -177,8 +177,8 @@ $effect(() => {
 let trackedRefs = $derived(JSON.stringify(
 	(boardStore.data?.columns ?? []).flatMap((c) => c.cards.flatMap((k) => k.tracked ? [
 		{ cardId: k.id, eventId: k.tracked.eventId, relay: k.tracked.relay, kind: k.tracked.kind },
-		// linked PRs: their status events refresh the card
-		...(k.tracked.prs ?? []).map((p) => ({ cardId: k.id, eventId: p.id, relay: k.tracked!.relay, kind: p.kind }))
+		// linked issues/PRs: their status events refresh the card (linked: no link filters of their own)
+		...(k.tracked.links ?? []).map((p) => ({ cardId: k.id, eventId: p.id, relay: k.tracked!.relay, kind: p.kind, linked: true }))
 	] : []))
 ));
 $effect(() => {
