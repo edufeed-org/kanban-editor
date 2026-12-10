@@ -12,6 +12,7 @@
 	import UserAvatar from '$lib/components/UserAvatar.svelte';
 	import { issueParticipants, statusLabel, ISSUE } from '$lib/nostr/gitIssues';
 	import GitPullRequestIcon from "@lucide/svelte/icons/git-pull-request";
+	import PrStatusIcon from "./PrStatusIcon.svelte";
 	import MessageSquareIcon from "@lucide/svelte/icons/message-square";
 	import LinkIcon from "@lucide/svelte/icons/link";
 	import UserCheckIcon from "@lucide/svelte/icons/user-check";
@@ -669,6 +670,18 @@
 						{#if participants.length > 5}
 							<span class="pl-3 text-xs text-muted-foreground">+{participants.length - 5}</span>
 						{/if}
+					</div>
+				{/if}
+				{#if localTracked?.prs?.length}
+					<div class="mt-2 flex flex-wrap items-center gap-1">
+						{#each localTracked.prs as pr (pr.id)}
+							<Badge variant="outline" class="gap-1 text-xs px-1.5 py-0 max-w-full" title={pr.subject}>
+								<PrStatusIcon status={pr.status} />
+								<span class="sr-only">Verknüpfter PR:</span>
+								<span class="truncate max-w-[10rem]">{pr.subject}</span>
+								<span class="sr-only">({statusLabel(pr.status, pr.kind)})</span>
+							</Badge>
+						{/each}
 					</div>
 				{/if}
 				{#if localTracked?.assignees?.length || localTracked?.reviewers?.length}

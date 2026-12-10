@@ -234,6 +234,19 @@ describe('query', () => {
 		expect(res[0].created_at).toBe(200);
 	});
 
+	it('paginate: asks each relay for older pages until one brings nothing new', async () => {
+		const evs = [500, 400, 400, 300, 200].map((t, i) => finalizeEvent({ kind: 1, created_at: t, tags: [['i', String(i)]], content: '' }, sk));
+		// a relay that answers at most 3 events, newest first
+		const request = vi.spyOn(pool, 'request').mockImplementation((_u: any, f: any) =>
+			of(...evs.filter((e) => e.created_at <= ([f].flat()[0].until ?? Infinity)).slice(0, 3)) as any
+		);
+		const res = await query({ kinds: [1] }, { relays: ['wss://a'], outbox: false, paginate: true });
+		expect(res.map((e) => e.created_at).sort()).toEqual([200, 300, 400, 400, 500]);
+		expect(request.mock.calls.map(([, f]: any) => f[0].until)).toEqual([undefined, 400, 300, 200]);
+		request.mockClear();
+		expect(await query({ kinds: [1] }, { relays: ['wss://a'], outbox: false })).toHaveLength(3); // without: capped
+	});
+
 	it('keeps events received before a timeout', async () => {
 		const warn = vi.spyOn(console, 'debug').mockImplementation(() => {});
 		vi.spyOn(pool, 'request').mockReturnValue(

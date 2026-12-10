@@ -1,5 +1,6 @@
+import type { Filter } from 'nostr-tools';
 import { hintRelays } from '$lib/nostr/pool';
-import { trackedFilter } from '$lib/nostr/gitIssues';
+import { ISSUE, linkFilters, trackedFilter } from '$lib/nostr/gitIssues';
 import { liveEvents } from './boardstore/nostr/subscriptions';
 import { boardStore } from './kanbanStore.svelte';
 
@@ -10,9 +11,13 @@ export interface TrackedCardRef {
 	cardId: string;
 	eventId: string;
 	relay?: string;
+	kind?: number; // ISSUE: also watch for new linked PRs
 }
 
-/** Live refresh of the open board's tracker cards: status, labels, roles and PR updates name the tracked event by `#e`. */
+/**
+ * Live refresh of the open board's tracker cards: status, labels, roles and PR updates name the tracked event by `#e`;
+ * new PRs quoting an issue (`q`) and comments on it (`E`) can link a PR. Linked PRs are watched as refs of their card.
+ */
 export class TrackerLive {
 	private key = '';
 	private board = '';
@@ -37,13 +42,15 @@ export class TrackerLive {
 		const cardsOf = new Map<string, string[]>();
 		for (const t of tracked) cardsOf.set(t.eventId, [...(cardsOf.get(t.eventId) ?? []), t.cardId]);
 		const ids = [...cardsOf.keys()];
-		const filters = [];
+		const issueIds = [...new Set(tracked.filter((t) => t.kind === ISSUE).map((t) => t.eventId))];
+		const filters: Filter[] = [];
 		for (let i = 0; i < ids.length; i += IDS_PER_FILTER) filters.push(trackedFilter(ids.slice(i, i + IDS_PER_FILTER), since));
+		for (let i = 0; i < issueIds.length; i += IDS_PER_FILTER) filters.push(...linkFilters(issueIds.slice(i, i + IDS_PER_FILTER), since));
 		this.sub = liveEvents(
 			filters,
 			(event) => {
 				if (run !== this.run) return;
-				for (const t of event.tags) if (t[0] === 'e') cardsOf.get(t[1])?.forEach((c) => this.pending.add(c));
+				for (const t of event.tags) if (t[0] === 'e' || t[0] === 'E' || t[0] === 'q') cardsOf.get(t[1])?.forEach((c) => this.pending.add(c));
 				if (this.pending.size) this.flushSoon(run);
 			},
 			relays

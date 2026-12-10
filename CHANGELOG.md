@@ -8,6 +8,8 @@ Diese Datei ist die kompakte Stakeholder-Ansicht.
 
 ## Unreleased
 
+- Verknüpfte PRs: Issue-Karten zeigen PRs, die das Issue erwähnen (oder die ein Maintainer bzw. der PR-Autor im Issue verlinkt), mit Status-Symbol wie auf GitHub; der Karten-Dialog listet sie unter "Entwicklung"; auch die Issue-Inbox zeigt sie schon. Fix: Die Inbox zeigte gemergte PRs als offen, weil Relays lange Antworten kappen; Issues, PRs und ihr Status werden jetzt seitenweise geladen. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-10---verknüpfte-prs-auf-issue-karten).
+
 - Git-Tracker: Tracker-Karten aktualisieren sich live (Status, Labels, Zuweisungen). Pull Requests und Root-Patches lassen sich wie Issues als Karten aufs Board legen (Inbox-Reiter "PRs", Entwürfe mit Badge, PR-Symbol auf der Karte, Status "gemergt"). PR-Karten haben Reviewer, gesetzt von Maintainern oder vom PR-Autor. Neue Benachrichtigungs-Glocke in der Kopfzeile für Git-Aktivität (Kommentare, Zuweisungen, Review-Anfragen, Statuswechsel, neue Commits). Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-10---git-tracker-live-prs-reviewer-glocke).
 
 - Issue-Zuweisungen: Issue-Karten zeigen, wem das Issue zugewiesen ist; Repo-Maintainer weisen im Karten-Dialog zu ("Zuweisen"). Gespeichert als NIP-32-Rollen-Event (Kind 1985, `L role`) nach dem Wiki-Artikel `edufeed-git-assignees-reviewers`. Details: [docs/CHANGELOG/2026-Q4.md](docs/CHANGELOG/2026-Q4.md#2026-12-09---issue-zuweisungen).

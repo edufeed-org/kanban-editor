@@ -175,7 +175,11 @@ $effect(() => {
 
 // live status/role updates of the tracker cards on the shown board (a string: only a changed id set reruns)
 let trackedRefs = $derived(JSON.stringify(
-	(boardStore.data?.columns ?? []).flatMap((c) => c.cards.flatMap((k) => k.tracked ? [{ cardId: k.id, eventId: k.tracked.eventId, relay: k.tracked.relay }] : []))
+	(boardStore.data?.columns ?? []).flatMap((c) => c.cards.flatMap((k) => k.tracked ? [
+		{ cardId: k.id, eventId: k.tracked.eventId, relay: k.tracked.relay, kind: k.tracked.kind },
+		// linked PRs: their status events refresh the card
+		...(k.tracked.prs ?? []).map((p) => ({ cardId: k.id, eventId: p.id, relay: k.tracked!.relay, kind: p.kind }))
+	] : []))
 ));
 $effect(() => {
 	// no stop here: watch() keeps the subscription when board, ids and relays are unchanged

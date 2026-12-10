@@ -12,7 +12,9 @@
 	import * as Avatar from '$lib/components/ui/avatar/index.js';
 	import MarkdownRenderer from '$lib/components/ui/markdown-renderer/MarkdownRenderer.svelte';
 	import MarkdownEditor from '$lib/components/ui/markdown-editor/MarkdownEditor.svelte';
-	import { issueParticipants, issueUrl, ISSUE, type Role } from '$lib/nostr/gitIssues';
+	import { issueParticipants, issueUrl, statusLabel, ISSUE, type Role } from '$lib/nostr/gitIssues';
+	import GitPullRequestIcon from '@lucide/svelte/icons/git-pull-request';
+	import PrStatusIcon from './PrStatusIcon.svelte';
 	import EyeIcon from '@lucide/svelte/icons/eye';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import SendIcon from '@lucide/svelte/icons/send';
@@ -670,6 +672,26 @@
 				{/if}
 				{#if isPr && (reviewers.length || canReview)}
 					{@render roleLine('reviewer', 'Review:', 'Reviewer wählen', EyeIcon, reviewers, canReview)}
+				{/if}
+				{#if card.tracked.prs?.length}
+					<div class="flex flex-wrap items-start gap-2 text-xs text-muted-foreground">
+						<GitPullRequestIcon class="h-4 w-4" />
+						<span>Entwicklung:</span>
+						<ul class="flex flex-col gap-1 min-w-0">
+							{#each card.tracked.prs as pr (pr.id)}
+								{@const url = card.tracked.repo ? issueUrl({ id: pr.id, repo: card.tracked.repo, kind: pr.kind, pubkey: pr.pubkey }) : ''}
+								<li class="flex items-center gap-1.5 min-w-0">
+									<PrStatusIcon status={pr.status} class="h-4 w-4" />
+									{#if url}
+										<a href={url} target="_blank" rel="noopener noreferrer" class="truncate text-foreground hover:underline">{pr.subject}</a>
+									{:else}
+										<span class="truncate text-foreground">{pr.subject}</span>
+									{/if}
+									<span>· {statusLabel(pr.status, pr.kind)}</span>
+								</li>
+							{/each}
+						</ul>
+					</div>
 				{/if}
 			{/if}
 

@@ -47,6 +47,19 @@ describe('trackerLive', () => {
 		expect(boardStore.refreshTrackedCards).toHaveBeenCalledWith(['A', 'B']);
 	});
 
+	it('issue cards also watch quoting PRs and comments; a PR quoting the issue or a linked PR status refreshes the card', () => {
+		const P = 'f'.repeat(64);
+		live.watch('b1', [{ cardId: 'A', eventId: A, kind: 1621 }, { cardId: 'A', eventId: P, kind: 1618 }, { cardId: 'B', eventId: B, kind: 1618 }], []);
+		const [filters, onEvent] = vi.mocked(liveEvents).mock.calls[0] as any;
+		expect(filters.slice(1)).toEqual([{ kinds: [1618, 1617], '#q': [A], since: expect.any(Number) }, { kinds: [1111], '#E': [A], since: expect.any(Number) }]);
+		onEvent({ id: 'y', kind: 1618, tags: [['q', A]] });
+		vi.advanceTimersByTime(1000);
+		expect(boardStore.refreshTrackedCards).toHaveBeenLastCalledWith(['A']);
+		onEvent(ev([P]));
+		vi.advanceTimersByTime(1000);
+		expect(boardStore.refreshTrackedCards).toHaveBeenLastCalledWith(['A']);
+	});
+
 	it('same id set does not resubscribe', () => {
 		const t = [{ cardId: 'A', eventId: A }];
 		live.watch('b1', t, []);

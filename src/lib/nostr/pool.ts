@@ -173,12 +173,14 @@ export const authOpts = () => ({
  * `cache`: 'only' reads the IndexedDB event cache and no relay (instant first paint); 'also' adds cached events to the
  * relay answer (shown when offline; a relay failure then throws only if the cache had none either). Display reads only:
  * the cache holds our own publishes too, so it must never answer "is this on the relay".
+ * `paginate`: relays cap one answer (often 500, some fewer), so ask each relay for older pages (`until` = oldest event so far)
+ * until a page brings nothing new. For filters that can match more events than a relay returns at once.
  */
 export async function query(
 	filters: Filter | Filter[],
-	opts: { relays?: string[]; timeoutMs?: number; requireRelay?: boolean; outbox?: boolean; cache?: 'only' | 'also' } = {}
+	opts: { relays?: string[]; timeoutMs?: number; requireRelay?: boolean; outbox?: boolean; cache?: 'only' | 'also'; paginate?: boolean } = {}
 ): Promise<NostrEvent[]> {
-	const { relays: given = relays, timeoutMs = RELAY_TIMEOUT_MS, requireRelay = false, outbox = true, cache } = opts;
+	const { relays: given = relays, timeoutMs = RELAY_TIMEOUT_MS, requireRelay = false, outbox = true, cache, paginate = false } = opts;
 	const wanted = Array.isArray(filters) ? filters : [filters];
 	const cached = cache ? await readCache(wanted) : [];
 	if (cache === 'only') return held(wanted, cached);
@@ -188,23 +190,43 @@ export async function query(
 	}
 	const urls = outbox ? await outboxRelays(filters, given) : given;
 	let failure: unknown;
-	const fetched = await lastValueFrom(
-		pool
-			.request(urls, filters, { ...authOpts(), timeout: timeoutMs })
-			.pipe(
-				// before toArray: events received so far survive a timeout or relay failure
-				catchError((err) => {
-					console.debug('[nostr/query]', err); // routine on flaky relays; callers that need an answer pass requireRelay
-					failure = err ?? new Error('Relay-Anfrage fehlgeschlagen');
-					return EMPTY;
-				}),
-				toArray()
-			),
-		{ defaultValue: [] as NostrEvent[] }
-	);
+	const request = (to: string[], f: Filter | Filter[]) =>
+		lastValueFrom(
+			pool
+				.request(to, f, { ...authOpts(), timeout: timeoutMs })
+				.pipe(
+					// before toArray: events received so far survive a timeout or relay failure
+					catchError((err) => {
+						console.debug('[nostr/query]', err); // routine on flaky relays; callers that need an answer pass requireRelay
+						failure = err ?? new Error('Relay-Anfrage fehlgeschlagen');
+						return EMPTY;
+					}),
+					toArray()
+				),
+			{ defaultValue: [] as NostrEvent[] }
+		);
+	const fetched = paginate
+		? (await Promise.all(urls.map((url) => allPages(url, wanted, request)))).flat()
+		: await request(urls, filters);
 	const events = [...cached, ...fetched];
 	if (requireRelay && failure && !events.length) throw failure;
 	return held(wanted, events);
+}
+
+const MAX_PAGES = 20;
+
+/** Pages of one relay, newest first; `until` is inclusive, so the boundary second is asked again and deduplicated by id. */
+async function allPages(url: string, filters: Filter[], request: (to: string[], f: Filter[]) => Promise<NostrEvent[]>) {
+	const seen = new Map<string, NostrEvent>();
+	let until: number | undefined;
+	for (let i = 0; i < MAX_PAGES; i++) {
+		const page = await request([url], until === undefined ? filters : filters.map((f) => ({ ...f, until: Math.min(f.until ?? until!, until!) })));
+		const fresh = page.filter((e) => !seen.has(e.id));
+		if (!fresh.length) break; // shortcut: a relay that answers a full page of one second only is not paged further; upgrade with a per-relay cap if seen
+		for (const e of fresh) seen.set(e.id, e);
+		until = Math.min(...page.map((e) => e.created_at));
+	}
+	return [...seen.values()];
 }
 
 /** The store's current version of each event that matches the filters: newest replaceable, deletions applied. */

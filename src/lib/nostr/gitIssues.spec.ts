@@ -79,7 +79,7 @@ describe('loadIssues', () => {
 		const issue = ev({ kind: 1621, id: 'i1', content: 'body', tags: [['subject', 'Bug'], ['t', 'ui'], ['t', 'x']] });
 		h.query.mockResolvedValueOnce([issue]).mockResolvedValueOnce([ev({ kind: 1631, pubkey: 'm1', tags: [['e', 'i1']] })]);
 		const issues = await loadIssues(repo);
-		expect(h.query.mock.calls[0]).toEqual([{ kinds: [1621, 1618, 1617], '#a': [`30617:${PK}:kb`, '30617:m1:kb'] }, { relays: ['wss://a'] }]);
+		expect(h.query.mock.calls[0]).toEqual([{ kinds: [1621, 1618, 1617], '#a': [`30617:${PK}:kb`, '30617:m1:kb'] }, { relays: ['wss://a'], paginate: true }]);
 		expect(issues).toEqual([{ id: 'i1', pubkey: PK, subject: 'Bug', body: 'body', labels: ['ui', 'x'], assignees: [], reviewers: [], repo: repo.coord, createdAt: 1, status: 'resolved', kind: 1621 }]);
 	});
 	it('loadIssues ignores non-root patches and reads PRs', async () => {
@@ -308,6 +308,66 @@ describe('loadIssuesById', () => {
 		expect(kinds.filter((k) => k === 30617)).toHaveLength(1);
 		expect(kinds.filter((k) => k === 1630)).toHaveLength(2);
 		expect(h.query.mock.calls[0][0].ids).toEqual(['i1', 'i2']);
+	});
+});
+
+describe('loadIssuesById linked PRs', () => {
+	const M = 'd'.repeat(64);
+	const STRANGER = 'e'.repeat(64);
+	const I = '1'.repeat(64);
+	const P1 = '2'.repeat(64);
+	const P2 = '3'.repeat(64);
+	const P3 = '4'.repeat(64);
+	const coord = `30617:${PK}:kb`;
+	const repo = { coord, name: 'K', relays: ['wss://r/'], trusted: [PK, M] };
+	const pr = (id: string, o: Partial<NostrEvent> = {}) =>
+		ev({ kind: 1618, id, pubkey: STRANGER, ...o, tags: [['a', coord], ['subject', `S${id[0]}`], ...(o.tags ?? [])] });
+	const comment = (pubkey: string, q: string) => ev({ kind: 1111, pubkey, id: `c${pubkey}${q}`, tags: [['E', I], ['q', q]] });
+	function relay(r: { quoting?: NostrEvent[]; comments?: NostrEvent[]; byId?: NostrEvent[]; status?: NostrEvent[]; fail?: boolean }) {
+		h.query.mockImplementation(async (f: any) => {
+			if (f.kinds[0] === 1621) return f.ids?.includes(I) ? [ev({ kind: 1621, id: I, tags: [['a', coord]] })] : [];
+			if (f['#q']) {
+				if (r.fail) throw new Error('timeout');
+				return r.quoting ?? [];
+			}
+			if (f['#E']) return r.comments ?? [];
+			if (f.ids) return (r.byId ?? []).filter((e) => f.ids.includes(e.id));
+			return (r.status ?? []).filter((e) => e.tags.some((t) => f['#e'].includes(t[1])));
+		});
+	}
+	const load = async () => (await loadIssuesById([I], ['wss://a'], [repo])).get(I)?.prs;
+
+	it('links a PR that quotes the issue, with its status', async () => {
+		relay({ quoting: [pr(P1, { tags: [['q', I]] })], status: [ev({ kind: 1631, pubkey: M, tags: [['e', P1]] })] });
+		expect(await load()).toEqual([{ id: P1, pubkey: STRANGER, kind: 1618, subject: 'S2', status: 'resolved' }]);
+	});
+	it("links a PR quoted in a maintainer's or the PR author's comment, not a stranger's", async () => {
+		relay({ comments: [comment(M, P1), comment(STRANGER, P2), comment(STRANGER, P3)], byId: [pr(P1), pr(P2, { pubkey: M }), pr(P3)] });
+		expect((await load())?.map((p) => p.id)).toEqual([P1, P3]);
+	});
+	it('ignores a quoting PR of another repo', async () => {
+		relay({ quoting: [ev({ kind: 1618, id: P1, tags: [['a', `30617:${STRANGER}:kb`], ['q', I]] })] });
+		expect(await load()).toEqual([]);
+	});
+	it('loadIssues attaches linked PRs to open issues only, and not from the cache alone', async () => {
+		const closed = '5'.repeat(64);
+		h.query.mockImplementation(async (f: any) => {
+			if (f['#a']) return [ev({ kind: 1621, id: I, tags: [['a', coord]] }), ev({ kind: 1621, id: closed, tags: [['a', coord]] })];
+			if (f['#q']) return [pr(P1, { tags: [['q', I]] })];
+			if (f['#E']) return [];
+			return f['#e']?.includes(closed) && !f['#e'].includes(P1) ? [ev({ kind: 1632, pubkey: M, tags: [['e', closed]] })] : [];
+		});
+		const issues = await loadIssues(repo);
+		expect(issues.find((i) => i.id === I)?.prs?.map((p) => p.id)).toEqual([P1]);
+		expect(issues.find((i) => i.id === closed)?.prs).toBeUndefined();
+		expect(h.query.mock.calls.find(([f]) => f['#q'])?.[0]['#q']).toEqual([I]);
+		h.query.mockClear();
+		expect((await loadIssues(repo, 'only')).every((i) => !i.prs)).toBe(true);
+		expect(h.query.mock.calls.some(([f]) => f['#q'])).toBe(false);
+	});
+	it('reports unknown (undefined) when the lookup fails, so the card keeps its PRs', async () => {
+		relay({ fail: true });
+		expect(await load()).toBeUndefined();
 	});
 });
 
